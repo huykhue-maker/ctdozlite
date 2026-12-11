@@ -128,6 +128,14 @@ fn sanitizes_traversal_filename_when_saving_media_or_attachment() {
 }
 
 #[test]
+fn downloaded_basenames_avoid_windows_device_names() {
+    assert_eq!(resolve_attachment_file_name(Some("CON.txt"), "", ""), "_CON.txt");
+    assert_eq!(resolve_attachment_file_name(Some("lpt² .pdf"), "", ""), "_lpt² .pdf");
+    assert_eq!(sanitize_media_file_name("NUL.jpg", "", "image/jpeg", 0), "_NUL.jpg");
+    assert_eq!(resolve_attachment_file_name(Some("CONference.txt"), "", ""), "CONference.txt");
+}
+
+#[test]
 fn strips_windows_path_prefix_when_url_has_backslashes_and_hint_empty() {
     let from_win_path = sanitize_media_file_name(
         "",

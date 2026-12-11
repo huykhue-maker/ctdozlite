@@ -8529,21 +8529,11 @@ pub fn resolve_attachment_file_name(title: Option<&str>, text: &str, url: &str) 
             }
         });
 
-    let sanitized: String = raw_candidate
-        .chars()
-        .map(|c| {
-            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let trimmed = sanitized.trim().trim_matches('.');
-    if trimmed.is_empty() {
+    let sanitized = crate::storage_manager::safe_download_basename(raw_candidate);
+    if sanitized.is_empty() {
         "tap_tin_zalo".to_string()
     } else {
-        trimmed.to_string()
+        sanitized
     }
 }
 

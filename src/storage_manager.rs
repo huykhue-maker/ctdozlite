@@ -161,6 +161,37 @@ pub fn ensure_writable_download_dir(configured: &str) -> Result<PathBuf, String>
     ))
 }
 
+/// Flatten a sender-provided name and avoid Windows device basenames on every platform.
+pub(crate) fn safe_download_basename(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let name = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || stem
+            .strip_prefix("COM")
+            .or_else(|| stem.strip_prefix("LPT"))
+            .is_some_and(|suffix| {
+                matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+            });
+    if device {
+        format!("_{name}")
+    } else {
+        name.to_owned()
+    }
+}
+
 /// Pick a safe flat file name for saved media: uses `hint` when it already carries a known media
 /// extension, else the URL's last path segment, else `zalo_<ts>.<ext>` derived from `content_type`.
 pub fn sanitize_media_file_name(hint: &str, url: &str, content_type: &str, ts: i64) -> String {
@@ -169,24 +200,12 @@ pub fn sanitize_media_file_name(hint: &str, url: &str, content_type: &str, ts: i
         (!stem.is_empty() && MEDIA_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
             .then_some(ext)
     }
-    fn sanitize(name: &str) -> String {
-        let cleaned: String = name
-            .chars()
-            .map(|c| match c {
-                '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
-                c if c.is_control() => '_',
-                c => c,
-            })
-            .collect();
-        cleaned.trim().trim_matches('.').to_string()
-    }
-
-    let hint = sanitize(hint);
+    let hint = safe_download_basename(hint);
     if media_ext(&hint).is_some() {
         return hint;
     }
     let path = url.split(['?', '#']).next().unwrap_or_default();
-    let segment = sanitize(path.rsplit(['/', '\\']).next().unwrap_or_default());
+    let segment = safe_download_basename(path.rsplit(['/', '\\']).next().unwrap_or_default());
     if media_ext(&segment).is_some() {
         return segment;
     }

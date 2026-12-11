@@ -27,6 +27,7 @@
 //! `e` → [`ZprotoHost::generate_keypair`], `j` → [`ZprotoHost::decrypt_metadata`],
 //! `i` → [`ZprotoHost::decrypt_message`], `O` → [`ZprotoHost::calculate_agreement`].
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
@@ -145,7 +146,7 @@ fn glob_wasm(dir: &Path, depth: u32) -> Option<PathBuf> {
 // WASM inside Zalo PC's app.asar
 
 /// Largest WASM accepted from an asar entry; the real module is ~0.3 MB.
-const MAX_ASAR_WASM_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_WASM_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Largest asar header JSON accepted (Zalo PC 26.11's is ~0.8 MB).
 const MAX_ASAR_HEADER_BYTES: u32 = 64 * 1024 * 1024;
@@ -268,7 +269,7 @@ fn read_wasm_from_asar(archive_path: &Path) -> Result<Option<(String, Vec<u8>)>>
         return Ok(None);
     };
     anyhow::ensure!(
-        entry.size > 8 && entry.size <= MAX_ASAR_WASM_BYTES,
+        entry.size > 8 && entry.size <= MAX_WASM_BYTES,
         "asar entry {} has implausible size {}",
         entry.path,
         entry.size
@@ -832,7 +833,12 @@ impl ZprotoHost {
     /// # Errors
     /// Returns an error when the file cannot be read or instantiated.
     pub fn load_from(path: &Path) -> Result<Self> {
-        Self::load_from_bytes(&std::fs::read(path)?)
+        anyhow::ensure!(path.is_file(), "WASM path must identify a regular file");
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)?
+            .take(MAX_WASM_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        Self::load_from_bytes(&bytes)
     }
 
     /// Instantiate the WASM module from raw bytes.
@@ -840,6 +846,7 @@ impl ZprotoHost {
     /// # Errors
     /// Returns an error when the bytes are not a compatible libzproto module.
     pub fn load_from_bytes(bytes: &[u8]) -> Result<Self> {
+        anyhow::ensure!(bytes.len() as u64 <= MAX_WASM_BYTES, "WASM module exceeds size limit");
         let digest: [u8; 32] = Sha256::digest(bytes).into();
         let module = {
             let mut cache = COMPILED_MODULE
