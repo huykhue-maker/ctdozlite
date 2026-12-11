@@ -67,6 +67,14 @@ pub fn is_dev_mode() -> bool {
     LOGGER.lock().map(|s| s.dev_mode).unwrap_or(false)
 }
 
+/// Gate raw payload capture behind explicit opt-in in Full. Lite reports structured counters.
+pub(crate) fn sensitive_trace_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        cfg!(feature = "full") && std::env::var("ZALO_SENSITIVE_TRACE").as_deref() == Ok("1")
+    })
+}
+
 pub fn log_request(
     method: &str,
     url: &str,
@@ -141,33 +149,6 @@ pub fn log_error(context: &str, err: &str) {
         state.entries.push(entry);
         if state.entries.len() > state.max_entries {
             state.entries.remove(0);
-        }
-    }
-}
-
-/// Ghi log sync ra file `sync_debug.log` (luôn ghi, kể cả production) để
-/// chẩn đoán đồng bộ điện thoại. Xoay file khi > 1MB.
-pub fn log_sync(msg: &str) {
-    use std::io::Write;
-    let candidates: [std::path::PathBuf; 2] = [
-        std::path::PathBuf::from("sync_debug.log"),
-        std::env::temp_dir().join("ctdozlite_sync_debug.log"),
-    ];
-    for path in &candidates {
-        if path.metadata().map(|m| m.len()).unwrap_or(0) > 1_000_000 {
-            let _ = std::fs::remove_file(path);
-        }
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let now = crate::login::unix_now();
-            let _ = writeln!(
-                f,
-                "[{:02}:{:02}:{:02}] {}",
-                (now / 3600) % 24,
-                (now / 60) % 60,
-                now % 60,
-                msg.chars().take(500).collect::<String>()
-            );
-            return;
         }
     }
 }

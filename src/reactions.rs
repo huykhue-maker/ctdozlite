@@ -18,7 +18,7 @@ pub fn total_count(summaries: &[ReactionSummary]) -> u64 {
 
 /// Trace one batch of reaction events handed to the UI: how many matched a loaded message.
 pub fn trace_batch(total: usize, matched: usize, applied: usize, unmatched_ids: &[String]) {
-    if std::env::var_os(TRACE_ENV).is_none() {
+    if !crate::logger::sensitive_trace_enabled() || std::env::var_os(TRACE_ENV).is_none() {
         return;
     }
     use std::io::Write;
@@ -40,7 +40,7 @@ pub fn trace_batch(total: usize, matched: usize, applied: usize, unmatched_ids: 
 /// Trace one change of a message's reaction count together with the code path that caused it.
 /// Opt-in via `ZALO_REACTION_TRACE`; only ids and counts are written.
 pub fn trace_count_change(source: &str, msg_id: &str, before: u64, after: u64) {
-    if before == after || std::env::var_os(TRACE_ENV).is_none() {
+    if before == after || !crate::logger::sensitive_trace_enabled() || std::env::var_os(TRACE_ENV).is_none() {
         return;
     }
     use std::io::Write;
@@ -67,7 +67,10 @@ pub fn payload_mentions_reaction(payload: &Value) -> bool {
 /// Off unless `ZALO_REACTION_TRACE` is set; IDs only appear as they do on the wire, secrets never
 /// pass through here because the payload is already the decrypted chat/control body.
 pub fn trace_ws_payload(cmd: u16, sub_cmd: u8, payload: &Value) {
-    if std::env::var_os(TRACE_ENV).is_none() || !payload_mentions_reaction(payload) {
+    if !crate::logger::sensitive_trace_enabled()
+        || std::env::var_os(TRACE_ENV).is_none()
+        || !payload_mentions_reaction(payload)
+    {
         return;
     }
     use std::io::Write;

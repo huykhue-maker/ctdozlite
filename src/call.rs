@@ -402,11 +402,14 @@ pub async fn upgrade_session_for_group_call(s: &Session) -> Result<()> {
     Ok(())
 }
 
-/// Append a diagnostic line to `call_trace.log` (current directory) and mirror it to stderr.
+/// Write a signaling trace only in an explicitly opted-in Full process.
 ///
 /// The trace contains decrypted signaling payloads (call ids, session ids, RTP addresses),
 /// so treat `call_trace.log` like `session.json`: never commit it.
 pub fn trace_line(tag: &str, body: impl AsRef<str>) {
+    if !crate::logger::sensitive_trace_enabled() {
+        return;
+    }
     use std::io::Write;
     let body = body.as_ref();
     let ts = crate::login::unix_now();
@@ -423,6 +426,9 @@ pub fn trace_line(tag: &str, body: impl AsRef<str>) {
 /// Execute the exact Zalo signaling HTTP endpoint for a native `sendSignal` command (`handleSendSignal`).
 /// Every request/response pair is mirrored into `call_trace.log`.
 pub async fn dispatch_send_signal(s: &Session, command: i64, n: &Value) -> Result<Value> {
+    if !crate::logger::sensitive_trace_enabled() {
+        return dispatch_send_signal_inner(s, command, n).await;
+    }
     trace_line("SIG>", format!("cmd={command} {}", n));
     let result = dispatch_send_signal_inner(s, command, n).await;
     match &result {

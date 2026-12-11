@@ -23,6 +23,8 @@ pub enum Event {
     Startup,
     ReconnectScheduled,
     SettingsQueueDrained,
+    SyncRequested,
+    SyncFallback,
 }
 
 #[derive(Default, Serialize)]

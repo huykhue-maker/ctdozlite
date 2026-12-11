@@ -402,7 +402,6 @@ pub fn generate_sync_public_key_for(uin: &str) -> String {
                         if let Ok(mut g) = CURRENT_SYNC_KEYS.lock() {
                             *g = Some((priv_key, b64.clone()));
                         }
-                        crate::logger::log_sync("rsa: dùng key đã lưu");
                         return b64;
                     }
                 }
@@ -421,7 +420,6 @@ pub fn generate_sync_public_key_for(uin: &str) -> String {
             if let Ok(mut g) = CURRENT_SYNC_KEYS.lock() {
                 *g = Some((priv_key, b64.clone()));
             }
-            crate::logger::log_sync("rsa: đã gen key mới + lưu");
             return b64;
         }
     }
@@ -496,42 +494,30 @@ async fn start_sync_v2_session(s: &Session, partitions: &[String]) -> Option<Str
                             if resp.get("error_code").and_then(serde_json::Value::as_i64)
                                 == Some(0) =>
                         {
-                            crate::logger::log_sync(
-                                "V2 WS chưa mở -> gửi HTTP cmd 12888 thành công",
-                            );
                             Some(sync_id)
                         }
-                        Ok(resp) => {
+                        Ok(_) => {
                             set_active_v2_sync_id(None);
-                            crate::logger::log_sync(&format!(
-                                "V2 HTTP cmd 12888 bị từ chối: {resp}"
-                            ));
                             None
                         }
-                        Err(e) => {
+                        Err(_) => {
                             set_active_v2_sync_id(None);
-                            crate::logger::log_sync(&format!(
-                                "V2 WS chưa mở & HTTP cmd 12888 FAIL: {e}"
-                            ));
                             None
                         }
                     },
-                    Err(e) => {
+                    Err(_) => {
                         set_active_v2_sync_id(None);
-                        crate::logger::log_sync(&format!("V2 build payload HTTP 12888 FAIL: {e}"));
                         None
                     }
                 }
             }
-            Err(e) => {
+            Err(_) => {
                 set_active_v2_sync_id(None);
-                crate::logger::log_sync(&format!("V2 tạo gói cmd 590 FAIL: {e}"));
                 None
             }
         },
-        Err(e) => {
+        Err(_) => {
             set_active_v2_sync_id(None);
-            crate::logger::log_sync(&format!("V2 mở session FAIL: {e}"));
             None
         }
     }
@@ -565,6 +551,11 @@ where
     let mut warnings = Vec::new();
 
     if send_phone_prompt {
+        if crate::lifecycle_diagnostics::enabled() {
+            tokio::task::spawn_blocking(|| {
+                crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::SyncRequested);
+            });
+        }
         set_last_mobile_sync_status(None);
         set_last_phone_sync_error(None);
         reset_sync_v2_imported_count();
@@ -580,7 +571,6 @@ where
             "📲 Đang gửi yêu cầu đồng bộ tới Zalo trên điện thoại (hãy mở Zalo trên điện thoại và bấm 'Đồng bộ ngay')…".to_string(),
         );
         let partitions = chat::resolve_thread_partitions(s, threads).await;
-        crate::logger::log_sync(&format!("Tìm được {} partitions cho sync", partitions.len()));
 
         let mut v2_sync_id = start_sync_v2_session(s, &partitions).await;
 
@@ -610,15 +600,14 @@ where
 
         let mut v1_request = None;
         if !v2_got_response {
+            if crate::lifecycle_diagnostics::enabled() {
+                tokio::task::spawn_blocking(|| {
+                    crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::SyncFallback);
+                });
+            }
             if let Some(sid) = v2_sync_id.take() {
-                crate::logger::log_sync(&format!(
-                    "V2 chưa có phản hồi từ điện thoại sau {:.1}s; chuyển sang V1",
-                    probe_start.elapsed().as_secs_f64()
-                ));
                 crate::socket::send_sync_ack_delete(&sid, crate::socket::SYNC_DISPOSE_OUTDATED);
                 remove_sync_v2_session(&sid);
-            } else {
-                crate::logger::log_sync("V2 không gửi được yêu cầu; chuyển sang V1");
             }
             set_active_v2_sync_id(None);
             set_last_phone_sync_error(None);
@@ -632,9 +621,6 @@ where
                             .get("error_code")
                             .and_then(serde_json::Value::as_i64);
                         let code = ec.map_or_else(|| "missing".to_owned(), |code| code.to_string());
-                        crate::logger::log_sync(&format!(
-                            "V1 pull_mobile_msg response: error_code={code}"
-                        ));
                         if ec == Some(0) {
                             v1_request = Some(request);
                             on_progress(
@@ -652,8 +638,7 @@ where
                         }
                     }
                     Err(e) => {
-                        crate::logger::log_sync(&format!("V1 pull_mobile_msg FAIL: {e}"));
-                        let err = format!("⚠️ Không gửi được yêu cầu đồng bộ tới điện thoại: {e}");
+                        let err = crate::login::authentication_failure_message(&e, "⚠️ Không gửi được yêu cầu đồng bộ tới điện thoại.").to_owned();
                         set_last_phone_sync_error(Some(err.clone()));
                         on_progress(0.15, err);
                     }
@@ -784,9 +769,6 @@ where
                         set_active_v2_sync_id(None);
                         reset_sync_v2_imported_count();
                         set_last_mobile_sync_status(None);
-                        crate::logger::log_sync(
-                            "V2 thiếu metadata sau isLast=1 (12s) -> dọn phiên cũ & tự động yêu cầu phiên Sync V2 mới",
-                        );
                         on_progress(
                             0.55,
                             "🔄 Điện thoại thiếu gói khóa phiên (metadata) — đang tự động thử lại phiên đồng bộ…".to_string(),
@@ -1570,7 +1552,6 @@ fn load_or_create_identity_key(
             };
             if let (Some(pubk), Some(privk)) = (dec("public_key"), dec("private_key")) {
                 if pubk.len() == 33 && privk.len() == 32 {
-                    crate::logger::log_sync("ik: dùng identity key đã lưu");
                     return Ok((pubk, privk));
                 }
             }
@@ -1583,7 +1564,6 @@ fn load_or_create_identity_key(
     });
     let text = serde_json::to_string_pretty(&doc).unwrap_or_default();
     let _ = crate::data_dir::write_private_atomic(&path, text.as_bytes());
-    crate::logger::log_sync("ik: đã gen identity key mới + lưu");
     Ok((pubk, privk))
 }
 /// Kết quả giải mã metadata Sync V2: session id để đối chiếu với event batch.
@@ -3242,8 +3222,6 @@ pub(crate) async fn import_sync_v2_messages_inner(
 
     let mut imported = 0;
     for part in partitions {
-        let part_msg_count = part.messages.len();
-        let mut part_oa_cards = 0usize;
         let (mut thread_id, is_group_hint) = map_sync_v2_partition_id(&part.id);
         let thread_known = cached_threads.iter().any(|t| t.id == thread_id);
         if !thread_known && is_group_hint != Some(true) {
@@ -3273,23 +3251,6 @@ pub(crate) async fn import_sync_v2_messages_inner(
             Vec::with_capacity(part.messages.len());
         for m in part.messages {
             let cli_id = m.client_id;
-            let mt_num = m.msg_type;
-            let att_len = m.attaches.len();
-            let content_len = m.content.len();
-            let att0_diag = m
-                .attaches
-                .first()
-                .map(|a| {
-                    format!(
-                        "t={:?} act={:?} p={} e={} r={}",
-                        a.attach_type,
-                        a.action,
-                        a.params.as_ref().map_or(0, String::len),
-                        a.ext_info.as_ref().map_or(0, String::len),
-                        a.remains.as_ref().map_or(0, String::len)
-                    )
-                })
-                .unwrap_or_default();
             let sm = decode_sync_v2_proto_message(
                 m,
                 &thread_id,
@@ -3297,14 +3258,6 @@ pub(crate) async fn import_sync_v2_messages_inner(
                 &my_name,
                 &peer_thread_name,
             );
-            if sm.raw_json.contains("oa_card") {
-                part_oa_cards += 1;
-            } else if sm.raw_json.is_empty() && (mt_num != 0 || att_len > 0) {
-                crate::logger::log_sync(&format!(
-                    "v2_empty_raw tid={} mid={} mt={} clen={} atts={} {}",
-                    thread_id, sm.msg_id, mt_num, content_len, att_len, att0_diag
-                ));
-            }
             decoded_batch.push((sm, cli_id));
         }
         let cached_ref = cached_threads.iter().find(|t| t.id == thread_id);
@@ -3314,10 +3267,6 @@ pub(crate) async fn import_sync_v2_messages_inner(
                 imported += 1;
             }
         }
-        crate::logger::log_sync(&format!(
-            "v2_part part={} -> tid={} msgs={} oa_cards={}",
-            part.id, thread_id, part_msg_count, part_oa_cards
-        ));
     }
 
     let _ = store.hydrate_threads(&mut cached_threads, 50);

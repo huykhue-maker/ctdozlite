@@ -28,3 +28,32 @@ fn a_full_log_is_not_extended() {
     append(directory.path(), Event::Startup).unwrap();
     assert_eq!(std::fs::read(path).unwrap(), bytes);
 }
+
+#[cfg(feature = "lite")]
+#[test]
+fn lite_refuses_raw_tracing_even_with_environment_opt_in() {
+    const FIXTURE: &str = "NHEVIO_TRACE_TEST_CHILD";
+    if std::env::var_os(FIXTURE).is_some() {
+        let fake = "synthetic-session-id";
+        zalo_rust::call::trace_line("fixture", fake);
+        zalo_rust::voip_log::line("fixture", fake);
+        zalo_rust::reactions::trace_ws_payload(0, 0, &serde_json::json!({"reaction": fake}));
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "lite_refuses_raw_tracing_even_with_environment_opt_in",
+        ])
+        .current_dir(dir.path())
+        .env(FIXTURE, "1")
+        .env("ZALO_SENSITIVE_TRACE", "1")
+        .env("ZALO_REACTION_TRACE", "1")
+        .env("ZALO_VOIP_LOG", "fixture-media.log")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(dir.path().read_dir().unwrap().next().is_none());
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("synthetic-session-id"));
+}

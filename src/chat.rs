@@ -10427,57 +10427,6 @@ pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
             else {
                 continue;
             };
-            if parsed.oa_card.is_none() {
-                let raw_mt = m_val.get("msgType").and_then(Value::as_str).unwrap_or("");
-                let cval = m_val.get("content");
-                let has_structured_content = cval.is_some_and(|v| {
-                    v.is_object()
-                        || v.is_array()
-                        || v.as_str().is_some_and(|s| {
-                            let t = s.trim_start();
-                            t.starts_with('{') || t.starts_with('[')
-                        })
-                });
-                if raw_mt.contains("webcontent")
-                    || raw_mt.contains("list")
-                    || raw_mt.contains("oa")
-                    || raw_mt.contains("ecard")
-                    || has_structured_content
-                {
-                    let c_keys: String = match cval {
-                        Some(Value::Object(map)) => {
-                            let mut ks: Vec<&str> = map.keys().map(String::as_str).collect();
-                            ks.sort_unstable();
-                            format!("obj[{}]", ks.join(","))
-                        }
-                        Some(Value::Array(arr)) => format!("arr({})", arr.len()),
-                        Some(Value::String(s)) => {
-                            if let Ok(pv) = serde_json::from_str::<Value>(s.trim()) {
-                                match pv {
-                                    Value::Object(map) => {
-                                        let mut ks: Vec<&str> =
-                                            map.keys().map(String::as_str).collect();
-                                        ks.sort_unstable();
-                                        format!("json_str_obj[{}]", ks.join(","))
-                                    }
-                                    Value::Array(arr) => format!("json_str_arr({})", arr.len()),
-                                    _ => format!("str({})", s.len()),
-                                }
-                            } else {
-                                format!("str({})", s.len())
-                            }
-                        }
-                        Some(_) => "other".into(),
-                        None => "none".into(),
-                    };
-                    let has_params = m_val.get("params").is_some();
-                    crate::logger::log_sync(&format!(
-                        "preview_diag tid={} mid={} mt={} content={} has_params={}",
-                        tid, parsed.id, raw_mt, c_keys, has_params
-                    ));
-                }
-            }
-
             if let Some(thread_index) = threads.iter().position(|thread| thread.id == tid) {
                 let t = &mut threads[thread_index];
                 let identities = &mut message_indices[thread_index];
@@ -12250,10 +12199,6 @@ pub async fn wake_phone_sync_v2(s: &Session) -> Result<String> {
     // The loader's error already says how to fix a missing Zalo PC / WASM.
     crate::history_sync::generate_sync_v2_keys_for(uin)
         .map_err(|e| anyhow::anyhow!("Không sinh được khóa Sync V2: {e}"))?;
-    crate::logger::log_sync(&format!(
-        "V2 session mở: sync={}",
-        &sync_id.chars().take(8).collect::<String>()
-    ));
     // KHÔNG gửi 592 ở đây: Zalo chỉ dùng 592 wake-up cho session ĐÃ tồn tại
     // (shared-worker.js `session.wakeup()`). Lệnh mở màn là 590.
     Ok(sync_id)
@@ -12547,16 +12492,7 @@ pub fn send_sync_v2_request_with_queries(
     noised_ids: &[String],
 ) -> Result<bool> {
     let sync_data = build_sync_v2_payload(s, sync_id, noised_ids)?;
-    crate::logger::log_sync(&format!(
-        "590 payload: {}",
-        sync_data.to_string().chars().take(600).collect::<String>()
-    ));
     let sent_ws = crate::socket::send_sync_message_ws_request(&sync_data);
-    crate::logger::log_sync(&format!(
-        "590 gửi: sync={} ws_590={}",
-        &sync_id.chars().take(8).collect::<String>(),
-        sent_ws
-    ));
     Ok(sent_ws)
 }
 
@@ -12684,48 +12620,6 @@ pub fn extract_mobile_sync_controls(data_node: &Value) -> Vec<MobileSyncControlE
             Some(v) => v.clone(),
             None => Value::Null,
         };
-        if act_type == "transfer_sync2" && act != "transfer_after_login" {
-            let sid_log = parsed_data
-                .get("syncId")
-                .and_then(Value::as_str)
-                .unwrap_or("-");
-            let st_log = parsed_data
-                .get("status")
-                .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()));
-            let bt_log = parsed_data
-                .get("batchType")
-                .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()));
-            let err_log = parsed_data
-                .get("err")
-                .or_else(|| parsed_data.get("errorCode"))
-                .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()));
-            let last_log = parsed_data.get("isLast").and_then(|v| {
-                v.as_i64()
-                    .or_else(|| v.as_str()?.parse().ok())
-                    .or_else(|| v.as_bool().map(|b| if b { 1 } else { 0 }))
-            });
-            let has_url = parsed_data
-                .get("msgUrl")
-                .or_else(|| parsed_data.get("url"))
-                .and_then(Value::as_str)
-                .is_some_and(|u| !u.is_empty());
-            crate::logger::log_sync(&format!(
-                "ctrl transfer_sync2: act={act} sync={sid_log} status={st_log:?} batchType={bt_log:?} err={err_log:?} isLast={last_log:?} has_url={has_url}"
-            ));
-        } else if matches!(act_type, "transfer_msg" | "syncmsgmb")
-            && !matches!(act, "transfer_after_login" | "transfer_error")
-        {
-            let ua_log = parsed_data
-                .get("user_action")
-                .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()));
-            let has_url = parsed_data
-                .get("url")
-                .and_then(Value::as_str)
-                .is_some_and(|u| !u.is_empty());
-            crate::logger::log_sync(&format!(
-                "ctrl {act_type}: act={act} user_action={ua_log:?} has_url={has_url}"
-            ));
-        }
         match act {
             "transfer_after_login" => {
                 if let Some(tk) = parsed_data

@@ -281,13 +281,11 @@ fn read_wasm_from_asar(archive_path: &Path) -> Result<Option<(String, Vec<u8>)>>
     Ok(Some((entry.path, bytes)))
 }
 
-/// First libzproto WASM packed in an installed Zalo PC `app.asar`, with its origin label.
-fn find_wasm_in_zalo_asar() -> Option<(String, Vec<u8>)> {
+/// First libzproto WASM packed in an installed Zalo PC `app.asar`.
+fn find_wasm_in_zalo_asar() -> Option<Vec<u8>> {
     for archive in zalo_asar_candidates() {
-        match read_wasm_from_asar(&archive) {
-            Ok(Some((entry, bytes))) => return Some((format!("{}:{entry}", archive.display()), bytes)),
-            Ok(None) => {}
-            Err(e) => crate::logger::log_sync(&format!("app.asar {}: {e}", archive.display())),
+        if let Ok(Some((_, bytes))) = read_wasm_from_asar(&archive) {
+            return Some(bytes);
         }
     }
     None
@@ -815,8 +813,7 @@ impl ZprotoHost {
         if let Some(path) = find_wasm_path() {
             return Self::load_from(&path);
         }
-        if let Some((origin, bytes)) = find_wasm_in_zalo_asar() {
-            crate::logger::log_sync(&format!("libzproto WASM từ {origin}"));
+        if let Some(bytes) = find_wasm_in_zalo_asar() {
             return Self::load_from_bytes(&bytes);
         }
         let data_hint = std::env::current_dir()

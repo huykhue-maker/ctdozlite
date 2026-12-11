@@ -6,7 +6,8 @@
 //! Format: plain UTF-8 text, one event per line: `YYYY-MM-DD HH:MM:SS.mmm<TAB>TAG key=value ...` (UTC).
 //! This is **not** the substitution-encoded `voip.log` that `ZaloCall.exe` writes, and the default path is
 //! `./voip.log` (next to `call_trace.log`), so it never touches `%APPDATA%\ZaloData\cal\voip.log`.
-//! Override with `ZALO_VOIP_LOG=<path>`; set `ZALO_VOIP_LOG=off` to disable. The file rotates at 2 MiB
+//! Available in Full with `ZALO_SENSITIVE_TRACE=1`. Override with `ZALO_VOIP_LOG=<path>`;
+//! set `ZALO_VOIP_LOG=off` to disable. The file rotates at 2 MiB
 //! (`voip.log` -> `voip.log.1`).
 //!
 //! Tags: `RTP>` / `RTP<` (per packet, rate-limited), `RTCP>` / `RTCP<` (every packet), `UNK<` (datagram that
@@ -35,6 +36,9 @@ pub const STAT_INTERVAL: Duration = Duration::from_secs(5);
 static FILE_LOCK: Mutex<()> = Mutex::new(());
 
 fn log_path() -> Option<String> {
+    if !crate::logger::sensitive_trace_enabled() {
+        return None;
+    }
     match std::env::var("ZALO_VOIP_LOG") {
         Ok(v) if v.eq_ignore_ascii_case("off") || v == "0" => None,
         Ok(v) if !v.trim().is_empty() => Some(v),
@@ -379,6 +383,9 @@ impl WireLog {
     /// Record one RTP packet. `dir` is `">"` (sent) or `"<"` (received); `wire_len` includes the relay header;
     /// `outer` is the first byte of the datagram (relay type, or `0x80` for raw RTP); `peer` is the remote address.
     pub fn rtp(&mut self, dir: &str, outer: u8, wire_len: usize, peer: &str, inner: &[u8]) {
+        if !crate::logger::sensitive_trace_enabled() {
+            return;
+        }
         let Some(h) = parse_rtp(inner) else {
             return;
         };
@@ -450,6 +457,9 @@ impl WireLog {
     /// Record an RTCP datagram (sent `">"` or received `"<"`). Returns true if it contains PLI/FIR.
     pub fn rtcp(&mut self, dir: &str, via: Via, outer: u8, wire_len: usize, peer: &str, inner: &[u8]) -> bool {
         let (desc, kf) = describe_rtcp(inner);
+        if !crate::logger::sensitive_trace_enabled() {
+            return kf;
+        }
         if dir == "<" {
             self.max_wire_rx = self.max_wire_rx.max(wire_len);
         } else {
@@ -472,6 +482,9 @@ impl WireLog {
 
     /// Record a datagram that the relay unwrapper rejected (unknown framing).
     pub fn unknown(&mut self, via: Via, wire_len: usize, peer: &str, wire: &[u8]) {
+        if !crate::logger::sensitive_trace_enabled() {
+            return;
+        }
         self.max_wire_rx = self.max_wire_rx.max(wire_len);
         self.unk_lines += 1;
         if self.unk_lines <= 40 || self.unk_lines % 100 == 0 {
@@ -489,7 +502,7 @@ impl WireLog {
 
     /// Emit the per-stream summary when `STAT_INTERVAL` elapsed (cheap to call every loop turn).
     pub fn tick(&mut self) {
-        if self.last_stat.elapsed() < STAT_INTERVAL {
+        if !crate::logger::sensitive_trace_enabled() || self.last_stat.elapsed() < STAT_INTERVAL {
             return;
         }
         let secs = self.last_stat.elapsed().as_secs_f64().max(0.001);
@@ -527,7 +540,7 @@ impl WireLog {
 /// Log the remote media parameters that settle the payload type: `codec` and `extendData`.
 /// `params` is the parsed `data.params` object of a control event (see `call::event_media_params`).
 pub fn log_signal_media(act: &str, params: &serde_json::Value) {
-    if params.is_null() {
+    if !crate::logger::sensitive_trace_enabled() || params.is_null() {
         return;
     }
     let cut = |v: Option<&serde_json::Value>| -> String {
