@@ -51,3 +51,10 @@ Bản bàn giao là `ZaloLite-Windows-x64-TestKit.zip` từ `5227b92`, kích th�
 - Bản mới đo cùng lúc Working Set và Private Working Set, lấy mẫu counter chậm ở worker, tách làm ấm và idle ổn định. Chế độ So sánh gắn vào cửa sổ Zalo đang chạy. Express và Real Usage cho phép lặp nhanh các chặng cần xác minh.
 - Snapshot JSON dùng dữ liệu mượn và ghi theo luồng. Luồng render cuộc gọi giữ khung hình mới nhất và giảm repaint khi cửa sổ cuộc gọi thu nhỏ. Chưa có phép đo ASUS sau thay đổi.
 - Dùng Express và Quick, sau đó lấy ba phút logged-in idle và post-media/post-call. Đính kèm báo cáo đã gộp nếu đo nhiều lượt. [Cách dùng TestKit 1.1](tools/windows-testkit/README_VI.md)
+
+### ZIP đã xác minh
+
+Bản `e647d46` xuất `ZaloLite-Windows-x64-TestKit.zip` (32.606.163 byte), gồm `ctdozlite.exe` 55.259.136 byte và TestKit 1.1.0. SHA-256 `72f81b2213341b78f27599141e30c7b8ccf6f6ef29ab1d8766a2559728f31296`. Artifact hết hạn ngày 18/12/2026 lúc 13:36 UTC. [Tải ZIP](https://github.com/huykhue-maker/ctdozlite/actions/runs/48791995509/artifacts/16525074864)
+
+- Windows MSVC x64 qua 377 test Lite và 8 test TestKit. Hai ca trợ giúp được fixture gọi riêng. CI xác minh PE/DLL, launcher từ thư mục Unicode, manifest, ZIP báo cáo, SQLite/render dữ liệu tổng hợp, H.264 software và cú pháp PowerShell 5.1. Pha lấy mẫu nhanh chậm nhất của fixture là 12 ms. [Windows CI cuối](https://github.com/huykhue-maker/ctdozlite/actions/runs/48791995509)
+- Mốc A `4807ccc` ghi nguồn gốc sai lệch đo. Kiểm tra giới hạn timer của CI bị lỗi ở mốc này và được sửa ở mốc B `51bdae6` cùng thay đổi snapshot và fixture. Mốc C `43c22cc` kiểm thử giảm backlog khung hình và repaint. Mốc D `a3e4967` và `e647d46` hoàn chỉnh gói TestKit. [CI mốc A](https://github.com/huykhue-maker/ctdozlite/actions/runs/48790269028) · [CI mốc B](https://github.com/huykhue-maker/ctdozlite/actions/runs/48790797816) · [CI mốc C](https://github.com/huykhue-maker/ctdozlite/actions/runs/48791076808)
