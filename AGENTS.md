@@ -93,7 +93,7 @@ MUST read the corresponding standard file under `docs/standards/` before modifyi
 
 ## Nhevio release candidate
 
-- The Windows Lite package stages the built `ctdozlite.exe` as `App/Nhevio.exe`. Preserve the internal app ID, profile paths, session protection and SQLite schema when changing branding. Verify PE metadata, app-local DLLs and the integrated ZIP on the Windows runner.
+- The Windows Lite package stages the built `ctdozlite.exe` as `App/Nhevio.exe`. Preserve the internal app ID, profile paths, session protection and SQLite schema when changing branding. Verify PE metadata, app-local DLLs, the daily ZIP and the Developer TestKit ZIP on the Windows runner.
 - Use the same silhouette and theme tokens for the app and TestKit. Inspect startup with a temporary profile and fixture UI at narrow widths, and verify Windows DPI and keyboard input on-device. [Design system](DESIGN_SYSTEM.md)
 - Benchmark Standard before changing runtime defaults. Keep Windows observations distinct from Linux and fixture results. Record the exact artifact commit and ZIP SHA-256 in `HANDOVER.md`. [Performance baseline](PERFORMANCE_BASELINE.md)
 
