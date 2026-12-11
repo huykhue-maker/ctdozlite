@@ -2395,6 +2395,8 @@ pub struct ZaloGuiApp {
     #[cfg(windows)]
     windows_quit_deadline_secs: Option<f64>,
     #[cfg(windows)]
+    settings_drained_for_quit: bool,
+    #[cfg(windows)]
     windows_quit_ready: bool,
     settings_modal_open: bool,
     backup_file: Option<std::path::PathBuf>,
@@ -2878,6 +2880,8 @@ impl ZaloGuiApp {
             windows_tray: None,
             #[cfg(windows)]
             windows_quit_deadline_secs: None,
+            #[cfg(windows)]
+            settings_drained_for_quit: false,
             #[cfg(windows)]
             windows_quit_ready: false,
             settings_modal_open: false,
@@ -4682,7 +4686,14 @@ impl ZaloGuiApp {
             &self.failed_stickers,
             |last_fail| last_fail.elapsed(),
         );
-        while let Ok(event) = self.event_rx.try_recv() {
+        let drain_started = std::time::Instant::now();
+        for _ in 0..64 {
+            if drain_started.elapsed() >= Duration::from_millis(4) {
+                break;
+            }
+            let Ok(event) = self.event_rx.try_recv() else {
+                return;
+            };
             #[cfg(windows)]
             if self.windows_quit_deadline_secs.is_some()
                 && !matches!(
@@ -4879,7 +4890,7 @@ impl ZaloGuiApp {
                 GuiEvent::SettingsSaveFailed => self.show_toast("Không thể lưu cài đặt."),
                 #[cfg(windows)]
                 GuiEvent::SettingsFlushed => {
-                    self.finish_windows_quit(ctx);
+                    self.settings_drained_for_quit = true;
                     break;
                 }
                 GuiEvent::StartupThreadsLoaded { .. } => {}
@@ -7505,6 +7516,8 @@ impl ZaloGuiApp {
                 }
             }
         }
+        // Events stay in FIFO order and keep their worker wakeup; schedule another frame for the backlog.
+        ctx.request_repaint();
     }
 }
 
@@ -7625,7 +7638,6 @@ impl eframe::App for ZaloGuiApp {
         drop(self.windows_tray.take());
         #[cfg(not(windows))]
         self.settings.save();
-        std::process::exit(0);
     }
 }
 
@@ -9672,11 +9684,12 @@ impl ZaloGuiApp {
                 WindowsCloseAction::Park => {}
             }
         }
-        if self
-            .windows_quit_deadline_secs
-            .is_some_and(|deadline| now_ui >= deadline)
-        {
-            self.finish_windows_quit(ctx);
+        if let Some(deadline) = self.windows_quit_deadline_secs {
+            if now_ui >= deadline || (self.settings_drained_for_quit && crate::codec_process::is_idle()) {
+                self.finish_windows_quit(ctx);
+            } else if self.settings_drained_for_quit {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
         }
     }
 
@@ -9687,17 +9700,22 @@ impl ZaloGuiApp {
             return;
         }
         self.allow_quit = true;
+        crate::codec_process::request_shutdown();
         if let Some(tx) = WORKER_TX.get() {
             let _ = tx.send(WorkerCmd::EndCall);
         }
         self.settings.save();
-        if worker::flush_app_settings() {
-            let timeout_secs = 2.0_f64;
-            let now_ui = ctx.input(|i| i.time);
-            self.windows_quit_deadline_secs = Some(now_ui + timeout_secs);
-            ctx.request_repaint_after(Duration::from_secs_f64(timeout_secs));
-        } else {
+        self.settings_drained_for_quit = !worker::flush_app_settings();
+        if self.settings_drained_for_quit && crate::codec_process::is_idle() {
             self.finish_windows_quit(ctx);
+        } else {
+            let timeout = Duration::from_secs(2);
+            self.windows_quit_deadline_secs = Some(ctx.input(|i| i.time) + timeout.as_secs_f64());
+            ctx.request_repaint_after(if self.settings_drained_for_quit {
+                Duration::from_millis(50)
+            } else {
+                timeout
+            });
         }
     }
 

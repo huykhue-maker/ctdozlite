@@ -1315,7 +1315,8 @@ fn spawn_camera_capture_thread(
         use std::process::Stdio;
 
         let mut current_dev = String::new();
-        let mut child_opt: Option<std::process::Child> = None;
+        let mut capture: Option<(std::process::ChildStdout, crate::codec_process::CodecProcess)> =
+            None;
         let mut failed_devs: Vec<String> = Vec::new();
         let mut read_buf = [0u8; 8192];
         let mut stream_acc: Vec<u8> = Vec::with_capacity(65536);
@@ -1331,12 +1332,9 @@ fn spawn_camera_capture_thread(
             });
         }
 
-        while !stop.load(Ordering::Relaxed) {
+        while !stop.load(Ordering::Relaxed) && !crate::codec_process::is_shutting_down() {
             if !cam_enabled.load(Ordering::Relaxed) {
-                if let Some(mut c) = child_opt.take() {
-                    let _ = c.kill();
-                    let _ = c.wait();
-                }
+                drop(capture.take());
                 thread::sleep(Duration::from_millis(80));
                 continue;
             }
@@ -1387,11 +1385,8 @@ fn spawn_camera_capture_thread(
                 continue;
             }
 
-            if child_opt.is_none() || current_dev != desired {
-                if let Some(mut c) = child_opt.take() {
-                    let _ = c.kill();
-                    let _ = c.wait();
-                }
+            if capture.is_none() || current_dev != desired {
+                drop(capture.take());
                 current_dev = desired.clone();
                 stream_acc.clear();
 
@@ -1450,12 +1445,18 @@ fn spawn_camera_capture_thread(
                     Ok(mut c) => {
                         warned_missing = false;
                         spawn_ffmpeg_stderr_logger("VCAM", c.stderr.take());
+                        let stdout = c.stdout.take();
+                        let stop = stop.clone();
+                        let enabled = cam_enabled.clone();
+                        let codec = crate::codec_process::CodecProcess::supervise(c, move || {
+                            stop.load(Ordering::Relaxed) || !enabled.load(Ordering::Relaxed)
+                        });
                         crate::voip_log::line(
                             "VCAM",
                             format!("started webcam capture: {current_dev}"),
                         );
                         let _ = want_keyframe.swap(false, Ordering::Relaxed);
-                        child_opt = Some(c);
+                        capture = stdout.map(|stdout| (stdout, codec));
                     }
                     Err(e) => {
                         crate::voip_log::line(
@@ -1471,18 +1472,18 @@ fn spawn_camera_capture_thread(
                 }
             }
 
-            let Some(child) = &mut child_opt else {
-                continue;
-            };
-            let Some(stdout) = &mut child.stdout else {
-                child_opt = None;
+            let Some((stdout, _)) = &mut capture else {
                 continue;
             };
             match stdout.read(&mut read_buf) {
                 Ok(0) | Err(_) => {
-                    let _ = child.kill();
-                    let status = child.wait().ok();
-                    child_opt = None;
+                    drop(capture.take());
+                    if stop.load(Ordering::Relaxed)
+                        || !cam_enabled.load(Ordering::Relaxed)
+                        || crate::codec_process::is_shutting_down()
+                    {
+                        continue;
+                    }
                     if stream_acc.is_empty()
                         && !current_dev.is_empty()
                         && !failed_devs.contains(&current_dev)
@@ -1490,14 +1491,14 @@ fn spawn_camera_capture_thread(
                         crate::voip_log::line(
                             "VCAM",
                             format!(
-                                "webcam device produced 0 bytes (exit={status:?}), marking failed: {current_dev}"
+                                "webcam device produced 0 bytes, marking failed: {current_dev}"
                             ),
                         );
                         failed_devs.push(current_dev.clone());
-                    } else if !stop.load(Ordering::Relaxed) && cam_enabled.load(Ordering::Relaxed) {
+                    } else {
                         crate::voip_log::line(
                             "VCAM",
-                            format!("webcam ffmpeg stream closed unexpectedly (dev={current_dev}, exit={status:?})"),
+                            format!("webcam ffmpeg stream closed unexpectedly (dev={current_dev})"),
                         );
                     }
                     thread::sleep(Duration::from_millis(250));
@@ -1525,9 +1526,6 @@ fn spawn_camera_capture_thread(
                     }
                 }
             }
-        }
-        if let Some(mut c) = child_opt.take() {
-            let _ = c.kill();
         }
     });
 }
@@ -1797,7 +1795,7 @@ fn run_local_preview_decoder(
     const PREV_BYTES: usize = PREV_W * PREV_H * 4;
 
     let first_au = loop {
-        if stop.load(Ordering::Relaxed) {
+        if stop.load(Ordering::Relaxed) || crate::codec_process::is_shutting_down() {
             return;
         }
         match rx.recv_timeout(Duration::from_millis(100)) {
@@ -1845,24 +1843,24 @@ fn run_local_preview_decoder(
     };
     crate::voip_log::line("LPDEC", "ffmpeg local preview decoder started");
     spawn_ffmpeg_stderr_logger("LPDEC", child.stderr.take());
-    let Some(mut stdin) = child.stdin.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return;
-    };
-    let Some(mut stdout) = child.stdout.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
+    let pipes = child.stdin.take().zip(child.stdout.take());
+    let stop_codec = stop.clone();
+    let codec = crate::codec_process::CodecProcess::supervise(child, move || {
+        stop_codec.load(Ordering::Relaxed)
+    });
+    let Some((mut stdin, mut stdout)) = pipes else {
         return;
     };
     let stop_w = stop.clone();
-    thread::spawn(move || {
+    let writer_finished = Arc::new(AtomicBool::new(false));
+    let finish_writer = writer_finished.clone();
+    let writer = thread::spawn(move || {
         if stdin.write_all(H264_AUD).is_err() || stdin.write_all(&first_au).is_err() {
             crate::voip_log::line("LPDEC", "ffmpeg stdin failed on first AU");
             return;
         }
         let _ = stdin.flush();
-        while !stop_w.load(Ordering::Relaxed) {
+        while !stop_w.load(Ordering::Relaxed) && !finish_writer.load(Ordering::Relaxed) {
             match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(au) => {
                     if stdin.write_all(H264_AUD).is_err() || stdin.write_all(&au).is_err() {
@@ -1893,8 +1891,9 @@ fn run_local_preview_decoder(
             break;
         }
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    writer_finished.store(true, Ordering::Relaxed);
+    drop(codec);
+    let _ = writer.join();
 }
 
 /// Result counters of every UDP send. They used to be dropped silently (`let _ = try_send_to`) while the
@@ -3031,6 +3030,15 @@ pub fn crop_testkit_video_frame(rgba: &[u8], width: usize, height: usize) -> (us
     trim_black_borders(rgba, width, height)
 }
 
+/// Stop streaming codec children and wait briefly after the GUI event loop has exited.
+pub fn finish_codec_shutdown() {
+    crate::codec_process::request_shutdown();
+    let deadline = std::time::Instant::now() + Duration::from_millis(600);
+    while !crate::codec_process::is_idle() && std::time::Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn run_h264_ffmpeg_decoder(
     stop: Arc<AtomicBool>,
     h264_rx: std::sync::mpsc::Receiver<Vec<u8>>,
@@ -3087,20 +3095,13 @@ fn run_h264_ffmpeg_decoder(
 
     let decoded_counter = Arc::new(AtomicU64::new(0));
     let mailbox = CallFrameMailbox::default();
-    while !stop.load(Ordering::Relaxed) {
+    while !stop.load(Ordering::Relaxed) && !crate::codec_process::is_shutting_down() {
         synced.store(false, Ordering::Relaxed);
         let Some(mut child) = spawn_ffmpeg_h264_child() else {
             return;
         };
         crate::voip_log::line("VDEC", "ffmpeg decoder started");
-        let Some(mut stdin) = child.stdin.take() else {
-            let _ = child.kill();
-            return;
-        };
-        let Some(mut stdout) = child.stdout.take() else {
-            let _ = child.kill();
-            return;
-        };
+        let pipes = child.stdin.take().zip(child.stdout.take());
         if let Some(mut stderr) = child.stderr.take() {
             thread::spawn(move || {
                 let mut buf = [0u8; 512];
@@ -3119,6 +3120,13 @@ fn run_h264_ffmpeg_decoder(
                 }
             });
         }
+        let stop_codec = stop.clone();
+        let codec = crate::codec_process::CodecProcess::supervise(child, move || {
+            stop_codec.load(Ordering::Relaxed)
+        });
+        let Some((mut stdin, mut stdout)) = pipes else {
+            return;
+        };
 
         let stop_reader = stop.clone();
         let gui_tx_r = gui_tx.clone();
@@ -3151,7 +3159,7 @@ fn run_h264_ffmpeg_decoder(
         let mut fed_without_decode = 0u64;
         let mut restart_decoder = false;
 
-        while !stop.load(Ordering::Relaxed) {
+        while !stop.load(Ordering::Relaxed) && !crate::codec_process::is_shutting_down() {
             match h264_rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(nal) => {
                     if !synced.load(Ordering::Relaxed) {
@@ -3223,8 +3231,7 @@ fn run_h264_ffmpeg_decoder(
         }
 
         drop(stdin);
-        let _ = child.kill();
-        let _ = child.wait();
+        drop(codec);
         let _ = reader_handle.join();
         if !restart_decoder || stop.load(Ordering::Relaxed) {
             break;

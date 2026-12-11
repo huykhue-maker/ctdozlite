@@ -14,6 +14,7 @@ pub mod backup_recovery;
 pub mod call;
 pub mod chat;
 pub mod clock;
+mod codec_process;
 pub mod crypto;
 #[cfg(feature = "full")]
 pub mod doc_preview;

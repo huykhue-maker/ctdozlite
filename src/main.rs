@@ -130,8 +130,16 @@ fn main() -> Result<()> {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let bt = std::backtrace::Backtrace::force_capture();
-        let msg = format!("[{ts}] PANIC: {info}\n{bt}\n");
+        let msg = if cfg!(feature = "lite") {
+            let location = info.location().and_then(|location| {
+                let file = std::path::Path::new(location.file()).file_name()?.to_str()?;
+                Some(format!("{file}:{}", location.line()))
+            });
+            format!("[{ts}] PANIC at {}\n", location.as_deref().unwrap_or("unknown"))
+        } else {
+            let backtrace = std::backtrace::Backtrace::force_capture();
+            format!("[{ts}] PANIC: {info}\n{backtrace}\n")
+        };
         eprint!("{msg}");
         if let Ok(mut f) = std::fs::OpenOptions::new()
             .create(true)
@@ -486,9 +494,7 @@ fn main() -> Result<()> {
                 let _ = writeln!(f, "[{ts}] EFRAME_EXIT_ERR: {e}");
             }
         }
-        if res.is_ok() {
-            std::process::exit(0);
-        }
+        media::finish_codec_shutdown();
         return res;
     }
 

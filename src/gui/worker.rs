@@ -35,14 +35,9 @@ async fn process_sync_v2_msg_batch(
     let _ = gui_tx.send(GuiEvent::StatusUpdate(note));
     ctx.request_repaint();
 
-    crate::logger::log_sync(&format!("batch msg về: sync={} last={}", sync_id, is_last));
     match crate::history_sync::import_sync_v2_messages_inner(s, url, Some(sync_id), is_last).await {
         Ok(count) => {
             let total = crate::history_sync::add_sync_v2_imported_count(count);
-            crate::logger::log_sync(&format!(
-                "msg OK: sync={} count={} total={} last={}",
-                sync_id, count, total, is_last
-            ));
             if is_last {
                 crate::history_sync::mark_sync_v2_last_seen();
             }
@@ -72,8 +67,7 @@ async fn process_sync_v2_msg_batch(
         }
         Err(e) => {
             drop(inflight);
-            crate::logger::log_sync(&format!("msg FAIL: sync={} err={}", sync_id, e));
-            let err = format!("⚠️ Lỗi giải mã tin nhắn Sync v2 ({sync_id}): {e}");
+            let err = crate::login::authentication_failure_message(&e, "⚠️ Không giải mã được tin nhắn đồng bộ.").to_owned();
             crate::history_sync::set_last_mobile_sync_status(Some(err.clone()));
             let _ = gui_tx.send(GuiEvent::StatusUpdate(err));
         }
@@ -131,9 +125,6 @@ pub(super) async fn handle_mobile_sync_controls(
                     && crate::history_sync::active_v2_sync_id().as_deref()
                         != Some(sync_id.as_str())
                 {
-                    crate::logger::log_sync(&format!(
-                        "bỏ qua WaitingConfirmOnPhone session cũ: sync={sync_id}"
-                    ));
                     continue;
                 }
                 let note = "📲 Đang chờ bạn bấm 'Đồng bộ' trên màn hình Zalo điện thoại…".to_string();
@@ -170,7 +161,6 @@ pub(super) async fn handle_mobile_sync_controls(
                 ..
             } => {
                 if !crate::history_sync::mark_backup_url_seen(&url) {
-                    crate::logger::log_sync(&format!("bỏ qua BackupReady trùng: {file_name}"));
                     continue;
                 }
                 let status_dl = format!("📥 Đang tải và giải mã gói đồng bộ tin nhắn ({file_name})…");
@@ -209,10 +199,6 @@ pub(super) async fn handle_mobile_sync_controls(
                     // Send `cmd 591` (OutDated) at most once per stale session; replayed `603_1`
                     // batches would otherwise flood the socket with duplicate dispose frames.
                     if crate::history_sync::mark_stale_sync_v2_disposed(&sync_id) {
-                        crate::logger::log_sync(&format!(
-                            "bỏ qua + dọn 591 batch cũ: sync={} type={}",
-                            sync_id, batch_type
-                        ));
                         crate::socket::send_sync_ack_delete(
                             &sync_id,
                             crate::socket::SYNC_DISPOSE_OUTDATED,
@@ -222,10 +208,6 @@ pub(super) async fn handle_mobile_sync_controls(
                 }
 
                 if !crate::history_sync::mark_sync_v2_batch_seen(&sync_id, batch_type, &url) {
-                    crate::logger::log_sync(&format!(
-                        "bỏ qua batch trùng: sync={} type={}",
-                        sync_id, batch_type
-                    ));
                     continue;
                 }
 
@@ -235,14 +217,9 @@ pub(super) async fn handle_mobile_sync_controls(
                     crate::history_sync::set_last_mobile_sync_status(Some(note.clone()));
                     let _ = gui_tx.send(GuiEvent::StatusUpdate(note));
                     ctx.request_repaint();
-                    crate::logger::log_sync(&format!("batch meta về: sync={}", sync_id));
                     match crate::history_sync::import_sync_v2_meta(&s, &url).await {
                         Ok(meta) => {
                             crate::history_sync::record_sync_v2_session(&sync_id, &meta.session_id);
-                            crate::logger::log_sync(&format!(
-                                "meta OK: sync={} session={}",
-                                sync_id, meta.session_id
-                            ));
                             let pending = crate::history_sync::drain_pending_sync_v2_batches(&sync_id);
                             if pending.is_empty() {
                                 let ok_note = "📲 Đã giải mã thông tin phiên từ điện thoại — đang chờ gói tin nhắn…".to_string();
@@ -250,9 +227,6 @@ pub(super) async fn handle_mobile_sync_controls(
                                 let _ = gui_tx.send(GuiEvent::StatusUpdate(ok_note));
                             } else {
                                 let pending_len = pending.len();
-                                crate::logger::log_sync(&format!(
-                                    "meta OK -> giải mã {pending_len} batch msg đã xếp hàng: sync={sync_id}"
-                                ));
                                 let mut drain_inflight =
                                     Some(crate::history_sync::SyncV2InflightGuard::enter());
                                 for (idx, (pending_url, pending_is_last)) in
@@ -278,8 +252,7 @@ pub(super) async fn handle_mobile_sync_controls(
                             }
                         }
                         Err(e) => {
-                            let err = format!("⚠️ Lỗi giải mã phiên Sync v2 ({sync_id}): {e}");
-                            crate::logger::log_sync(&format!("meta FAIL: sync={} err={}", sync_id, e));
+                            let err = crate::login::authentication_failure_message(&e, "⚠️ Không giải mã được phiên đồng bộ.").to_owned();
                             crate::history_sync::set_last_mobile_sync_status(Some(err.clone()));
                             let _ = gui_tx.send(GuiEvent::StatusUpdate(err));
                         }
@@ -294,10 +267,6 @@ pub(super) async fn handle_mobile_sync_controls(
                             &url,
                             is_last,
                         );
-                        crate::logger::log_sync(&format!(
-                            "batch msg xếp hàng chờ meta: sync={} queued={} last={}",
-                            sync_id, queued, is_last
-                        ));
                         let wait_note = format!(
                             "⏳ Đã nhận {queued} gói tin nhắn từ điện thoại — đang chờ gói khóa phiên (metadata)…"
                         );
@@ -318,11 +287,6 @@ pub(super) async fn handle_mobile_sync_controls(
                         Some(inflight),
                     )
                     .await;
-                } else {
-                    crate::logger::log_sync(&format!(
-                        "batch unknown type: sync={} type={} last={}",
-                        sync_id, batch_type, is_last
-                    ));
                 }
             }
             crate::chat::MobileSyncControlEvent::SyncV2EmptyDone { sync_id } => {
@@ -331,9 +295,6 @@ pub(super) async fn handle_mobile_sync_controls(
                 {
                     continue;
                 }
-                crate::logger::log_sync(&format!(
-                    "sync v2 empty done (isLast=1, no url): sync={sync_id}"
-                ));
                 crate::history_sync::mark_sync_v2_last_seen();
                 let fin = "🎉 Đã đồng bộ thành công (không có tin nhắn mới cần tải thêm từ điện thoại)!".to_string();
                 crate::history_sync::set_last_mobile_sync_status(Some(fin.clone()));
@@ -346,14 +307,9 @@ pub(super) async fn handle_mobile_sync_controls(
                 {
                     continue;
                 }
-                let woke = if !sync_id.is_empty() {
-                    crate::socket::send_mobile_wakeup(&sync_id)
-                } else {
-                    false
-                };
-                crate::logger::log_sync(&format!(
-                    "phone idle (status=2): sync={sync_id} wakeup_592={woke}"
-                ));
+                if !sync_id.is_empty() {
+                    crate::socket::send_mobile_wakeup(&sync_id);
+                }
                 let note = "📱 Zalo trên điện thoại đang tạm nghỉ (nền) — hãy giữ màn hình Zalo trên điện thoại mở để tiếp tục gửi tin nhắn…".to_string();
                 crate::history_sync::set_last_mobile_sync_status(Some(note.clone()));
                 let _ = gui_tx.send(GuiEvent::StatusUpdate(note));
@@ -374,7 +330,6 @@ pub(super) async fn handle_mobile_sync_controls(
                 {
                     continue;
                 }
-                crate::logger::log_sync(&format!("V1 phone status: {status:?}"));
                 if let MobileSyncV1Status::Failed(code) = status {
                     let note = format!("⚠️ Lỗi đồng bộ V1 từ điện thoại (mã {code})");
                     crate::history_sync::set_last_mobile_sync_status(Some(note.clone()));
@@ -391,9 +346,6 @@ pub(super) async fn handle_mobile_sync_controls(
                 if !sync_id.is_empty()
                     && crate::history_sync::active_v2_sync_id().as_deref() != Some(sync_id.as_str())
                 {
-                    crate::logger::log_sync(&format!(
-                        "bỏ qua SyncV2Error session cũ: sync={sync_id} err={err} last={is_last}"
-                    ));
                     continue;
                 }
                 // Unscoped V2 errors must not overwrite UI status when
@@ -404,9 +356,6 @@ pub(super) async fn handle_mobile_sync_controls(
                 {
                     continue;
                 }
-                crate::logger::log_sync(&format!(
-                    "sync v2 error: sync={sync_id} err={err} last={is_last} msg={message}"
-                ));
                 let total = crate::history_sync::sync_v2_imported_count();
                 let note = if !is_last {
                     // Cảnh báo cục bộ 1 phân vùng (vd OA `errorCode: 502`, `isLast: 0`):
@@ -2591,8 +2540,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     .map(|l| l.uin.as_str())
                                     .unwrap_or_default()
                                     .to_string();
-                                if !cur_sek.is_empty()
-                                    && (ws_rx.is_none() || ws_sek != cur_sek || ws_uin != cur_uin)
+                                if cur_sek.is_empty() {
+                                    ws_rx = None;
+                                    ws_sek.clear();
+                                    ws_uin.clear();
+                                } else if ws_rx.is_none() || ws_sek != cur_sek || ws_uin != cur_uin
                                 {
                                     ws_sek = cur_sek;
                                     ws_uin = cur_uin;
@@ -2955,6 +2907,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             if let Some(jump_secs) =
                                 crate::app_lock::classify_sleep_jump(last_wall, now_wall, true)
                             {
+                                crate::socket::reconnect_after_resume();
                                 let _ = gui_tx_lock.send(GuiEvent::SystemWakeDetected { jump_secs });
                                 ctx_lock.request_repaint();
                             } else if IDLE_LOCK_TIMEOUT_SECS
@@ -6268,15 +6221,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         };
                                         let client = { session_clone.lock().await.clone().http };
                                         let fetch_url = crate::store::jxl_to_jpg_url(&url);
-                                        let photo_preview = key.starts_with("thumb_");
-                                        let log_response = |status: reqwest::StatusCode| {
-                                            if photo_preview {
-                                                crate::logger::log_sync(&format!(
-                                                    "image preview request failed: HTTP {}",
-                                                    status.as_u16()
-                                                ));
-                                            }
-                                        };
                                         let mut permanent = false;
                                         let mut hint = fetch_url.clone();
                                         let mut body = match client
@@ -6291,22 +6235,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 resp.bytes().await.ok()
                                             }
                                             Ok(resp) => {
-                                                log_response(resp.status());
                                                 if matches!(resp.status().as_u16(), 403 | 404 | 410) {
                                                     permanent = true;
                                                 }
                                                 None
                                             }
-                                            Err(err) => {
-                                                if photo_preview {
-                                                    crate::logger::log_sync(if err.is_timeout() {
-                                                        "image preview request timed out"
-                                                    } else {
-                                                        "image preview request failed before HTTP response"
-                                                    });
-                                                }
-                                                None
-                                            }
+                                            Err(_) => None,
                                         };
                                         if body.is_none() && fetch_url != url {
                                             hint = url.clone();
@@ -6323,7 +6257,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                     resp.bytes().await.ok()
                                                 }
                                                 Ok(resp) => {
-                                                    log_response(resp.status());
                                                     if !matches!(resp.status().as_u16(), 403 | 404 | 410) {
                                                         permanent = false;
                                                     }
@@ -6375,9 +6308,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     }
                                     let decoded = decode_image_with_fallback(&bytes, &decode_hint);
                                     let Some((mut dyn_img, transcoded_png)) = decoded else {
-                                        if key.starts_with("thumb_") {
-                                            crate::logger::log_sync("image preview decode failed");
-                                        }
                                         if !from_network {
                                             // Corrupt cache entry: drop it so the next request refetches.
                                             let _ = std::fs::remove_file(&cache_path);

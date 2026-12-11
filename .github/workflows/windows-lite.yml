@@ -210,16 +210,17 @@ jobs:
           $process.WaitForExit()
           $version = (Get-Content $versionFile -Raw).Trim()
           $version | Set-Content baseline-logs/smoke.txt
-          if ($process.ExitCode -ne 0 -or $version -ne 'Nhevio v0.1.7-rc.1') { throw 'Unexpected --version result' }
-
           $metadata = (Get-Item -LiteralPath $destExe).VersionInfo
-          if ($metadata.ProductName -ne 'Nhevio' -or $metadata.OriginalFilename -ne 'Nhevio.exe') {
+          $productVersion = $metadata.ProductVersion
+          if ($process.ExitCode -ne 0 -or $productVersion -cnotmatch '^\d+\.\d+\.\d+-rc\.\d+$' -or
+              $version -cne "Nhevio v$productVersion") { throw 'Unexpected --version result' }
+          if ($metadata.ProductName -cne 'Nhevio' -or $metadata.OriginalFilename -cne 'Nhevio.exe') {
             throw 'Expected Nhevio PE version metadata'
           }
           Copy-Item README.md, LICENSE-MIT, LICENSE-APACHE, CHANGELOG.md -Destination $portable
           $branding = (New-Item -ItemType Directory -Force (Join-Path $portable 'branding')).FullName
           Copy-Item src/assets/nhevio/logo.svg, src/assets/nhevio/app.ico -Destination $branding
-          @("Product=Nhevio", "Version=0.1.7-rc.1", "Commit=$(git rev-parse HEAD)") |
+          @("Product=Nhevio", "Version=$productVersion", "Commit=$(git rev-parse HEAD)") |
             Set-Content (Join-Path $portable 'VERSION.txt')
           Copy-Item docs/lite/RUN_LITE_WINDOWS.md -Destination $portable
           $licenses = (New-Item -ItemType Directory -Force (Join-Path $portable 'licenses')).FullName

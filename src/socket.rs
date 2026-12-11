@@ -74,11 +74,29 @@ pub fn is_connected() -> bool {
     WS_ACTIVE_AUTHED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-struct ActiveConnGuard(bool);
+struct ActiveConnGuard(Option<mpsc::UnboundedSender<Vec<u8>>>);
+
+impl ActiveConnGuard {
+    fn set_authenticated(&self) {
+        if let Some(owner) = &self.0 {
+            if let Ok(slot) = WS_OUTBOUND_TX.lock() {
+                if slot.as_ref().is_some_and(|tx| tx.same_channel(owner)) {
+                    WS_ACTIVE_AUTHED.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        }
+    }
+}
+
 impl Drop for ActiveConnGuard {
     fn drop(&mut self) {
-        if self.0 {
-            WS_ACTIVE_AUTHED.store(false, std::sync::atomic::Ordering::Relaxed);
+        if let Some(owner) = &self.0 {
+            if let Ok(mut slot) = WS_OUTBOUND_TX.lock() {
+                if slot.as_ref().is_some_and(|tx| tx.same_channel(owner)) {
+                    *slot = None;
+                    WS_ACTIVE_AUTHED.store(false, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
         }
     }
 }
@@ -136,17 +154,21 @@ pub fn send_sync_ack_delete(sync_id: &str, reason: u8) -> bool {
             "reason": reason,
         }
     });
-    let ok = send_ws_frame(CMD_SYNC_ACK_DELETE, 0, 1, Some(&body));
-    crate::logger::log_sync(&format!(
-        "591 gửi: sync={} reason={} ws_591={ok}",
-        sync_id, reason
-    ));
-    ok
+    send_ws_frame(CMD_SYNC_ACK_DELETE, 0, 1, Some(&body))
 }
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
                   (KHTML, like Gecko) ZaloPC/26.10.11 Chrome/122.0.0.0 Electron/29.0.0 Safari/537.36";
 
 const PING_SECS: u64 = 15;
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
+const AUTH_TIMEOUT: Duration = Duration::from_secs(20);
+static RESUME: std::sync::LazyLock<tokio::sync::watch::Sender<()>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::channel(()).0);
+
+/// Reconnect live sockets after the desktop watchdog detects OS resume.
+pub(crate) fn reconnect_after_resume() {
+    RESUME.send_replace(());
+}
 
 // -- wire level ----------------------------------------------------------------
 
@@ -164,16 +186,6 @@ fn trace_on() -> bool {
 fn trace(msg: impl std::fmt::Display) {
     if trace_on() {
         eprintln!("[ws] {msg}");
-    }
-}
-
-fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        let mut out: String = s.chars().take(max).collect();
-        out.push('…');
-        out
     }
 }
 
@@ -233,8 +245,7 @@ fn percent_decode(s: &str) -> String {
 fn inflate(buf: &[u8]) -> Result<Vec<u8>> {
     use std::io::Read;
     if trace_on() {
-        let head: String = buf.iter().take(12).map(|b| format!("{b:02x}")).collect();
-        trace(format!("inflate input {} bytes head={head}", buf.len()));
+        trace(format_args!("inflate input {} bytes", buf.len()));
     }
     let attempts: [(&str, fn(&[u8]) -> Box<dyn Read + '_>); 2] = [
         ("gzip", |b| Box::new(flate2::read::GzDecoder::new(b))),
@@ -516,6 +527,7 @@ enum SocketRole {
 
 fn spawn_with_role(sess: Session, role: SocketRole) -> mpsc::UnboundedReceiver<WsEvent> {
     let (tx, rx) = mpsc::unbounded_channel();
+    let mut resume = RESUME.subscribe();
     tokio::spawn(async move {
         let mut backoff = 2u64;
         let mut endpoint_idx = 0usize;
@@ -523,12 +535,18 @@ fn spawn_with_role(sess: Session, role: SocketRole) -> mpsc::UnboundedReceiver<W
         let mut queue_cursors: std::collections::HashMap<(u16, u8), Value> =
             std::collections::HashMap::new();
         loop {
-            match run_once(&sess, &tx, endpoint_idx, role, &mut queue_cursors).await {
-                Ok(reason) => trace(format!("closed: {reason}")),
-                Err(e) => trace(format!("error: {e:#}")),
-            }
-            if tx.is_closed() {
-                break;
+            tokio::select! {
+                _ = tx.closed() => break,
+                _ = resume.changed() => {
+                    backoff = 2;
+                    continue;
+                }
+                result = run_once(&sess, &tx, endpoint_idx, role, &mut queue_cursors) => {
+                    match result {
+                        Ok(reason) => trace(format_args!("closed: {reason}")),
+                        Err(_) => trace("transport error"),
+                    }
+                }
             }
             if role == SocketRole::Active && crate::lifecycle_diagnostics::enabled() {
                 tokio::task::spawn_blocking(|| {
@@ -539,6 +557,10 @@ fn spawn_with_role(sess: Session, role: SocketRole) -> mpsc::UnboundedReceiver<W
             endpoint_idx = endpoint_idx.wrapping_add(1);
             tokio::select! {
                 _ = tx.closed() => break,
+                _ = resume.changed() => {
+                    backoff = 2;
+                    continue;
+                }
                 _ = tokio::time::sleep(Duration::from_secs(backoff)) => {}
             }
             backoff = (backoff * 2).min(30);
@@ -554,10 +576,7 @@ async fn run_once(
     role: SocketRole,
     queue_cursors: &mut std::collections::HashMap<(u16, u8), Value>,
 ) -> Result<String> {
-    let url = build_url(sess, endpoint_idx);
-    trace(format!("connect {url}"));
-
-    let mut req = url.clone().into_client_request()?;
+    let mut req = build_url(sess, endpoint_idx).into_client_request()?;
     {
         let h = req.headers_mut();
         if let Some(sek) = sess.zpw_sek.as_deref().filter(|s| !s.is_empty()) {
@@ -571,18 +590,14 @@ async fn run_once(
         h.insert(USER_AGENT, HeaderValue::from_static(UA));
     }
 
-    let (mut ws, resp) = match connect_async(req).await {
+    let (mut ws, resp) = match tokio::time::timeout(HANDSHAKE_TIMEOUT, connect_async(req)).await? {
         Ok(pair) => pair,
         Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => {
-            let mut detail = format!("handshake status {}", resp.status());
-            for (k, v) in resp.headers() {
-                detail.push_str(&format!("\n  {k}: {}", v.to_str().unwrap_or("<bin>")));
-            }
-            bail!("{detail}");
+            bail!("handshake status {}", resp.status());
         }
         Err(e) => return Err(e.into()),
     };
-    trace(format!("handshake {}", resp.status()));
+    trace(format_args!("handshake {}", resp.status()));
 
     const MAX_PENDING_OUTBOUND: usize = 32;
     let mut cipher_key: Option<Vec<u8>> = None;
@@ -596,22 +611,20 @@ async fn run_once(
     // A passive socket keeps its sender private: `_out_tx` stays alive so `out_rx`
     // simply never yields, and the global outbound slot keeps pointing at the active socket.
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Vec<u8>>();
-    let _conn_guard = ActiveConnGuard(role == SocketRole::Active);
-    let _out_tx = match role {
-        SocketRole::Active => {
-            if let Ok(mut g) = WS_OUTBOUND_TX.lock() {
-                *g = Some(out_tx);
-            }
-            None
+    let conn_guard = ActiveConnGuard((role == SocketRole::Active).then(|| out_tx.clone()));
+    if let Some(owner) = &conn_guard.0 {
+        if let Ok(mut slot) = WS_OUTBOUND_TX.lock() {
+            *slot = Some(owner.clone());
+            WS_ACTIVE_AUTHED.store(false, std::sync::atomic::Ordering::Relaxed);
         }
-        SocketRole::Passive => Some(out_tx),
-    };
+    }
+    let _out_tx = out_tx;
+    let auth_deadline = tokio::time::sleep(AUTH_TIMEOUT);
+    tokio::pin!(auth_deadline);
     loop {
         tokio::select! {
-            // The owner dropped the receiver (account switched or removed): close the
-            // connection instead of keeping a second session alive for that account.
-            _ = tx.closed() => {
-                return Ok("receiver dropped".into());
+            _ = &mut auth_deadline, if !authed => {
+                return Ok("authentication timed out".into());
             }
             _ = ping.tick() => {
                 if authed {
@@ -639,15 +652,15 @@ async fn run_once(
                 let incoming = incoming?;
                 let buf = match incoming {
                     Message::Binary(b) => b,
-                    Message::Text(t) => {
-                        trace(format!("<- text {}", truncate(t.as_str(), 200)));
+                    Message::Text(_) => {
+                        trace("<- text frame");
                         continue;
                     }
                     Message::Ping(p) => {
                         ws.send(Message::Pong(p)).await?;
                         continue;
                     }
-                    Message::Close(c) => return Ok(format!("close {c:?}")),
+                    Message::Close(_) => return Ok("peer closed".into()),
                     _ => continue,
                 };
 
@@ -658,10 +671,7 @@ async fn run_once(
 
                 let encrypt = envelope.get("encrypt").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
                 let err = envelope.get("error_code").and_then(|v| v.as_i64());
-                trace(format!(
-                    "<- v{version} cmd={cmd} sub={sub_cmd} enc={encrypt} err={err:?} {}",
-                    truncate(&envelope.to_string(), 300)
-                ));
+                trace(format_args!("<- v{version} cmd={cmd} sub={sub_cmd} enc={encrypt} err={err:?}"));
 
                 if cmd == CMD_AUTHEN {
                     if let Some(key) = envelope.get("key").and_then(|v| v.as_str()) {
@@ -675,16 +685,13 @@ async fn run_once(
                     }
                     let raw = envelope.get("data").and_then(|v| v.as_str()).unwrap_or_default();
                     let plain = decrypt_payload(cipher_key.as_deref(), encrypt, raw)?;
-                    let text = String::from_utf8_lossy(&plain).into_owned();
-                    trace(format!("auth body {}", truncate(&text, 1200)));
-                    let auth: Value = serde_json::from_str(&text)?;
-                    if auth.get("error_code").and_then(|v| v.as_i64()) != Some(0) {
-                        return Err(anyhow!("auth rejected: {text}"));
+                    let auth: Value = serde_json::from_slice(&plain)?;
+                    let code = auth.get("error_code").and_then(Value::as_i64);
+                    if code != Some(0) {
+                        return Err(anyhow!("authentication rejected (code {code:?})"));
                     }
                     authed = true;
-                    if role == SocketRole::Active {
-                        WS_ACTIVE_AUTHED.store(true, std::sync::atomic::Ordering::Relaxed);
-                    }
+                    conn_guard.set_authenticated();
                     let _ = tx.send(WsEvent { cmd, sub_cmd, version, payload: auth.clone() });
 
                     for (qcmd, qsub) in queues_from_auth(&auth) {
@@ -758,13 +765,6 @@ async fn run_once(
                         ))
                         .await;
                     trace(format!("-> pull next {qkey} {id}"));
-                }
-                // Log response của Sync V2 (590/591/592) để biết server ack hay từ chối.
-                if cmd == CMD_SYNC_REQUEST
-                    || cmd == CMD_SYNC_ACK_DELETE
-                    || cmd == CMD_SYNC_MOBILE_WAKE_UP
-                {
-                    crate::logger::log_sync(&format!("WS về cmd={cmd}: {}", payload.to_string().chars().take(400).collect::<String>()));
                 }
                 if tx.send(WsEvent { cmd, sub_cmd, version, payload }).is_err() {
                     return Ok("receiver dropped".into());

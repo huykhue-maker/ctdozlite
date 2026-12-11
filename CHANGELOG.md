@@ -1,9 +1,17 @@
 # Changelog
 
+## Nhevio 0.1.7-rc.2
+
+- SQLite phục hồi giao dịch snapshot lỗi và TestKit lọc peak RAM theo độ phủ tiến trình.
+- Audit tự động theo diff cho nhánh Lite. Chẩn đoán đồng bộ dùng sự kiện cố định khi bật tùy chọn, thay cho nhật ký payload.
+- Khởi tạo WebSocket có deadline và được khởi động lại khi watchdog phát hiện hệ thống thức dậy.
+- Tiến trình FFmpeg phát và giải mã được theo dõi riêng để có thể dừng khi pipe đang chờ. Giao diện xử lý sự kiện theo lượt có giới hạn.
+
 ## Nhevio 0.1.7-rc.1
 
 - Nhận diện riêng, mục Giới thiệu và gói Windows Nhevio.exe đi kèm TestKit 2.0.
 - Giữ hồ sơ, tên dự án nội bộ và đường dẫn dữ liệu tương thích với ctdozlite.
+- Bảng màu Nhevio sáng và tối, đăng nhập thích ứng và điều hướng có nhãn.
 
 Mọi thay đổi đáng chú ý của `ctdozlite` được ghi nhận tại tệp này theo chuẩn [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/) và [Semantic Versioning](https://semver.org/).
 Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes](docs/adr/0003-changelog-policy.md).
@@ -231,7 +239,3 @@ Cảm ơn [@Trinity030-dev](https://github.com/Trinity030-dev) vì các báo cá
 - Đồng bộ lịch sử phân trang có lưu trạng thái (`src/history_sync.rs`) và giải mã gói sao lưu lịch sử Zalo PC (`src/history_backup.rs`).
 - Trình tự cập nhật an toàn có kiểm tra mã băm SHA-256 và chữ ký tệp thực thi (`src/updater.rs`).
 - Hỗ trợ tùy chọn `--data-dir` và biến môi trường `CTDOZLITE_DATA_DIR` (`src/paths.rs`).
-
-### Giao diện Release Candidate
-
-- Bảng màu Nhevio sáng và tối, đăng nhập thích ứng theo bề ngang, tab hỗ trợ focus và tiêu đề hội thoại mới.
