@@ -8,7 +8,7 @@ use crate::{
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
@@ -16,13 +16,29 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub(crate) struct App {
     binary: PathBuf,
+    lite: bool,
 }
 
 impl App {
     fn new(root: &Path) -> Self {
         Self {
             binary: root.join(package::APP),
+            lite: true,
         }
+    }
+    fn official() -> Option<Self> {
+        [
+            ("LOCALAPPDATA", "Programs/Zalo/Zalo.exe"),
+            ("ProgramFiles", "Zalo/Zalo.exe"),
+            ("ProgramFiles(x86)", "Zalo/Zalo.exe"),
+        ]
+        .into_iter()
+        .filter_map(|(env, name)| std::env::var_os(env).map(|base| PathBuf::from(base).join(name)))
+        .find(|binary| binary.is_file())
+        .map(|binary| Self {
+            binary,
+            lite: false,
+        })
     }
     fn command(&self) -> Command {
         let mut command = Command::new(&self.binary);
@@ -34,13 +50,12 @@ impl App {
         command
     }
     fn open(&self, profile: &Path) -> std::io::Result<(Child, Job)> {
-        let mut child = self
-            .command()
-            .creation_flags(CREATE_NO_WINDOW)
-            .arg("--gui")
-            .arg("--data-dir")
-            .arg(profile)
-            .spawn()?;
+        let mut command = self.command();
+        command.creation_flags(CREATE_NO_WINDOW);
+        if self.lite {
+            command.arg("--gui").arg("--data-dir").arg(profile);
+        }
+        let mut child = command.spawn()?;
         let job = Job::own(&mut child)?;
         Ok((child, job))
     }
@@ -188,7 +203,11 @@ impl Runs<'_> {
     }
 
     fn finish(&mut self, child: &mut Child, job: Job, name: &'static str) {
-        (self.progress)("Thoát Zalo Lite bằng Ctrl+Q hoặc menu Thoát ở khay hệ thống.");
+        (self.progress)(if name == "comparison_official_exit" {
+            "Thoát Zalo chính thức từ khay hệ thống."
+        } else {
+            "Thoát Zalo Lite bằng Ctrl+Q hoặc menu Thoát ở khay hệ thống."
+        });
         let end = Instant::now() + Duration::from_secs(25);
         let mut code = None;
         while Instant::now() < end && !self.cancel.load(Ordering::Relaxed) {
@@ -329,11 +348,318 @@ impl Runs<'_> {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct Markers {
+    pub advance: AtomicU64,
+    pub skip: AtomicU64,
+}
+
+fn epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+impl Runs<'_> {
+    fn await_start(&self, markers: &Markers, instruction: &str) -> bool {
+        let (advance, skip) = (
+            markers.advance.load(Ordering::Relaxed),
+            markers.skip.load(Ordering::Relaxed),
+        );
+        (self.progress)(instruction);
+        let end = Instant::now() + Duration::from_secs(120);
+        while Instant::now() < end
+            && !self.cancel.load(Ordering::Relaxed)
+            && markers.skip.load(Ordering::Relaxed) == skip
+        {
+            if markers.advance.load(Ordering::Relaxed) != advance {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        false
+    }
+
+    fn comparison(&mut self, lite: &App, profile: &Path, markers: &Markers) -> serde_json::Value {
+        use serde_json::json;
+        let Some(official) = App::official() else {
+            self.steps
+                .push(step("comparison", "skip", "official_executable_not_found"));
+            return json!([]);
+        };
+        let mut records = Vec::new();
+        let settings_before = hardware::power_and_display();
+        for (app, key, startup, exit, name) in [
+            (
+                lite,
+                "comparison_lite_idle",
+                "comparison_lite_start",
+                "comparison_lite_exit",
+                "Lite",
+            ),
+            (
+                &official,
+                "comparison_official_idle",
+                "comparison_official_start",
+                "comparison_official_exit",
+                "Zalo chính thức",
+            ),
+        ] {
+            if !self.await_start(markers, &format!("Đóng cả hai ứng dụng. Xác nhận {name} sẽ mở ở trạng thái chưa đăng nhập, rồi nhấn Đánh dấu.")) {
+                self.steps.push(step(startup,"skip","comparable_state_not_confirmed"));
+                continue;
+            }
+            let began = Instant::now();
+            let Ok((mut child, job)) = app.open(profile) else {
+                self.steps
+                    .push(step(startup, "fail", "launch_or_job_assignment_failed"));
+                continue;
+            };
+            let launched = wait_window(&mut child, began, startup, self.cancel);
+            let startup_ms = launched.milliseconds;
+            self.steps.push(launched);
+            if startup_ms.is_none() {
+                drop(job);
+                let _ = child.wait();
+                continue;
+            }
+            (self.progress)(&format!(
+                "Đo {name} trong 60 giây. Giữ nguyên nguồn điện và màn hình."
+            ));
+            let begin = self.rows.len();
+            self.phase(&mut child, &job, key, 60);
+            let samples = &self.rows[begin..];
+            let peak = samples.iter().filter_map(|s| s.private_bytes).max();
+            let mean_cpu = samples
+                .iter()
+                .filter_map(|s| s.cpu_seconds_delta.map(|cpu| (cpu, s.interval_ms)))
+                .fold((0.0, 0u64), |(total, ms), (cpu, delta)| {
+                    (total + cpu, ms + delta)
+                });
+            records.push(json!({"client":if app.lite {"lite"} else {"official"},"phase":"logged_out_idle",
+                "startup_ms":startup_ms,"sample_count":samples.len(),"peak_private_bytes":peak,
+                "executable_bytes":app.binary.metadata().ok().map(|m|m.len()),
+                "cpu_percent_core":(mean_cpu.1>0).then(|| mean_cpu.0 * 100_000.0 / mean_cpu.1 as f64),
+                "condition_matches":settings_before.is_some() && settings_before==hardware::power_and_display(),
+                "completed":samples.len()>=24 && matches!(child.try_wait(),Ok(None))}));
+            if !app.lite {
+                (self.progress)("Thoát Zalo chính thức từ khay. Dùng Hủy lượt đo nếu cần.");
+            }
+            self.finish(&mut child, job, exit);
+        }
+        json!(records)
+    }
+
+    fn battery(&mut self, lite: &App, profile: &Path, markers: &Markers) -> serde_json::Value {
+        use serde_json::json;
+        let official = App::official();
+        let mut records = Vec::new();
+        let baseline = hardware::power_and_display();
+        for (app, name) in [
+            (None, "baseline"),
+            (Some(lite), "lite"),
+            (official.as_ref(), "official"),
+        ] {
+            if name == "official" && app.is_none() {
+                self.steps.push(step(
+                    "battery_official",
+                    "skip",
+                    "official_executable_not_found",
+                ));
+                continue;
+            }
+            if !hardware::on_battery() {
+                self.steps
+                    .push(step("battery", "skip", "discharging_not_observed"));
+                break;
+            }
+            if !self.await_start(markers, &format!("Pin · {name}. Đóng các ứng dụng Zalo đang mở và giữ nguyên màn hình. Chọn Đánh dấu để đo 15 phút hoặc Bỏ qua.")) {
+                self.steps.push(step("battery","skip","user_skipped"));
+                continue;
+            }
+            let mut process = None;
+            if let Some(app) = app {
+                match app.open(profile) {
+                    Ok(owned) => process = Some(owned),
+                    Err(_) => {
+                        self.steps
+                            .push(step("battery", "fail", "launch_or_job_assignment_failed"));
+                        continue;
+                    }
+                }
+            }
+            let start = Instant::now();
+            let conn = wmi::WMIConnection::with_namespace_path(r"ROOT\WMI").ok();
+            let mut rates = Vec::new();
+            let mut cpu = sysinfo::System::new();
+            let mut cpu_samples = Vec::new();
+            cpu.refresh_cpu_usage();
+            let mut start_percent = None;
+            let mut last_percent = None;
+            let mut stable = true;
+            while start.elapsed() < Duration::from_secs(900) && !self.cancel.load(Ordering::Relaxed)
+            {
+                if !hardware::on_battery()
+                    || process
+                        .as_mut()
+                        .is_some_and(|p| !matches!(p.0.try_wait(), Ok(None)))
+                {
+                    stable = false;
+                    break;
+                }
+                if let Some(pct) = hardware::battery_percent() {
+                    start_percent.get_or_insert(pct);
+                    last_percent = Some(pct);
+                }
+                if start.elapsed() >= Duration::from_secs(5) {
+                    cpu.refresh_cpu_usage();
+                    cpu_samples.push(f64::from(cpu.global_cpu_usage()));
+                }
+                if let Some(rate) = conn.as_ref().and_then(hardware::battery_rate_mw) {
+                    rates.push(rate);
+                }
+                (self.progress)(&format!(
+                    "Pin · {name}, {} / 900 giây. Giá trị là mức xả toàn hệ thống.",
+                    start.elapsed().as_secs()
+                ));
+                let end = Instant::now() + Duration::from_secs(5);
+                while Instant::now() < end && !self.cancel.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+            let duration = start.elapsed().as_secs();
+            stable &= baseline.is_some() && baseline == hardware::power_and_display();
+            let sufficient = stable && duration >= 900 && rates.len() >= 120;
+            let rate =
+                (!rates.is_empty()).then(|| rates.iter().sum::<u64>() as f64 / rates.len() as f64);
+            records.push(json!({"client":name,"wall_seconds":duration,"samples_with_rate":rates.len(),
+                "scope":"system_battery","mean_discharge_mw":rate,"start_percent":start_percent,
+                "end_percent":last_percent,"system_average_cpu_percent":(!cpu_samples.is_empty()).then(||cpu_samples.iter().sum::<f64>()/cpu_samples.len() as f64),"reliability":if sufficient {"measurement_qualified"} else {"insufficient"}}));
+            self.steps.push(if sufficient {
+                step("battery", "pass", "system_discharge_observed")
+            } else {
+                step("battery", "skip", "insufficient_or_conditions_changed")
+            });
+            if let Some((mut child, job)) = process {
+                let exit = if name == "official" {
+                    "comparison_official_exit"
+                } else {
+                    "battery_lite_exit"
+                };
+                self.finish(&mut child, job, exit);
+            }
+        }
+        json!(records)
+    }
+
+    fn guided_usage(&mut self, app: &App, profile: &Path, markers: &Markers) -> serde_json::Value {
+        use serde_json::json;
+        let start = Instant::now();
+        let Ok((mut child, job)) = app.open(profile) else {
+            self.steps.push(step(
+                "usage_launch",
+                "fail",
+                "launch_or_job_assignment_failed",
+            ));
+            return json!([]);
+        };
+        let launched = wait_window(&mut child, start, "usage_launch", self.cancel);
+        let good = launched.status == "pass";
+        self.steps.push(launched);
+        if !good {
+            drop(job);
+            let _ = child.wait();
+            return json!([]);
+        }
+        let mut events = Vec::new();
+        for (key, action) in [
+            ("qr_login", "Đăng nhập QR bằng tài khoản thử nghiệm nếu có."),
+            ("direct_chat", "Nhắn tin cá nhân theo kịch bản thử nghiệm."),
+            ("group_chat", "Nhắn tin nhóm theo kịch bản thử nghiệm."),
+            ("scroll", "Cuộn lịch sử hội thoại của tài khoản thử nghiệm."),
+            ("image_transfer", "Gửi và nhận một ảnh dùng cho kiểm thử."),
+            ("file_transfer", "Gửi và nhận một tệp dùng cho kiểm thử."),
+            ("voice_call", "Thực hiện cuộc gọi thoại thử nghiệm."),
+            ("video_call", "Thực hiện cuộc gọi video thử nghiệm."),
+            ("minimize_in_use", "Thu nhỏ ứng dụng trong khi đang dùng."),
+            ("restore_in_use", "Khôi phục cửa sổ ứng dụng."),
+            (
+                "end_call",
+                "Kết thúc cuộc gọi thử nghiệm nếu đang có cuộc gọi.",
+            ),
+        ] {
+            let (advance, skip) = (
+                markers.advance.load(Ordering::Relaxed),
+                markers.skip.load(Ordering::Relaxed),
+            );
+            (self.progress)(&format!(
+                "{action} Chọn Đánh dấu để bắt đầu đo hoặc Bỏ qua."
+            ));
+            let deadline = Instant::now() + Duration::from_secs(120);
+            while Instant::now() < deadline
+                && !self.cancel.load(Ordering::Relaxed)
+                && markers.advance.load(Ordering::Relaxed) == advance
+                && markers.skip.load(Ordering::Relaxed) == skip
+                && matches!(child.try_wait(), Ok(None))
+            {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            if self.cancel.load(Ordering::Relaxed) || !matches!(child.try_wait(), Ok(None)) {
+                break;
+            }
+            if markers.advance.load(Ordering::Relaxed) == advance
+                || markers.skip.load(Ordering::Relaxed) != skip
+            {
+                self.steps
+                    .push(step(key, "skip", "user_skipped_or_start_timed_out"));
+                continue;
+            }
+            let start_utc = epoch_ms();
+            let advance = markers.advance.load(Ordering::Relaxed);
+            let deadline = Instant::now() + Duration::from_secs(180);
+            (self.progress)(&format!(
+                "{action} Đang đo. Chọn Đánh dấu lần nữa khi xong."
+            ));
+            let mut next = Instant::now();
+            while Instant::now() < deadline
+                && !self.cancel.load(Ordering::Relaxed)
+                && markers.advance.load(Ordering::Relaxed) == advance
+                && markers.skip.load(Ordering::Relaxed) == skip
+                && matches!(child.try_wait(), Ok(None))
+            {
+                if Instant::now() >= next {
+                    self.rows.push(self.collector.sample(&job, key));
+                    next += Duration::from_secs(2);
+                    if next <= Instant::now() {
+                        next = Instant::now() + Duration::from_secs(2);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(80));
+            }
+            let end_utc = epoch_ms();
+            let completed = markers.advance.load(Ordering::Relaxed) != advance
+                && markers.skip.load(Ordering::Relaxed) == skip
+                && !self.cancel.load(Ordering::Relaxed)
+                && matches!(child.try_wait(), Ok(None));
+            self.steps.push(if completed {
+                step(key, "pass", "user_marked_complete")
+            } else {
+                step(key, "skip", "user_skipped_or_interrupted")
+            });
+            events.push(json!({"phase":key,"start_unix_ms":start_utc,"end_unix_ms":end_utc,"user_completed":completed}));
+        }
+        self.finish(&mut child, job, "usage_exit");
+        json!(events)
+    }
+}
+
 pub(crate) fn run(
     root: &Path,
     mode: &str,
     cancel: &AtomicBool,
     progress: &dyn Fn(&str),
+    markers: Option<&Markers>,
 ) -> std::io::Result<(PathBuf, bool)> {
     let path = report::create(root, &hardware::stamp())?;
     progress("Đang đọc cấu hình máy và đo I/O bằng tệp tạm.");
@@ -399,14 +725,28 @@ pub(crate) fn run(
     } else {
         let profile = path.join(".temporary-profile");
         std::fs::create_dir(&profile)?;
-        run.launch(&app, &profile, false);
-        if run
-            .steps
-            .iter()
-            .any(|s| s.name == "first_launch" && s.status == "pass")
-            && (mode != "offline" || hardware::offline_observed())
+        if let Some(markers) =
+            markers.filter(|_| matches!(mode, "real_usage" | "comparison" | "battery"))
         {
-            run.launch(&app, &profile, true);
+            match mode {
+                "real_usage" => {
+                    inventory["usage_markers"] = run.guided_usage(&app, &profile, markers)
+                }
+                "comparison" => {
+                    inventory["official_comparison"] = run.comparison(&app, &profile, markers)
+                }
+                _ => inventory["battery_test"] = run.battery(&app, &profile, markers),
+            }
+        } else {
+            run.launch(&app, &profile, false);
+            if run
+                .steps
+                .iter()
+                .any(|s| s.name == "first_launch" && s.status == "pass")
+                && (mode != "offline" || hardware::offline_observed())
+            {
+                run.launch(&app, &profile, true);
+            }
         }
         if std::fs::remove_dir_all(&profile).is_err() {
             run.steps.push(step(

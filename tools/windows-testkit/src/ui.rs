@@ -22,6 +22,11 @@ const HARDWARE: usize = 3;
 const OPEN: usize = 4;
 const CANCEL: usize = 5;
 const MEDIA: usize = 6;
+const USAGE: usize = 7;
+const ADVANCE: usize = 8;
+const SKIP: usize = 9;
+const COMPARE: usize = 10;
+const BATTERY: usize = 11;
 const TIMER: usize = 1;
 
 enum Event {
@@ -34,6 +39,7 @@ struct State {
     receiver: Option<mpsc::Receiver<Event>>,
     cancelled: Arc<AtomicBool>,
     latest: Option<PathBuf>,
+    markers: Option<Arc<scenario::Markers>>,
 }
 thread_local! { static STATE: RefCell<Option<State>> = const { RefCell::new(None) }; }
 
@@ -48,11 +54,14 @@ fn start(state: &mut State, mode: &'static str) {
     state.receiver = Some(rx);
     state.cancelled = Arc::new(AtomicBool::new(false));
     let cancel = Arc::clone(&state.cancelled);
+    state.markers = matches!(mode, "real_usage" | "comparison" | "battery")
+        .then(|| Arc::new(scenario::Markers::default()));
+    let markers = state.markers.clone();
     std::thread::spawn(move || {
         let reporter = |msg: &str| {
             let _ = tx.send(Event::Progress(msg.to_owned()));
         };
-        let result = scenario::run(&root, mode, &cancel, &reporter)
+        let result = scenario::run(&root, mode, &cancel, &reporter, markers.as_deref())
             .map(|r| r.0)
             .map_err(|_| ());
         let _ = tx.send(Event::Finished(result));
@@ -86,11 +95,20 @@ unsafe extern "system" fn event(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM
                         unsafe { ShellExecuteW(hwnd, wide("open").as_ptr(), file.as_ptr(), null(), null(), SW_SHOWNORMAL) };
                     } else { set_status(state, "Chưa có báo cáo hoàn chỉnh."); }
                 }
-                QUICK | OFFLINE | HARDWARE | MEDIA if state.receiver.is_none() => {
+                ADVANCE | SKIP => {
+                    if let Some(markers) = &state.markers {
+                        let marker = if action == ADVANCE { &markers.advance } else { &markers.skip };
+                        marker.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+                QUICK | OFFLINE | HARDWARE | MEDIA | USAGE | COMPARE | BATTERY if state.receiver.is_none() => {
                     let mode = match wp & 0xffff {
                         OFFLINE => "offline",
                         HARDWARE => "hardware",
                         MEDIA => "media",
+                        USAGE => "real_usage",
+                        COMPARE => "comparison",
+                        BATTERY => "battery",
                         _ => "quick_online",
                     };
                     start(state, mode);
@@ -127,7 +145,7 @@ unsafe extern "system" fn event(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM
                     }
                 }
             }
-            if finished { state.receiver = None; }
+            if finished { state.receiver = None; state.markers = None; }
             0
         }),
         WM_CLOSE => {
@@ -191,7 +209,7 @@ pub(crate) fn show(root: PathBuf) -> io::Result<()> {
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             600,
-            320,
+            420,
             null_mut(),
             null_mut(),
             module,
@@ -201,9 +219,21 @@ pub(crate) fn show(root: PathBuf) -> io::Result<()> {
             return Err(io::Error::last_os_error());
         }
         let status = CreateWindowExW(0, wide("STATIC").as_ptr(), wide("Chọn Quick Test để kiểm tra Zalo Lite online bằng hồ sơ tạm. Không đăng nhập trong lượt Quick.").as_ptr(),
-            WS_CHILD | WS_VISIBLE, 20, 116, 550, 68, hwnd, null_mut(), module, null());
-        let note = CreateWindowExW(0, wide("STATIC").as_ptr(), wide("Báo cáo lưu cục bộ. Full, Real Usage, Comparison và Battery sẽ có trong các mốc sau.").as_ptr(),
-            WS_CHILD | WS_VISIBLE, 20, 194, 550, 65, hwnd, null_mut(), module, null());
+            WS_CHILD | WS_VISIBLE, 20, 205, 550, 68, hwnd, null_mut(), module, null());
+        let note = CreateWindowExW(
+            0,
+            wide("STATIC").as_ptr(),
+            wide("Báo cáo lưu cục bộ. Full có harness riêng và thuộc mốc sau.").as_ptr(),
+            WS_CHILD | WS_VISIBLE,
+            20,
+            242,
+            550,
+            65,
+            hwnd,
+            null_mut(),
+            module,
+            null(),
+        );
         let buttons = [
             button(hwnd, "Quick Test online", QUICK, 20, 20),
             button(hwnd, "Offline Test", OFFLINE, 205, 20),
@@ -211,6 +241,11 @@ pub(crate) fn show(root: PathBuf) -> io::Result<()> {
             button(hwnd, "Mở báo cáo", OPEN, 20, 65),
             button(hwnd, "Hủy lượt đo", CANCEL, 205, 65),
             button(hwnd, "Media H.264", MEDIA, 390, 65),
+            button(hwnd, "Real Usage", USAGE, 20, 110),
+            button(hwnd, "Đánh dấu", ADVANCE, 205, 110),
+            button(hwnd, "Bỏ qua bước", SKIP, 390, 110),
+            button(hwnd, "So sánh Zalo", COMPARE, 20, 155),
+            button(hwnd, "Đo pin", BATTERY, 205, 155),
         ];
         if status.is_null() || note.is_null() || buttons.iter().any(|handle| handle.is_null()) {
             return Err(io::Error::last_os_error());
@@ -225,6 +260,7 @@ pub(crate) fn show(root: PathBuf) -> io::Result<()> {
             receiver: None,
             cancelled: Arc::new(AtomicBool::new(false)),
             latest: None,
+            markers: None,
         }));
         let _ = SetTimer(hwnd, TIMER, 180, None);
         ShowWindow(hwnd, SW_SHOW);

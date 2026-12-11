@@ -34,6 +34,7 @@ fn main() {
                 mode,
                 &std::sync::atomic::AtomicBool::new(false),
                 &|_| {},
+                None,
             )?;
             return Ok(if passed { 0 } else { 1 });
         }

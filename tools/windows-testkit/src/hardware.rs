@@ -385,3 +385,43 @@ pub(crate) fn offline_observed() -> bool {
     };
     probe() == Some(true)
 }
+
+fn power_status() -> Option<SYSTEM_POWER_STATUS> {
+    let mut value = SYSTEM_POWER_STATUS::default();
+    (unsafe { GetSystemPowerStatus(&mut value) } != 0).then_some(value)
+}
+
+pub(crate) fn on_battery() -> bool {
+    power_status().is_some_and(|status| status.ACLineStatus == 0 && status.BatteryFlag & 0x80 == 0)
+}
+
+pub(crate) fn battery_percent() -> Option<u8> {
+    power_status()
+        .map(|status| status.BatteryLifePercent)
+        .filter(|value| *value <= 100)
+}
+
+pub(crate) fn battery_rate_mw(conn: &WMIConnection) -> Option<u64> {
+    let rows = query(
+        conn,
+        "SELECT DischargeRate FROM BatteryStatus WHERE Discharging = TRUE",
+    )?;
+    let rates: Vec<_> = rows
+        .iter()
+        .filter_map(|row| number(row, "DischargeRate"))
+        .filter(|rate| *rate > 0 && *rate < u64::from(u32::MAX))
+        .collect();
+    (!rates.is_empty() && rates.len() == rows.len()).then(|| rates.iter().sum())
+}
+
+pub(crate) fn power_and_display() -> Option<Value> {
+    let status = power_status()?;
+    let mut display = DEVMODEW {
+        dmSize: size_of::<DEVMODEW>() as u16,
+        ..DEVMODEW::default()
+    };
+    // SAFETY: The display settings query writes to the initialized DEVMODEW.
+    (status.ACLineStatus != 255 && unsafe { EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut display) } != 0)
+        .then(||json!({"ac":status.ACLineStatus,"width":display.dmPelsWidth,
+            "height":display.dmPelsHeight,"refresh":display.dmDisplayFrequency,"scale":display_scale(),"plan":active_power_plan()}))
+}

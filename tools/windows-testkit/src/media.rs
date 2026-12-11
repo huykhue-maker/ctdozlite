@@ -49,6 +49,7 @@ fn version(path: &Path) -> Option<String> {
     let reader = std::thread::spawn(move || {
         let mut output = Vec::new();
         (&mut stdout).take(256).read_to_end(&mut output).ok()?;
+        std::io::copy(&mut stdout, &mut std::io::sink()).ok()?;
         let text = String::from_utf8_lossy(&output);
         let token = text
             .lines()

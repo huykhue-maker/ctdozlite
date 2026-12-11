@@ -73,8 +73,12 @@ fn json_file(path: &Path, value: &Value) -> io::Result<()> {
 pub(crate) fn export(path: &Path) -> io::Result<()> {
     let temp = path.join("AI_HANDOFF.zip.tmp");
     let mut archive = zip::ZipWriter::new(File::create(&temp)?);
-    for file in FILES {
-        archive.start_file(*file, SimpleFileOptions::default())?;
+    for file in FILES.iter().copied().chain(
+        ["COMPARISON.csv"]
+            .into_iter()
+            .filter(|file| path.join(file).is_file()),
+    ) {
+        archive.start_file(file, SimpleFileOptions::default())?;
         io::copy(&mut File::open(path.join(file))?, &mut archive)?;
     }
     archive.finish()?.sync_all()?;
@@ -164,7 +168,7 @@ pub(crate) fn write(
         .and_then(|step| step.milliseconds);
     let mut benchmark = json!({
         "schema_version": 1, "toolkit_version": env!("CARGO_PKG_VERSION"), "mode": mode,
-        "app_sha256": app_hash, "media": hardware.get("media_benchmark"), "steps": steps, "sample_count": samples.len(),
+        "app_sha256": app_hash, "media": hardware.get("media_benchmark"), "usage_markers": hardware.get("usage_markers"), "official_comparison": hardware.get("official_comparison"), "battery": hardware.get("battery_test"), "steps": steps, "sample_count": samples.len(),
         "target_interval_ms": if matches!(mode, "media" | "ci_media") { 500 } else { 2000 }, "first_window_ms": startup,
         "peak_private_bytes": private_peak, "peak_working_set_bytes": ws_peak,
         "idle_private_growth_bytes": growth,
@@ -214,6 +218,35 @@ pub(crate) fn write(
         }
     }
     json_file(&path.join("BENCHMARK.json"), &benchmark)?;
+
+    if let Some(records) = hardware["official_comparison"]
+        .as_array()
+        .filter(|records| {
+            records.len() == 2
+                && records
+                    .iter()
+                    .all(|row| row["condition_matches"] == true && row["completed"] == true)
+        })
+    {
+        let mut csv = File::create(path.join("COMPARISON.csv"))?;
+        writeln!(csv, "client,phase,startup_ms,peak_private_bytes,average_cpu_percent_core,executable_bytes,sample_count")?;
+        for row in records {
+            writeln!(
+                csv,
+                "{},logged_out_idle,{},{},{},{},{}",
+                if row["client"] == "lite" {
+                    "lite"
+                } else {
+                    "official"
+                },
+                cell(row["startup_ms"].as_u64()),
+                cell(row["peak_private_bytes"].as_u64()),
+                cell(row["cpu_percent_core"].as_f64()),
+                cell(row["executable_bytes"].as_u64()),
+                cell(row["sample_count"].as_u64())
+            )?;
+        }
+    }
 
     let mut csv = File::create(path.join("METRICS.csv"))?;
     writeln!(csv, "elapsed_ms,interval_ms,phase,processes,cpu_processes,cpu_seconds_delta,cpu_percent_core,cpu_percent_machine,memory_processes,working_set_bytes,private_bytes,private_working_set_bytes,threads,handles,transfer_read_bytes_delta,transfer_write_bytes_delta,system_commit_bytes,system_disk_read_bytes_per_second,system_disk_write_bytes_per_second,system_hard_fault_read_ops_per_second,gpu_max_engine_percent,collector_ms,collector_cpu_ms")?;
@@ -322,5 +355,27 @@ mod tests {
             .contains("default-src 'none'"));
         drop(archive);
         fs::remove_dir_all(path.parent().unwrap().parent().unwrap()).unwrap();
+    }
+    #[test]
+    fn exports_comparison_only_when_both_cohorts_are_comparable() {
+        let base = std::env::temp_dir().join(format!("testkit-comparison-{}", std::process::id()));
+        let path = create(&base, "fixture").unwrap();
+        let hardware = json!({"official_comparison":[
+            {"client":"lite","condition_matches":true,"completed":true,"startup_ms":28},
+            {"client":"official","condition_matches":true,"completed":true,"startup_ms":42},
+        ]});
+        write(&path, "comparison", None, &hardware, &[], &[], None).unwrap();
+        let csv = fs::read_to_string(path.join("COMPARISON.csv")).unwrap();
+        assert!(csv.contains("lite,logged_out_idle,28"));
+        let mut archive =
+            zip::ZipArchive::new(File::open(path.join("AI_HANDOFF.zip")).unwrap()).unwrap();
+        assert!(archive.by_name("COMPARISON.csv").is_ok());
+        let other = create(&base, "invalid").unwrap();
+        let mut hardware = hardware;
+        hardware["official_comparison"][0]["completed"] = json!(false);
+        write(&other, "comparison", None, &hardware, &[], &[], None).unwrap();
+        assert!(!other.join("COMPARISON.csv").exists());
+        drop(archive);
+        fs::remove_dir_all(base).unwrap();
     }
 }

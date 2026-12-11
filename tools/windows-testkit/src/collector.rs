@@ -297,7 +297,7 @@ impl Collector {
 mod tests {
     use super::*;
     #[test]
-    fn observes_job_children_and_ignores_peer() {
+    fn observes_job_children() {
         use std::process::{Command, Stdio};
         let exe = std::env::current_exe().unwrap();
         let mut root = Command::new(exe)
