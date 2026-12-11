@@ -337,7 +337,7 @@ pub(crate) fn run(
 ) -> std::io::Result<(PathBuf, bool)> {
     let path = report::create(root, &hardware::stamp())?;
     progress("Đang đọc cấu hình máy và đo I/O bằng tệp tạm.");
-    let inventory = hardware::inventory(&path);
+    let mut inventory = hardware::inventory(&path);
     let mut run = Runs {
         collector: Collector::new(),
         steps: Vec::new(),
@@ -357,7 +357,41 @@ pub(crate) fn run(
         Err(reason) => run.steps.push(step("package", "fail", reason)),
     }
     let ready = run.steps.iter().all(|entry| entry.status == "pass");
-    if mode == "ci_preflight" || mode == "hardware" || !ready || cancel.load(Ordering::Relaxed) {
+    if matches!(mode, "media" | "ci_media") && ready && !cancel.load(Ordering::Relaxed) {
+        let scratch = path.join(".media-fixture");
+        std::fs::create_dir(&scratch)?;
+        let result = crate::media::run(
+            root,
+            &scratch,
+            cancel,
+            progress,
+            &mut run.collector,
+            &mut run.rows,
+            mode == "ci_media",
+        );
+        let step_result = match result["status"].as_str() {
+            Some("pass") => step("media_software_fixture", "pass", "h264_roundtrip_completed"),
+            Some("skip") => step("media_software_fixture", "skip", "install_app_local_ffmpeg"),
+            _ => step(
+                "media_software_fixture",
+                "fail",
+                "ffmpeg_or_software_fixture_failed",
+            ),
+        };
+        run.steps.push(step_result);
+        inventory["media_benchmark"] = result;
+        if std::fs::remove_dir_all(&scratch).is_err() {
+            run.steps.push(step(
+                "media_cleanup",
+                "fail",
+                "fixture_remains_excluded_from_export",
+            ));
+        }
+    } else if mode == "ci_preflight"
+        || mode == "hardware"
+        || !ready
+        || cancel.load(Ordering::Relaxed)
+    {
         run.steps
             .push(step("gui", "skip", "preflight_only_or_not_ready"));
     } else if mode == "offline" && !hardware::offline_observed() {
@@ -393,7 +427,10 @@ pub(crate) fn run(
         &run.rows,
         previous.as_deref(),
     )?;
-    Ok((path, ready))
+    Ok((
+        path,
+        ready && (mode != "ci_media" || inventory["media_benchmark"]["status"] == "pass"),
+    ))
 }
 
 pub(crate) fn latest_other(root: &Path, exclude: Option<&Path>) -> Option<PathBuf> {

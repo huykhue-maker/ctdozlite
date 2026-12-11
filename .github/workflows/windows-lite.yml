@@ -296,6 +296,9 @@ jobs:
           powershell.exe -NoProfile -Command '$ErrorActionPreference="Stop"; if ($PSVersionTable.PSVersion.Major -ne 5) { throw "Expected Windows PowerShell 5.1" }; $tokens=$null; $errors=$null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "scripts/benchmark-windows.ps1").Path,[ref]$tokens,[ref]$errors); if ($errors.Count) { throw "Collector parse failed" }'
           if ($LASTEXITCODE -ne 0) { throw 'PowerShell 5.1 collector validation failed' }
           $package = @{ AppDirectory = 'baseline-dist/portable'; TestKitExe = "tools/windows-testkit/target/$env:MSVC_TARGET/release/TestKit.exe"; OutputDirectory = 'baseline-dist/testkit' }
+          $ffmpeg = @(Get-ChildItem "$env:RUNNER_TEMP/ctdozlite-windows-baseline/ffmpeg" -Recurse -File -Filter ffmpeg.exe)
+          if ($ffmpeg.Count -ne 1) { throw 'Missing verified FFmpeg fixture executable' }
+          $package.SmokeFfmpeg = $ffmpeg[0].FullName
           & ./tools/windows-testkit/package.ps1 @package
 
       - name: Upload integrated TestKit ZIP

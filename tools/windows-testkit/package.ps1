@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string] $AppDirectory,
     [Parameter(Mandatory)][string] $TestKitExe,
-    [Parameter(Mandatory)][string] $OutputDirectory
+    [Parameter(Mandatory)][string] $OutputDirectory,
+    [string] $SmokeFfmpeg
 )
 $ErrorActionPreference = 'Stop'
 $app = (Resolve-Path -LiteralPath $AppDirectory).Path
@@ -48,6 +49,15 @@ try {
         $expected = @('REPORT.html','SUMMARY.md','HARDWARE.json','BENCHMARK.json','METRICS.csv','ERRORS.log','OPTIMIZATION_RECOMMENDATIONS.md')
         if (Compare-Object $expected @($handoff.Entries.FullName)) { throw 'Invalid handoff contents.' }
     } finally { $handoff.Dispose() }
+    if ($SmokeFfmpeg) {
+        Copy-Item -LiteralPath $SmokeFfmpeg -Destination "$unpacked/App/ffmpeg.exe"
+        $fixture = Start-Process -FilePath "$unpacked/TestKit/TestKit.exe" -ArgumentList '--ci-media' -PassThru -Wait
+        if ($fixture.ExitCode -ne 0) { throw "TestKit FFmpeg fixture exited $($fixture.ExitCode)" }
+        $media = @(Get-ChildItem -LiteralPath "$unpacked/Reports" -Directory | ForEach-Object {
+            Get-Content -LiteralPath "$($_.FullName)/BENCHMARK.json" -Raw | ConvertFrom-Json
+        } | Where-Object { $_.mode -eq 'ci_media' })
+        if ($media.Count -ne 1 -or $media[0].media.status -ne 'pass') { throw 'TestKit software H.264 fixture failed.' }
+    }
     $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     Write-Output "TestKit ZIP SHA-256 $sha"
     if ($env:GITHUB_STEP_SUMMARY) { "TestKit ZIP SHA-256: $sha" >> $env:GITHUB_STEP_SUMMARY }

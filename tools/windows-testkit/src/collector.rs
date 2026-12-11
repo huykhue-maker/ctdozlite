@@ -60,7 +60,7 @@ impl Job {
         result
     }
 
-    pub fn active(&self) -> Option<u32> {
+    fn accounting(&self) -> Option<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION> {
         let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
         // SAFETY: Correct initialized struct and size, queried against the owned job.
         (unsafe {
@@ -72,7 +72,31 @@ impl Job {
                 null_mut(),
             )
         } != 0)
-            .then_some(info.ActiveProcesses)
+            .then_some(info)
+    }
+
+    pub fn active(&self) -> Option<u32> {
+        self.accounting().map(|info| info.ActiveProcesses)
+    }
+
+    pub fn cpu_seconds(&self) -> Option<f64> {
+        self.accounting()
+            .map(|info| (info.TotalUserTime + info.TotalKernelTime) as f64 / 10_000_000.0)
+    }
+
+    pub fn peak_commit(&self) -> Option<u64> {
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        // SAFETY: Correct initialized struct and size, queried against the owned job.
+        (unsafe {
+            QueryInformationJobObject(
+                self.0 .0,
+                JobObjectExtendedLimitInformation,
+                (&mut info as *mut JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                size_of_val(&info) as u32,
+                null_mut(),
+            )
+        } != 0)
+            .then_some(info.PeakJobMemoryUsed as u64)
     }
 }
 

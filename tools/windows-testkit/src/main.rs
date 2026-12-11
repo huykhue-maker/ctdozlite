@@ -4,6 +4,8 @@
 mod collector;
 #[cfg(windows)]
 mod hardware;
+#[cfg(windows)]
+mod media;
 #[cfg(any(windows, test))]
 mod package;
 #[cfg(any(windows, test))]
@@ -21,10 +23,15 @@ fn main() {
             .parent()
             .and_then(std::path::Path::parent)
             .ok_or_else(|| std::io::Error::other("package directory missing"))?;
-        if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--ci-preflight")) {
+        let mode = match std::env::args_os().nth(1).as_deref() {
+            Some(flag) if flag == "--ci-preflight" => Some("ci_preflight"),
+            Some(flag) if flag == "--ci-media" => Some("ci_media"),
+            _ => None,
+        };
+        if let Some(mode) = mode {
             let (_, passed) = scenario::run(
                 root,
-                "ci_preflight",
+                mode,
                 &std::sync::atomic::AtomicBool::new(false),
                 &|_| {},
             )?;

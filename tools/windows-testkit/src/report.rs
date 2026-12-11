@@ -149,14 +149,14 @@ pub(crate) fn write(
     json_file(&path.join("hardware-profile.json"), &profile)?;
     let private_peak = samples.iter().filter_map(|s| s.private_bytes).max();
     let ws_peak = samples.iter().filter_map(|s| s.working_set_bytes).max();
-    let stability = samples
+    let mut stability = samples
         .iter()
         .filter(|s| s.phase == "idle")
         .filter_map(|s| s.private_bytes);
     let growth = stability
         .clone()
         .next()
-        .zip(stability.last())
+        .zip(stability.next_back())
         .map(|(first, last)| last as i128 - first as i128);
     let startup = steps
         .iter()
@@ -164,8 +164,8 @@ pub(crate) fn write(
         .and_then(|step| step.milliseconds);
     let mut benchmark = json!({
         "schema_version": 1, "toolkit_version": env!("CARGO_PKG_VERSION"), "mode": mode,
-        "app_sha256": app_hash, "steps": steps, "sample_count": samples.len(),
-        "target_interval_ms": 2000, "first_window_ms": startup,
+        "app_sha256": app_hash, "media": hardware.get("media_benchmark"), "steps": steps, "sample_count": samples.len(),
+        "target_interval_ms": if matches!(mode, "media" | "ci_media") { 500 } else { 2000 }, "first_window_ms": startup,
         "peak_private_bytes": private_peak, "peak_working_set_bytes": ws_peak,
         "idle_private_growth_bytes": growth,
         "cpu_seconds_observed": samples.iter().filter_map(|s| s.cpu_seconds_delta).reduce(|a,b|a+b),
@@ -173,7 +173,7 @@ pub(crate) fn write(
         "cpu_machine": cpu_stats(samples, |s| s.cpu_percent_machine),
         "collector_sampling_wall_ms": samples.iter().map(|s| s.collector_ms).sum::<u64>(),
         "collector_sampling_cpu_ms": samples.iter().filter_map(|s| s.collector_cpu_ms).reduce(|a,b|a+b),
-        "late_intervals": samples.iter().filter(|s| s.interval_ms > 2500).count(),
+        "late_intervals": samples.iter().filter(|s| s.interval_ms > if matches!(mode, "media" | "ci_media") { 800 } else { 2500 }).count(),
         "limits": ["Working Set may count shared pages repeatedly", "Process transfer counters are not disk or network in isolation",
             "Short-lived or inaccessible descendants can be missed", "First window is not interactive readiness",
             "Frame counters, per-process hard faults, context switches and network counters unavailable",

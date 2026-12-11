@@ -14,6 +14,7 @@
 - Job Object giới hạn thu thập và dọn dẹp vào cây do TestKit mở. Tiến trình rất ngắn có thể biến mất giữa hai mẫu. Transfer I/O của tiến trình bao gồm nhiều loại thiết bị hoặc cache. GPU dùng engine quan sát cao nhất khi provider Windows có dữ liệu.
 - Runtime báo null khi nguồn đo thiếu. Lớp hiệu suất Windows giúp nhận biết CPU hybrid. Nhãn P/E/LP cần nguồn xác minh riêng. DXGI cung cấp dung lượng GPU và mức hỗ trợ D3D11, còn WMI có thể xác minh bus ổ đĩa. WDDM/codec, nhiệt độ đáng tin cậy, context switches, network và frame counters theo tiến trình vẫn giới hạn. Phép đo ghi tệp tạm 1 MiB và đọc lại có ảnh hưởng cache.
 - Dashboard so lượt trước khi các trường cấu hình và chế độ khớp. Hãy giữ tải nền và nguồn điện tương đương. Một lượt ngắn chỉ cho dấu hiệu tăng bộ nhớ sơ bộ.
-- Full, Media, Real Usage, Comparison với Zalo chính thức và Battery là các mốc sau. FFmpeg dùng bản app-local theo tài liệu trong App. Gói không kèm FFmpeg.
+- **Media H.264** chạy fixture video tổng hợp 720p. Cài FFmpeg app-local theo tài liệu trong App, rồi chọn Media. Công cụ thử software, QSV, D3D11VA và Media Foundation khi backend tương ứng thực sự xử lý đủ số frame. Kết quả so throughput và CPU time, kèm GPU và bộ nhớ khi đo được. Dữ liệu một lượt không đủ kết luận về pin. Gói chỉ chứa TestKit và Zalo Lite, FFmpeg được cài riêng.
+- Full, Real Usage, Comparison với Zalo chính thức và Battery là các mốc sau.
 
 TestKit dùng ứng dụng Rust riêng. Ứng dụng Lite không kéo dependency của TestKit. PowerShell 5.1 có collector đối chiếu tùy chọn, chạy riêng theo hướng dẫn trong repo và chính sách máy hiện có.

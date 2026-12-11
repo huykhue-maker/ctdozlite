@@ -21,6 +21,7 @@ const OFFLINE: usize = 2;
 const HARDWARE: usize = 3;
 const OPEN: usize = 4;
 const CANCEL: usize = 5;
+const MEDIA: usize = 6;
 const TIMER: usize = 1;
 
 enum Event {
@@ -85,10 +86,11 @@ unsafe extern "system" fn event(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM
                         unsafe { ShellExecuteW(hwnd, wide("open").as_ptr(), file.as_ptr(), null(), null(), SW_SHOWNORMAL) };
                     } else { set_status(state, "Chưa có báo cáo hoàn chỉnh."); }
                 }
-                QUICK | OFFLINE | HARDWARE if state.receiver.is_none() => {
+                QUICK | OFFLINE | HARDWARE | MEDIA if state.receiver.is_none() => {
                     let mode = match wp & 0xffff {
                         OFFLINE => "offline",
                         HARDWARE => "hardware",
+                        MEDIA => "media",
                         _ => "quick_online",
                     };
                     start(state, mode);
@@ -200,7 +202,7 @@ pub(crate) fn show(root: PathBuf) -> io::Result<()> {
         }
         let status = CreateWindowExW(0, wide("STATIC").as_ptr(), wide("Chọn Quick Test để kiểm tra Zalo Lite online bằng hồ sơ tạm. Không đăng nhập trong lượt Quick.").as_ptr(),
             WS_CHILD | WS_VISIBLE, 20, 116, 550, 68, hwnd, null_mut(), module, null());
-        let note = CreateWindowExW(0, wide("STATIC").as_ptr(), wide("Báo cáo lưu cục bộ. Full, Media, Real Usage, Comparison và Battery sẽ có trong các mốc sau.").as_ptr(),
+        let note = CreateWindowExW(0, wide("STATIC").as_ptr(), wide("Báo cáo lưu cục bộ. Full, Real Usage, Comparison và Battery sẽ có trong các mốc sau.").as_ptr(),
             WS_CHILD | WS_VISIBLE, 20, 194, 550, 65, hwnd, null_mut(), module, null());
         let buttons = [
             button(hwnd, "Quick Test online", QUICK, 20, 20),
@@ -208,6 +210,7 @@ pub(crate) fn show(root: PathBuf) -> io::Result<()> {
             button(hwnd, "Cấu hình máy", HARDWARE, 390, 20),
             button(hwnd, "Mở báo cáo", OPEN, 20, 65),
             button(hwnd, "Hủy lượt đo", CANCEL, 205, 65),
+            button(hwnd, "Media H.264", MEDIA, 390, 65),
         ];
         if status.is_null() || note.is_null() || buttons.iter().any(|handle| handle.is_null()) {
             return Err(io::Error::last_os_error());
