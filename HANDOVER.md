@@ -89,10 +89,16 @@ Bản `e647d46` xuất `ZaloLite-Windows-x64-TestKit.zip` (32.606.163 byte), g�
 - TestKitFixture dùng bảng màu trùng với nền thực tế của egui. Ca regression đạt ngưỡng tương phản 4,5:1 cho chữ trong cả giao diện sáng lẫn tối. README của ZIP hướng dẫn mở ứng dụng, chạy Standard và tìm tệp bàn giao.
 - Thông báo và nhãn tiêu đề cửa sổ dùng tên Nhevio cả khi số tin chưa đọc đổi. ID nội bộ của khay vẫn dùng giá trị cũ để tương thích. Đo kiểm thông báo thực tế trên Windows bằng tài khoản thử nghiệm.
 
-### Xác minh và bước tiếp theo
+### Bản Windows x64 đã xác minh
 
-- Mã nguồn ứng viên hiện ở `f2eb1b567060f5c3262f24cc24bc6af1172feab2`. Linux đạt 365 test Lite, 425 test Full và 5 test TestKit. Fixture riêng đi qua 512 hội thoại, các tập 1.000/10.000/50.000 tin, SQLite quick_check, media tổng hợp, nhả texture handle và kết thúc worker. [Windows CI của ứng viên](https://github.com/huykhue-maker/ctdozlite/actions/runs/48814765687)
+- Bản portable Nhevio `v0.1.7-rc.1` tại `f2eb1b567060f5c3262f24cc24bc6af1172feab2` có 32.928.612 byte. SHA-256 `6dbc80a8677d3babcc8ef0514b473cd9a152c8a1fe26cce0530f1cb02a924a83` đo trên runner khớp digest của artifact. Hết hạn ngày 18/12/2026 lúc 22:42 giờ Việt Nam. [Tải Nhevio Windows x64 Portable](https://github.com/huykhue-maker/ctdozlite/actions/runs/48814765687/artifacts/16539996859)
+- Windows x64 tại `f2eb1b5` qua 384 test Lite và 8 test TestKit. Hai helper TestKit được gọi từ ca kiểm tra cây tiến trình. CI xác minh PE, DLL, hồ sơ/migration, đọc script trong PowerShell 5.1, đường dẫn Unicode, SQLite, H.264 tổng hợp và ZIP bàn giao kể cả khi hủy. Collector fixture có lần lấy mẫu nhanh lớn nhất 3 ms trên runner. [Windows CI](https://github.com/huykhue-maker/ctdozlite/actions/runs/48814765687)
+
+### Xác minh cục bộ và bước tiếp theo
+
+- Mã ứng viên mới nhất tại `da16ddbdd57f23c77673fdec8f877cf0e996417b` sửa nhận diện thông báo. Test mới qua cho Lite và Full. Fixture riêng tại `f2eb1b5` đi qua 512 hội thoại, các tập 1.000/10.000/50.000 tin, SQLite quick_check, media tổng hợp, nhả texture handle và kết thúc worker. [Windows CI của ứng viên mới nhất](https://github.com/huykhue-maker/ctdozlite/actions/runs/48816437493)
 - Xvfb xác minh nút tạo mã QR còn hiện ở cửa sổ hẹp 642 × 580 DIP tại các tỷ lệ mô phỏng 125%, 150%, 175%, 180% và 200%. Các ảnh này xác minh bố cục egui trên màn hình ảo Linux. Windows DPI, 120 Hz, bộ gõ tiếng Việt, khả năng truy cập và hiệu năng cuộn cần đối chiếu trên ASUS.
 - Tái tạo môi trường bằng script Cloud hoặc Windows đã lưu trong kho. Dùng workflow Windows x64 và chỉ chọn artifact có CI thành công trùng SHA mã nguồn. [Thiết lập Cloud](docs/lite/CODEX_CLOUD.md) · [Thiết lập Windows](docs/lite/setup-windows.ps1)
+- Kiểm toán RustSec cho hai lockfile và target Windows x64 tại cơ sở dữ liệu `9af89d8` ghi 0 vulnerability. Các cảnh báo dependency chưa được bảo trì hoặc đã rút vẫn còn. Hai cảnh báo unsound của `lru 0.12.5` đến từ `ratatui` trong Full. Cây Windows Lite không có crate này.
 - Chạy Standard trước trên ASUS và lưu `Reports/AI_HANDOFF_ALL.zip`. Sau đó kiểm tra riêng đăng nhập thử, lưu phiên, lịch sử, gửi ảnh/tệp, mất mạng, Sleep/Wake, cuộc gọi, tài nguyên sau cuộc gọi và thoát. Ưu tiên các cặp đo logged-in idle và post-call idle có cùng nguồn điện và trạng thái màn hình.
 - Những màn hình soạn tin, cuộc gọi và xem ảnh đang dùng theme chung. Kiểm thử chức năng và bố cục các màn hình này trên Windows trước khi đổi hành vi hoặc mặc định media. Chỉ cân nhắc đổi Wasmtime, codec, worker và cache đã đăng nhập sau khi có baseline tương ứng. Installer để sau khi thẩm định portable.
