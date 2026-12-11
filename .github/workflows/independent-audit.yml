@@ -1,0 +1,100 @@
+name: Independent Rust audit
+
+on:
+  push:
+    branches: [lite/implementation, review/independent]
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Run both editions, TestKit and fresh advisory checks
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: independent-audit-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/lite/implementation' || github.ref == 'refs/heads/review/independent'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+      CARGO_TERM_COLOR: never
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select work from the push range
+        id: plan
+        env:
+          PREVIOUS_SHA: ${{ github.event.before }}
+          FULL_AUDIT: ${{ inputs.full }}
+        run: |
+          AUDIT_PLAN="$RUNNER_TEMP/independent-audit-plan.json"
+          echo "AUDIT_PLAN=$AUDIT_PLAN" >> "$GITHUB_ENV"
+          echo "AUDIT_REPORT=$RUNNER_TEMP/independent-audit-report" >> "$GITHUB_ENV"
+          flags=()
+          if [[ "$FULL_AUDIT" == true ]]; then flags+=(--full); fi
+          python3 scripts/independent_audit.py plan --base "$PREVIOUS_SHA" --plan "$AUDIT_PLAN" "${flags[@]}"
+      - name: Prepare toolchain
+        if: steps.plan.outputs.app == 'true' || steps.plan.outputs.toolkit == 'true'
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
+      - name: Reuse Cargo and build caches
+        if: steps.plan.outputs.app == 'true' || steps.plan.outputs.toolkit == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: independent-linux-rust-1.100.1
+          workspaces: |
+            . -> target
+            tools/windows-testkit -> target
+      - name: Install app build libraries
+        if: steps.plan.outputs.app == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev
+      - name: Prepare MSVC cross-check for standalone TestKit
+        if: steps.plan.outputs.toolkit == 'true'
+        run: rustup target add x86_64-pc-windows-msvc
+      - name: Fetch RustSec database and checksum-verified audit tool
+        if: steps.plan.outputs.audit_app == 'true' || steps.plan.outputs.audit_kit == 'true'
+        run: |
+          archive="$RUNNER_TEMP/cargo-audit.tgz"
+          curl --fail --silent --show-error --location --proto '=https' --retry 2 \
+            https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-x86_64-unknown-linux-gnu-v0.23.0.tgz \
+            --output "$archive"
+          printf '%s  %s\n' b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59 "$archive" | sha256sum --check
+          mkdir "$RUNNER_TEMP/audit-tool"
+          tar -xzf "$archive" --strip-components=1 -C "$RUNNER_TEMP/audit-tool" \
+            cargo-audit-x86_64-unknown-linux-gnu-v0.23.0/cargo-audit
+          git clone --depth 1 https://github.com/RustSec/advisory-db.git "$RUNNER_TEMP/audit-db"
+      - name: Run independent checks
+        run: |
+          python3 scripts/independent_audit.py run --plan "$AUDIT_PLAN" --report "$AUDIT_REPORT" \
+            --audit-binary "$RUNNER_TEMP/audit-tool/cargo-audit" --advisory-db "$RUNNER_TEMP/audit-db"
+      - name: Publish audit report
+        if: always() && !cancelled()
+        run: |
+          AUDIT_REPORT="$RUNNER_TEMP/independent-audit-report"
+          AUDIT_PLAN="$RUNNER_TEMP/independent-audit-plan.json"
+          mkdir -p "$AUDIT_REPORT"
+          if [[ ! -s "$AUDIT_REPORT/SUMMARY.md" ]]; then
+            printf '# Audit `%s`\n\nP2 incomplete. See failed setup or check steps.\n' "$GITHUB_SHA" > "$AUDIT_REPORT/SUMMARY.md"
+          fi
+          if [[ -s "$AUDIT_PLAN" ]]; then cp "$AUDIT_PLAN" "$AUDIT_REPORT/plan.json"; fi
+          cat "$AUDIT_REPORT/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload report by commit
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: independent-audit-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/independent-audit-report/
+          if-no-files-found: error
+          retention-days: 14
