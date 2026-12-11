@@ -1503,6 +1503,12 @@ struct SyncV2KeysRaw {
 /// Khóa Sync V2 ed25519 của phiên hiện tại (raw bytes, giữ trong bộ nhớ).
 static CURRENT_V2_KEYS: std::sync::Mutex<Option<SyncV2KeysRaw>> = std::sync::Mutex::new(None);
 
+#[cfg(not(feature = "history-sync-v2"))]
+pub fn generate_sync_v2_keys_for(_uin: &str) -> Result<SyncV2Keys> {
+    anyhow::bail!("Bản này dùng Sync V1 và không có bộ giải mã Sync V2")
+}
+
+#[cfg(feature = "history-sync-v2")]
 pub fn generate_sync_v2_keys_for(uin: &str) -> Result<SyncV2Keys> {
     // wasmtime host (không cần Node.js). scripts/sync_v2_helper.js chỉ còn
     // là tài liệu tham khảo cho luồng JS gốc (deprecated path).
@@ -1542,6 +1548,7 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 /// Đọc identity key từ `accounts/<uin>/sync_identity.json`, gen mới + lưu nếu chưa có.
+#[cfg(feature = "history-sync-v2")]
 fn load_or_create_identity_key(
     host: &crate::zproto_host::ZprotoHost,
     uin: &str,
@@ -1583,6 +1590,12 @@ pub struct SyncV2Meta {
     pub sender_identity: String,
 }
 
+#[cfg(not(feature = "history-sync-v2"))]
+pub async fn import_sync_v2_meta(_s: &Session, _url: &str) -> Result<SyncV2Meta> {
+    anyhow::bail!("Bản này dùng Sync V1 và không có bộ giải mã Sync V2")
+}
+
+#[cfg(feature = "history-sync-v2")]
 pub async fn import_sync_v2_meta(s: &Session, url: &str) -> Result<SyncV2Meta> {
     let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
     let sek = s.zpw_sek.clone().unwrap_or_default();
@@ -3149,6 +3162,17 @@ pub async fn import_sync_v2_messages(s: &Session, url: &str, is_last: bool) -> R
     import_sync_v2_messages_inner(s, url, None, is_last).await
 }
 
+#[cfg(not(feature = "history-sync-v2"))]
+pub(crate) async fn import_sync_v2_messages_inner(
+    _s: &Session,
+    _url: &str,
+    _sync_id: Option<&str>,
+    _is_last: bool,
+) -> Result<usize> {
+    anyhow::bail!("Bản này dùng Sync V1 và không có bộ giải mã Sync V2")
+}
+
+#[cfg(feature = "history-sync-v2")]
 pub(crate) async fn import_sync_v2_messages_inner(
     s: &Session,
     url: &str,

@@ -651,9 +651,11 @@ pub enum WorkerCmd {
         uin: String,
         threads: Vec<Thread>,
     },
+    #[cfg(feature = "full")]
     CheckForUpdates {
         silent: bool,
     },
+    #[cfg(feature = "full")]
     DownloadAndApplyUpdate {
         download_url: String,
         asset_name: String,
@@ -787,6 +789,7 @@ pub enum WorkerCmd {
         backup_scope: std::sync::Arc<BackupMediaScope>,
     },
     /// Tải bytes tài liệu (giới hạn 10MB) + trích text xem trước trong app.
+    #[cfg(feature = "full")]
     FetchDocPreview {
         msg_id: String,
         url: String,
@@ -801,6 +804,7 @@ pub enum WorkerCmd {
         is_group: bool,
         last_msg_id: String,
     },
+    #[cfg(feature = "full")]
     SwitchAccount {
         target_uin: String,
     },
@@ -1592,6 +1596,7 @@ async fn forget_lock_and_sign_out_all_in(
         s.logout();
     }
     let _ = crate::account_manager::wipe_all_saved_session_credentials_in(data_dir);
+    #[cfg(feature = "full")]
     crate::background_accounts::request_reconcile();
 
     let reset_epoch = bump_poll_reset_epoch();
@@ -2159,6 +2164,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                 });
 
                 // Scheduled messages worker (#38) + optional HTTP REST API server (#35)
+                #[cfg(feature = "full")]
                 if let Ok(port_str) = std::env::var("CTDOZLITE_API_PORT") {
                     if let Ok(port) = port_str.parse::<u16>() {
                         if port > 0 {
@@ -2174,6 +2180,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         }
                     }
                 }
+                #[cfg(feature = "full")]
                 {
                     let s_sched = session.clone();
                     let gui_tx_sched = gui_tx.clone();
@@ -2369,6 +2376,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         }
                     });
                 }
+                #[cfg(feature = "full")]
                 {
                     // Reminder tick (WaveA1): ké nhịp 2s của vanish sweep — claim
                     // message_reminders tới hạn qua mọi DB acc rồi bắn ReminderDue 1 lần.
@@ -2405,6 +2413,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         }
                     });
                 }
+                #[cfg(feature = "full")]
                 {
                     // Script per-thread trigger on_interval: nhịp 60s, chỉ DB acc đang dùng.
                     // RẺ: mở DB 1 lần/tick, chỉ chạy script tới hạn; outbox drain qua SendMessage.
@@ -2896,6 +2905,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                 }
 
                 // 3) Periodic GitHub Releases API update checker (polls every 30 minutes)
+                #[cfg(feature = "full")]
                 {
                     let gui_tx_upd = gui_tx.clone();
                     let ctx_upd = egui_ctx.clone();
@@ -2917,6 +2927,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                 }
 
                 // Inactive accounts keep a passive socket so they still notify (multi-account).
+                #[cfg(feature = "full")]
                 {
                     let gui_tx_bg = gui_tx.clone();
                     let ctx_bg = egui_ctx.clone();
@@ -3130,6 +3141,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             };
                             if !cur_uin.is_empty() {
                                 // Snapshot acc cũ vào accounts/ trước khi QR acc mới đè session.json (#1008).
+                                #[cfg(feature = "full")]
                                 let _ = crate::account_manager::save_current_account_snapshot(&cur_uin);
                             }
                             abort_pending_login_tasks(
@@ -3159,6 +3171,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             )
                             .await;
                         }
+                        #[cfg(feature = "full")]
                         WorkerCmd::SwitchAccount { target_uin } => {
                             if let Some(operation) = backup_operation.take() {
                                 operation.cancel();
@@ -3204,6 +3217,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     // Long-poll cursors belong to the previous account.
                                     *poll_state.lock().await = crate::chat::PollState::default();
                                     *ctrl_poll_state.lock().await = crate::call::CtrlPollState::default();
+                                    #[cfg(feature = "full")]
                                     crate::background_accounts::request_reconcile();
                                     let _ = gui_tx.send(GuiEvent::AccountSwitched {
                                         uin,
@@ -3796,7 +3810,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                         }
                                                         // Best effort: list the account in the
                                                         // account menu before its first switch.
+                                                        #[cfg(feature = "full")]
                                                         let _ = crate::account_manager::save_current_account_snapshot(&uin);
+                                                        #[cfg(feature = "full")]
                                                         crate::background_accounts::request_reconcile();
                                                         let dname = s
                                                             .login
@@ -4399,7 +4415,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                         ctx_clone.request_repaint();
                                                     }
                                                 }
+                                                #[cfg(feature = "full")]
                                                 let rules = crate::api_mcp::load_autoreply_rules();
+                                                #[cfg(feature = "full")]
                                                 if rules.iter().any(|r| r.enabled) {
                                                     for t in &temp_threads {
                                                         for m in &t.messages {
@@ -5462,7 +5480,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     {
                                         Ok(resp) => {
                                             let msg_id = extract_msg_id(&resp);
-                                            let now = crate::ui::clock();
+                                            let now = crate::clock::now_clock();
                                             let final_id = if msg_id.is_empty() {
                                                 format!("out_{client_id}")
                                             } else {
@@ -5658,7 +5676,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 client_message_id: client_id.to_string(),
                                                 sender: "Tôi".into(),
                                                 text: clean_text.to_string(),
-                                                time: crate::ui::clock(),
+                                                time: crate::clock::now_clock(),
                                                 is_outgoing: true,
                                                 ts: (crate::login::unix_now() * 1000) as i64,
                                                 delivery: crate::message_model::DeliveryState::ServerAccepted,
@@ -7180,6 +7198,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 if let Ok(mut kt) = KNOWN_THREADS.lock() {
                                                     kt.clear();
                                                 }
+                                                #[cfg(feature = "full")]
                                                 let _ = crate::account_manager::save_current_account_snapshot(&uin);
                                                 let name = s
                                                     .login
@@ -7299,6 +7318,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             }));
                         }
+                        #[cfg(feature = "full")]
                         WorkerCmd::CheckForUpdates { silent } => {
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
@@ -7311,6 +7331,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 ctx_clone.request_repaint();
                             });
                         }
+                        #[cfg(feature = "full")]
                         WorkerCmd::DownloadAndApplyUpdate {
                             download_url,
                             asset_name,
@@ -7752,6 +7773,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 ctx_clone.request_repaint();
                             });
                         }
+                        #[cfg(feature = "full")]
                         WorkerCmd::FetchDocPreview {
                             msg_id,
                             url,
@@ -8031,8 +8053,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
     }
 }
 
+#[cfg(feature = "full")]
 const GITHUB_REPO: &str = "ctdoteam1110/ctdozlite";
 
+#[cfg(feature = "full")]
 pub(crate) async fn fetch_github_latest_release() -> Result<UpdateCheckResult, String> {
     let current_ver = env!("CARGO_PKG_VERSION").to_string();
     let client = reqwest::Client::builder()
@@ -8140,6 +8164,7 @@ pub(crate) async fn fetch_github_latest_release() -> Result<UpdateCheckResult, S
 /// Stream-download the release asset from GitHub Releases with real-time progress reporting,
 /// verify binary integrity (PE/ELF magic + SHA-256 checksum when provided) via [`crate::updater`],
 /// and atomically replace the running executable in-place with automatic rollback on failure.
+#[cfg(feature = "full")]
 async fn apply_github_release_update(
     download_url: &str,
     asset_name: &str,
@@ -8466,6 +8491,7 @@ async fn fetch_and_parse_zinstant_card(
     crate::chat::parse_zinstant_html(&html, base)
 }
 
+#[cfg(feature = "full")]
 async fn download_preview_bytes(
     client: &reqwest::Client,
     url: &str,

@@ -30,6 +30,7 @@ use zalo_rust::feed::{
     format_vn_timestamp_ms, load_real_timeline_from_sqlite, normalize_social_media_url, packet,
     reaction_id_to_label, FeedAuthor, FeedItem, FeedReaction, SocialUserProfile,
 };
+#[cfg(feature = "full")]
 use zalo_rust::updater;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -735,6 +736,7 @@ fn qa_out_of_order_feed_timestamps_sort_deterministically() {
 }
 
 #[test]
+#[cfg(feature = "full")]
 fn qa_updater_asset_selection_and_transactional_rollback() {
     // Kiểm tra chấm điểm gói cài đặt theo từng hệ điều hành / kiến trúc
     assert!(

@@ -2254,7 +2254,7 @@ pub async fn get_friends(s: &Session) -> Result<Vec<Thread>> {
                     id: li.send2me_id.clone(),
                     name: "Cloud của tôi (Lưu trữ)".into(),
                     preview: "".into(),
-                    time: crate::ui::clock(),
+                    time: crate::clock::now_clock(),
                     avatar: None,
                     is_group: false,
                     messages: Vec::new(),
@@ -3539,7 +3539,7 @@ pub async fn send_attachment_in_layout(
             .get("data")
             .and_then(|d| pick_str(d, &["msgId"]))
             .unwrap_or_else(|| format!("out_{client_id}"));
-        let now_str = crate::ui::clock();
+        let now_str = crate::clock::now_clock();
         let display_text = if !caption.trim().is_empty() {
             caption.trim().to_string()
         } else {
@@ -3726,7 +3726,7 @@ pub async fn send_attachment_in_layout(
                             client_message_id: client_id.to_string(),
                             sender: "Tôi".into(),
                             text: display_text,
-                            time: crate::ui::clock(),
+                            time: crate::clock::now_clock(),
                             is_outgoing: true,
                             ts: client_id as i64,
                             delivery: crate::message_model::DeliveryState::ServerAccepted,
@@ -3834,7 +3834,7 @@ pub async fn send_attachment_in_layout(
         client_message_id: client_id.to_string(),
         sender: "Tôi".into(),
         text: display_text,
-        time: crate::ui::clock(),
+        time: crate::clock::now_clock(),
         is_outgoing: true,
         ts: client_id as i64,
         delivery: crate::message_model::DeliveryState::ServerAccepted,
@@ -4005,7 +4005,7 @@ pub fn parse_voice_send_response(
         client_message_id: client_id.to_string(),
         sender: "Tôi".into(),
         text: "[Tin nhắn thoại]".into(),
-        time: crate::ui::clock(),
+        time: crate::clock::now_clock(),
         is_outgoing: true,
         ts: client_id as i64,
         delivery: crate::message_model::DeliveryState::ServerAccepted,
@@ -7438,7 +7438,7 @@ pub async fn get_groups(s: &Session) -> Result<Vec<Thread>> {
                 id: grid.clone(),
                 name: format!("Nhóm {}", grid),
                 preview: String::new(),
-                time: crate::ui::clock(),
+                time: crate::clock::now_clock(),
                 avatar: None,
                 is_group: true,
                 messages: Vec::new(),
@@ -9944,7 +9944,7 @@ pub(crate) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
     let time = if ts > 0 {
         crate::clock::message_time(ts)
     } else {
-        crate::ui::clock()
+        crate::clock::now_clock()
     };
 
     let quote_val = it

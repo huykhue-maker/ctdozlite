@@ -351,6 +351,7 @@ pub fn cap_hash_set<K: Eq + Hash + Clone>(set: &mut HashSet<K>, max_entries: usi
 /// Ask the OS allocator / virtual memory manager to reclaim cold working-set pages
 /// (e.g. idle GPU shader compiler DLLs and freed heap arenas) without losing data.
 /// Rate-limited to at most once every 15 seconds unless `force` is `true`.
+#[cfg(feature = "full")]
 pub fn trim_process_memory(force: bool) {
     use std::sync::atomic::{AtomicU64, Ordering};
     static LAST_TRIM_SECS: AtomicU64 = AtomicU64::new(0);

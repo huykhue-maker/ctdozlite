@@ -1034,20 +1034,24 @@ pub enum GuiEvent {
         errors: Vec<String>,
         manual: bool,
     },
+    #[cfg(feature = "full")]
     ScheduledListUpdated,
     SyncFinished {
         added: usize,
         errors: Vec<String>,
         cancelled: bool,
     },
+    #[cfg(feature = "full")]
     UpdateCheckFinished {
         result: Result<UpdateCheckResult, String>,
         silent: bool,
     },
+    #[cfg(feature = "full")]
     UpdateDownloadStatus {
         downloading: bool,
         message: String,
     },
+    #[cfg(feature = "full")]
     UpdateDownloadProgress {
         downloaded: u64,
         total: u64,
@@ -1148,6 +1152,7 @@ pub enum GuiEvent {
         result: Result<(String, String), String>,
     },
     /// Worker đã tải + trích text xem trước tài liệu (session-only).
+    #[cfg(feature = "full")]
     DocPreviewReady {
         msg_id: String,
         text: String,
@@ -1155,6 +1160,7 @@ pub enum GuiEvent {
         pages_png: Vec<Box<[u8]>>,
     },
     /// Worker báo lỗi xem trước tài liệu (quá lớn / định dạng cũ / lỗi mạng).
+    #[cfg(feature = "full")]
     DocPreviewFailed {
         msg_id: String,
         err: String,
@@ -1176,6 +1182,7 @@ pub enum GuiEvent {
         account_uin: String,
     },
     /// An account that is signed in but not shown received new messages.
+    #[cfg(feature = "full")]
     BackgroundAccountActivity(crate::background_accounts::BackgroundActivity),
     AccountSwitched {
         uin: String,
@@ -1199,17 +1206,20 @@ pub enum GuiEvent {
         error: Option<String>,
     },
     /// Worker thread đã tính xong stats nhóm (DB + RAM snapshot).
+    #[cfg(feature = "full")]
     GroupStatsReady {
         thread_id: String,
         uin: String,
         stats: crate::group_stats::GroupStats,
     },
     /// 1..n reminder tới giờ (worker tick claim) → toast + click nhảy tới tin (WaveA1).
+    #[cfg(feature = "full")]
     ReminderDue(Vec<crate::store::ReminderItem>),
     /// Danh sách reminder thay đổi (thêm/xoá) → refresh modal (WaveA1).
 
     ReminderListUpdated,
     /// Script per-thread chạy xong → toast output (worker tick / on_message / chạy thử).
+    #[cfg(feature = "full")]
     ScriptToast { thread_id: String, message: String },
     /// Kết quả rời nhóm gửi từ worker thread
     GroupLeft {
@@ -1220,16 +1230,20 @@ pub enum GuiEvent {
         error: Option<String>,
     },
     /// Log script của thread đang mở thay đổi → drawer Scripts refresh.
+    #[cfg(feature = "full")]
     ScriptLogsUpdated { thread_id: String },
     /// Kết quả tóm tắt nhóm chạy off-UI-thread (`INV-3`).
+    #[cfg(feature = "full")]
     GroupSummaryReady { message: String },
     /// Danh sách script của thread đã nạp từ SQLite off-UI-thread (`INV-3`).
+    #[cfg(feature = "full")]
     ThreadScriptsLoaded {
         thread_id: String,
         scripts: Vec<crate::thread_script::ThreadScript>,
         logs: Vec<crate::thread_script::ScriptLog>,
     },
     /// Kết quả lưu / xoá / bật-tắt script trong SQLite off-UI-thread (`INV-3`).
+    #[cfg(feature = "full")]
     ThreadScriptSaved {
         thread_id: String,
         close_editor: bool,
@@ -1238,6 +1252,7 @@ pub enum GuiEvent {
         logs: Option<Vec<crate::thread_script::ScriptLog>>,
     },
     /// Kết quả chạy thử script Rhai off-UI-thread (`INV-3`).
+    #[cfg(feature = "full")]
     ThreadScriptRunResult {
         thread_id: String,
         output: String,
@@ -1311,11 +1326,13 @@ pub(crate) fn default_quick_reply_items() -> Vec<String> {
 }
 
 /// Compare semantic versions (`"v0.0.2"` > `"0.0.1"`).
+#[cfg(feature = "full")]
 pub fn is_newer_semver(remote: &str, current: &str) -> bool {
     crate::updater::is_newer_semver(remote, current)
 }
 
 /// Query GitHub Releases API (`/repos/ctdoteam1110/ctdozlite/releases/latest`) for updates.
+#[cfg(feature = "full")]
 pub async fn check_github_release_cli() -> Result<UpdateCheckResult, String> {
     worker::fetch_github_latest_release().await
 }
@@ -1460,6 +1477,7 @@ enum SettingsTab {
     Notifications,
     Messages,
     Utilities,
+    #[cfg(feature = "full")]
     Update,
 }
 fn settings_default_true() -> bool {
@@ -2207,7 +2225,9 @@ pub struct ZaloGuiApp {
     /// Avoids re-filter+sort (~1300 threads) every repaint (#135).
     thread_list_cache: crate::gui::workspace::ThreadListCache,
     /// LLM connection test result (transient, not persisted).
+    #[cfg(feature = "full")]
     llm_test_result: Option<String>,
+    #[cfg(feature = "full")]
     llm_test_pending: bool,
     profile_menu_open: bool,
     /// "Xoá dữ liệu tin nhắn cục bộ" is pending confirmation (#21).
@@ -2305,12 +2325,14 @@ pub struct ZaloGuiApp {
     /// Cache keyword DB để render list (thread_id → keywords).
     group_watch_cache: HashMap<String, Vec<String>>,
     /// Stats nhóm đang hiển thị (thread_id → (fetched_at, stats)).
+    #[cfg(feature = "full")]
     group_stats_cache: HashMap<String, (std::time::Instant, crate::group_stats::GroupStats)>,
     /// Nhóm đang nạp note/watch async (tránh spawn trùng mỗi frame).
     group_note_loading: HashSet<String>,
     /// Nhóm nạp note/watch lỗi DB (thread_id → message): editor disable + nút thử lại.
     group_note_load_error: HashMap<String, String>,
     /// Nhóm đang tính stats async (tránh spawn trùng mỗi frame).
+    #[cfg(feature = "full")]
     group_stats_loading: HashSet<String>,
     /// Toast tóm tắt nhóm chờ hiển thị sau khi vẽ xong workspace (tránh borrow ui).
     group_summary_pending: Option<String>,
@@ -2318,7 +2340,9 @@ pub struct ZaloGuiApp {
     group_jump_pending: Option<(String, String)>,
     /// Scripts per-thread: tab drawer (0 = list, 1 = editor), script đang sửa, draft code.
     script_tab: usize,
+    #[cfg(feature = "full")]
     script_list_cache: HashMap<String, Vec<crate::thread_script::ThreadScript>>,
+    #[cfg(feature = "full")]
     script_logs_cache: HashMap<String, Vec<crate::thread_script::ScriptLog>>,
     script_loading_threads: HashSet<String>,
     script_editing_id: Option<i64>,
@@ -2401,6 +2425,7 @@ pub struct ZaloGuiApp {
     schedule_modal_open: bool,
     schedule_custom_input: String,
     schedule_editing_id: Option<i64>,
+    #[cfg(feature = "full")]
     scheduled_items: Vec<crate::scheduler::ScheduledMessage>,
     phone_sync_progress: f32,
     phone_sync_status: String,
@@ -2636,6 +2661,7 @@ impl ZaloGuiApp {
         }
         let selected_thread_index =
             startup_selected_thread_index(&threads, &loaded_settings.hidden_threads).unwrap_or(0);
+        #[cfg(feature = "full")]
         let startup_sched_db = crate::store::db_path_for_account(&user_uin);
         let cfg_res = crate::app_lock::AppLockConfig::load_default();
         let has_creds = crate::account_manager::has_any_saved_credentials();
@@ -2696,7 +2722,9 @@ impl ZaloGuiApp {
             sidebar_collapsed: false,
             last_sidebar_rail: false,
             thread_list_cache: None,
+            #[cfg(feature = "full")]
             llm_test_result: None,
+            #[cfg(feature = "full")]
             llm_test_pending: false,
             profile_menu_open: false,
             wipe_confirm_open: false,
@@ -2777,14 +2805,18 @@ impl ZaloGuiApp {
             group_note_saved_label: HashMap::new(),
             group_watch_inputs: HashMap::new(),
             group_watch_cache: HashMap::new(),
+            #[cfg(feature = "full")]
             group_stats_cache: HashMap::new(),
             group_note_loading: HashSet::new(),
             group_note_load_error: HashMap::new(),
+            #[cfg(feature = "full")]
             group_stats_loading: HashSet::new(),
             group_summary_pending: None,
             group_jump_pending: None,
             script_tab: 0,
+            #[cfg(feature = "full")]
             script_list_cache: HashMap::new(),
+            #[cfg(feature = "full")]
             script_logs_cache: HashMap::new(),
             script_loading_threads: HashSet::new(),
             script_editing_id: None,
@@ -2859,6 +2891,7 @@ impl ZaloGuiApp {
             schedule_modal_open: false,
             schedule_custom_input: String::new(),
             schedule_editing_id: None,
+            #[cfg(feature = "full")]
             scheduled_items: crate::scheduler::list_pending_scheduled(&startup_sched_db, None)
                 .unwrap_or_default(),
             phone_sync_progress: 0.0,
@@ -2953,6 +2986,7 @@ impl ZaloGuiApp {
             } else {
                 let _ = wtx.send(WorkerCmd::RequestQr);
             }
+            #[cfg(feature = "full")]
             let _ = wtx.send(WorkerCmd::CheckForUpdates { silent: true });
         }
         app
@@ -3681,6 +3715,7 @@ impl ZaloGuiApp {
         count
     }
 
+    #[cfg(feature = "full")]
     pub(super) fn refresh_scheduled_items(&mut self) {
         let db = crate::store::db_path_for_account(&self.user_uin);
         self.scheduled_items =
@@ -3709,6 +3744,7 @@ impl ZaloGuiApp {
     }
     /// Toast các tin đã lưu tới hạn (WaveA2). Gọi mỗi lần mở hộp Đã lưu / tick 2s.
     /// `due_at` nối scheduler: dùng format_schedule_time + toast, không gửi tin.
+    #[cfg(feature = "full")]
     pub(super) fn toast_due_saved(&mut self) {
         let now = chrono::Local::now().timestamp();
         let db = crate::store::db_path_for_account(&self.user_uin);
@@ -3840,6 +3876,7 @@ impl ZaloGuiApp {
         crate::mem_compact::cap_hash_map(&mut self.composer_sticker_cache, 48, None);
         crate::mem_compact::cap_hash_map(&mut self.sticker_pack_items, 16, None);
         crate::mem_compact::cap_hash_map(&mut self.group_members_map, 48, active_tid.as_ref());
+        #[cfg(feature = "full")]
         crate::mem_compact::cap_hash_map(&mut self.group_stats_cache, 24, active_tid.as_ref());
         crate::mem_compact::cap_hash_map(&mut self.edit_history_cache, 48, None);
         crate::mem_compact::cap_hash_map(&mut self.failed_stickers, 384, None);
@@ -3852,7 +3889,9 @@ impl ZaloGuiApp {
             self.doc_viewer_textures = None;
         }
         crate::mem_compact::cap_hash_set(&mut self.notified_msg_ids, 2048);
+        #[cfg(feature = "history-sync-v2")]
         crate::zproto_host::release_compiled_cache();
+        #[cfg(feature = "full")]
         crate::mem_compact::trim_process_memory(false);
     }
 
@@ -4009,6 +4048,7 @@ impl ZaloGuiApp {
     }
     /// Chạy script on_message/on_keyword cho các tin mới (worker thread, không block UI).
     /// Chỉ script đúng thread + đúng trigger mới chạy; outbox drain qua WorkerCmd::SendMessage.
+    #[cfg(feature = "full")]
     fn run_message_scripts(
         db: &str,
         _uin: &str,
@@ -4142,6 +4182,7 @@ impl ZaloGuiApp {
         self.app_lock_ui.clear_sensitive_on_lock();
         self.compact_session_memory();
         self.shrink_idle_textures(4 * 1024 * 1024);
+        #[cfg(feature = "full")]
         crate::mem_compact::trim_process_memory(true);
         ctx.request_repaint();
     }
@@ -4436,20 +4477,24 @@ impl ZaloGuiApp {
         self.group_note_saved_label.clear();
         self.group_watch_inputs.clear();
         self.group_watch_cache.clear();
+        #[cfg(feature = "full")]
         self.group_stats_cache.clear();
         self.doc_previews.clear();
         self.doc_preview_blobs.clear();
         self.doc_preview_thumbs.clear();
         self.doc_viewer_textures = None;
+        #[cfg(feature = "full")]
         self.script_list_cache.clear();
         self.script_editing_id = None;
         self.script_output.clear();
         self.group_note_loading.clear();
         self.group_note_load_error.clear();
+        #[cfg(feature = "full")]
         self.group_stats_loading.clear();
         self.group_summary_pending = None;
         self.group_jump_pending = None;
         self.saved_items.clear();
+        #[cfg(feature = "full")]
         self.scheduled_items.clear();
         self.clear_pending_texture_uploads();
         self.incoming_popup = None;
@@ -4684,16 +4729,19 @@ impl ZaloGuiApp {
                         self.group_note_saved_label.clear();
                         self.group_watch_inputs.clear();
                         self.group_watch_cache.clear();
+                        #[cfg(feature = "full")]
                         self.group_stats_cache.clear();
                         self.doc_previews.clear();
                         self.doc_preview_blobs.clear();
                         self.doc_preview_thumbs.clear();
                         self.doc_viewer_textures = None;
+                        #[cfg(feature = "full")]
                         self.script_list_cache.clear();
                         self.script_editing_id = None;
                         self.script_output.clear();
                         self.group_note_loading.clear();
                         self.group_note_load_error.clear();
+                        #[cfg(feature = "full")]
                         self.group_stats_loading.clear();
                         self.group_summary_pending = None;
                         self.group_jump_pending = None;
@@ -4737,6 +4785,7 @@ impl ZaloGuiApp {
                         self.incoming_popup = None;
                         self.reaction_inbox = crate::reactions::ReactionInbox::default();
                         self.selected_thread_index = 0;
+                        #[cfg(feature = "full")]
                         self.refresh_scheduled_items();
                         self.refresh_saved_items();
                         self.publish_known_threads();
@@ -4818,7 +4867,9 @@ impl ZaloGuiApp {
                         let mut new_incoming_alert = false;
                         let mut unread_changed = false;
                         let mut chat_banners: Vec<(String, String)> = Vec::new();
+                        #[cfg(feature = "full")]
                         let mut watch_toasts: Vec<String> = Vec::new();
+                        #[cfg(feature = "full")]
                         let mut script_msg_pending: Vec<(String, Vec<ChatMessage>)> = Vec::new();
                         let now_ts = crate::login::unix_now() as i64;
                         for mut nt in updates {
@@ -5006,6 +5057,7 @@ impl ZaloGuiApp {
                                     // load (LoadGroupHistory merge) không bắn toast trùng.
                                     // Tôn trọng mute thread + toggle notifications; không cộng
                                     // unread riêng cho watch (tin đã có unread thread).
+                                    #[cfg(feature = "full")]
                                     if !is_history_delivery && existing.is_group {
                                         let fresh: Vec<&ChatMessage> = existing
                                             .messages
@@ -5038,6 +5090,7 @@ impl ZaloGuiApp {
                                     // Script per-thread trigger on_message/on_keyword: gom vào hàng đợi
                                     // (tránh borrow self.threads trong iter_mut), chạy sau merge.
                                     // Exclude hydrated history so opening an older chat never fires live scripts.
+                                    #[cfg(feature = "full")]
                                     if !is_history_delivery {
                                         let fresh_msgs: Vec<ChatMessage> = existing
                                             .messages
@@ -5048,6 +5101,7 @@ impl ZaloGuiApp {
                                             })
                                             .cloned()
                                             .collect();
+                                        #[cfg(feature = "full")]
                                         if !fresh_msgs.is_empty() {
                                             script_msg_pending.push((
                                                 existing.id.clone(),
@@ -5171,6 +5225,7 @@ impl ZaloGuiApp {
                             }
                         }
                         // Group Workspace: bắn toast khớp keyword sau merge (ưu tiên, sau cùng thắng).
+                        #[cfg(feature = "full")]
                         if mask_notifications {
                             if let Some(first) = watch_toasts.into_iter().next() {
                                 self.show_toast(
@@ -5241,6 +5296,7 @@ impl ZaloGuiApp {
                             self.persist_threads_async();
                         }
                         // Script on_message/on_keyword: gate rẻ theo DB rồi chạy trên RAM snapshot.
+                        #[cfg(feature = "full")]
                         if !script_msg_pending.is_empty() {
                             let db = crate::store::db_path_for_account(&self.user_uin);
                             let gated: Vec<(String, Vec<ChatMessage>)> =
@@ -5269,7 +5325,7 @@ impl ZaloGuiApp {
                         // board has to be re-read before the banner/chips can match the server.
                         self.maybe_refresh_board_pins();
                     }
-                    self.status_msg = format!("Trực tuyến · Cập nhật {}", crate::ui::clock());
+                    self.status_msg = format!("Trực tuyến · Cập nhật {}", crate::clock::now_clock());
                 }
                 GuiEvent::SessionExpired(reason) => {
                     self.reset_backup_ui();
@@ -5317,20 +5373,24 @@ impl ZaloGuiApp {
                     self.group_note_saved_label.clear();
                     self.group_watch_inputs.clear();
                     self.group_watch_cache.clear();
+                    #[cfg(feature = "full")]
                     self.group_stats_cache.clear();
                     self.doc_previews.clear();
                     self.doc_preview_blobs.clear();
                     self.doc_preview_thumbs.clear();
                     self.doc_viewer_textures = None;
+                    #[cfg(feature = "full")]
                     self.script_list_cache.clear();
                     self.script_editing_id = None;
                     self.script_output.clear();
                     self.group_note_loading.clear();
                     self.group_note_load_error.clear();
+                    #[cfg(feature = "full")]
                     self.group_stats_loading.clear();
                     self.group_summary_pending = None;
                     self.group_jump_pending = None;
                 }
+                #[cfg(feature = "full")]
                 GuiEvent::BackgroundAccountActivity(activity) => {
                     self.handle_background_account_activity(activity);
                 }
@@ -5387,16 +5447,19 @@ impl ZaloGuiApp {
                     self.group_note_saved_label.clear();
                     self.group_watch_inputs.clear();
                     self.group_watch_cache.clear();
+                    #[cfg(feature = "full")]
                     self.group_stats_cache.clear();
                     self.doc_previews.clear();
                     self.doc_preview_blobs.clear();
                     self.doc_preview_thumbs.clear();
                     self.doc_viewer_textures = None;
+                    #[cfg(feature = "full")]
                     self.script_list_cache.clear();
                     self.script_editing_id = None;
                     self.script_output.clear();
                     self.group_note_loading.clear();
                     self.group_note_load_error.clear();
+                    #[cfg(feature = "full")]
                     self.group_stats_loading.clear();
                     self.group_summary_pending = None;
                     self.group_jump_pending = None;
@@ -5415,6 +5478,7 @@ impl ZaloGuiApp {
                     self.reaction_inbox = crate::reactions::ReactionInbox::default();
                     let switched_uin = self.user_uin.clone();
                     self.reset_archived_chat_state(Some(&switched_uin));
+                    #[cfg(feature = "full")]
                     self.refresh_scheduled_items();
                     self.refresh_saved_items();
                     self.publish_known_threads();
@@ -5433,7 +5497,7 @@ impl ZaloGuiApp {
                 } => {
                     if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
                         t.preview = text.clone();
-                        let now = crate::ui::clock();
+                        let now = crate::clock::now_clock();
                         t.time = now.clone();
                         let final_id = if msg_id.is_empty() {
                             format!("out_{client_message_id}")
@@ -5465,7 +5529,7 @@ impl ZaloGuiApp {
                             let _ = st.delete_draft(&thread_id);
                         }
                     }
-                    self.status_msg = format!("Đã gửi tin nhắn lúc {}", crate::ui::clock());
+                    self.status_msg = format!("Đã gửi tin nhắn lúc {}", crate::clock::now_clock());
                 }
                 GuiEvent::StickerSent {
                     client_message_id,
@@ -5477,7 +5541,7 @@ impl ZaloGuiApp {
                 } => {
                     if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
                         t.preview = "[Nhãn dán]".into();
-                        let now = crate::ui::clock();
+                        let now = crate::clock::now_clock();
                         t.time = now.clone();
                         let final_id = if msg_id.is_empty() {
                             format!("out_{client_message_id}")
@@ -5502,7 +5566,7 @@ impl ZaloGuiApp {
                         );
                         self.persist_threads_async();
                     }
-                    self.status_msg = format!("Đã gửi nhãn dán lúc {}", crate::ui::clock());
+                    self.status_msg = format!("Đã gửi nhãn dán lúc {}", crate::clock::now_clock());
                 }
                 GuiEvent::AttachmentSent { thread_id, msg } => {
                     if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
@@ -5511,7 +5575,7 @@ impl ZaloGuiApp {
                         merge_sent_message(t, msg);
                         self.persist_threads_async();
                     }
-                    self.status_msg = format!("Đã gửi đính kèm lúc {}", crate::ui::clock());
+                    self.status_msg = format!("Đã gửi đính kèm lúc {}", crate::clock::now_clock());
                 }
                 GuiEvent::QuoteSent {
                     client_message_id,
@@ -5522,7 +5586,7 @@ impl ZaloGuiApp {
                 } => {
                     if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
                         t.preview = text.clone();
-                        let now = crate::ui::clock();
+                        let now = crate::clock::now_clock();
                         t.time = now.clone();
                         let final_id = if msg_id.is_empty() {
                             format!("out_{client_message_id}")
@@ -5575,7 +5639,7 @@ impl ZaloGuiApp {
                             let _ = st.delete_draft(&thread_id);
                         }
                     }
-                    self.status_msg = format!("Đã gửi trả lời lúc {}", crate::ui::clock());
+                    self.status_msg = format!("Đã gửi trả lời lúc {}", crate::clock::now_clock());
                 }
                 GuiEvent::Reacted {
                     thread_id,
@@ -5949,7 +6013,7 @@ impl ZaloGuiApp {
                             let _ = st.save_message_edit(&old_msg_id, &thread_id, &old_text, new_ts);
                         }
                     }
-                    self.status_msg = format!("Đã sửa tin nhắn lúc {}", crate::ui::clock());
+                    self.status_msg = format!("Đã sửa tin nhắn lúc {}", crate::clock::now_clock());
                 }
                 GuiEvent::VanishSettingChanged {
                     thread_id,
@@ -6488,6 +6552,7 @@ impl ZaloGuiApp {
                 GuiEvent::StatusUpdate(msg) => {
                     self.status_msg = msg;
                 }
+                #[cfg(feature = "full")]
                 GuiEvent::ScriptToast { message, .. } => {
                     self.show_toast(self.mask_toast_if_locked("Thông báo mới", message));
                 }
@@ -6516,6 +6581,7 @@ impl ZaloGuiApp {
                         self.show_toast(format!("Rời nhóm thất bại: {err}"));
                     }
                 }
+                #[cfg(feature = "full")]
                 GuiEvent::ScriptLogsUpdated { .. } => {
                     // Drawer Scripts đọc log trực tiếp từ DB khi render nên chỉ cần repaint.
                     ctx.request_repaint();
@@ -6604,6 +6670,7 @@ impl ZaloGuiApp {
                         }
                     }
                 }
+                #[cfg(feature = "full")]
                 GuiEvent::GroupStatsReady { thread_id, uin, stats } => {
                     self.group_stats_loading.remove(&thread_id);
                     if uin != self.user_uin {
@@ -6632,8 +6699,10 @@ impl ZaloGuiApp {
                         self.show_toast(msg);
                     }
                 }
+                #[cfg(feature = "full")]
                 GuiEvent::ScheduledListUpdated => {
                     let prev_cnt = self.scheduled_items.len();
+                    #[cfg(feature = "full")]
                     self.refresh_scheduled_items();
                     if self.scheduled_items.len() < prev_cnt {
                         if self.settings.enable_notifications
@@ -6644,6 +6713,7 @@ impl ZaloGuiApp {
                         self.show_toast("⏰ Đã gửi tự động tin nhắn hẹn giờ / nhắc hẹn");
                     }
                 }
+                #[cfg(feature = "full")]
                 GuiEvent::ReminderDue(items) => {
                     if items.is_empty() {
                         return;
@@ -6709,6 +6779,7 @@ impl ZaloGuiApp {
                     self.status_msg = msg.clone();
                     self.show_toast(msg);
                 }
+                #[cfg(feature = "full")]
                 GuiEvent::UpdateCheckFinished { result, silent } => {
                     self.update_checking = false;
                     match result {
@@ -6759,6 +6830,7 @@ impl ZaloGuiApp {
                         }
                     }
                 }
+                #[cfg(feature = "full")]
                 GuiEvent::UpdateDownloadStatus {
                     downloading,
                     message,
@@ -6770,6 +6842,7 @@ impl ZaloGuiApp {
                     self.update_status = message.clone();
                     self.show_toast(message);
                 }
+                #[cfg(feature = "full")]
                 GuiEvent::UpdateDownloadProgress { downloaded, total } => {
                     self.update_downloading = true;
                     self.update_progress = Some((downloaded, total));
@@ -7216,6 +7289,7 @@ impl ZaloGuiApp {
                         Err(e) => self.show_toast(format!("Lỗi tải về: {e}")),
                     }
                 }
+                #[cfg(feature = "full")]
                 GuiEvent::DocPreviewReady {
                     msg_id,
                     text,
@@ -7248,13 +7322,16 @@ impl ZaloGuiApp {
                     }
                     self.doc_previews.insert(msg_id, &text);
                 }
+                #[cfg(feature = "full")]
                 GuiEvent::DocPreviewFailed { msg_id, err } => {
                     self.doc_preview_loading.remove(&msg_id);
                     self.doc_preview_errors.insert(msg_id, err);
                 }
+                #[cfg(feature = "full")]
                 GuiEvent::GroupSummaryReady { message } => {
                     self.show_toast(message);
                 }
+                #[cfg(feature = "full")]
                 GuiEvent::ThreadScriptsLoaded {
                     thread_id,
                     scripts,
@@ -7264,6 +7341,7 @@ impl ZaloGuiApp {
                     self.script_list_cache.insert(thread_id.clone(), scripts);
                     self.script_logs_cache.insert(thread_id, logs);
                 }
+                #[cfg(feature = "full")]
                 GuiEvent::ThreadScriptSaved {
                     thread_id,
                     close_editor,
@@ -7284,6 +7362,7 @@ impl ZaloGuiApp {
                         self.show_toast(msg);
                     }
                 }
+                #[cfg(feature = "full")]
                 GuiEvent::ThreadScriptRunResult {
                     thread_id,
                     output,
@@ -7485,6 +7564,7 @@ impl ZaloGuiApp {
             self.compact_session_memory();
             if self.is_parked_in_windows_tray() {
                 self.shrink_idle_textures(4 * 1024 * 1024);
+                #[cfg(feature = "full")]
                 crate::mem_compact::trim_process_memory(true);
             } else if !ctx.input(|i| i.focused) {
                 self.shrink_idle_textures(8 * 1024 * 1024);
@@ -7814,6 +7894,7 @@ impl ZaloGuiApp {
 
         // Auto-notification modal for new GitHub Releases (works on both Login & Chat screens)
         if !self.app_locked {
+            #[cfg(feature = "full")]
             self.render_update_notification_modal(ctx, &pal);
         }
 
@@ -8799,6 +8880,7 @@ impl ZaloGuiApp {
                         });
 
                     // Leaving the add-account flow restores the previous account (#103).
+                    #[cfg(feature = "full")]
                     if adding_account {
                         ui.add_space(12.0);
                         let back = egui::Button::new(
@@ -8821,6 +8903,7 @@ impl ZaloGuiApp {
                     }
 
                     // Danh sách tài khoản đã lưu trên thiết bị để đăng nhập lại 1-click (#80, #130).
+                    #[cfg(feature = "full")]
                     self.render_saved_accounts_on_login(ui, pal);
                     ui.add_space(20.0);
                 });
@@ -8828,6 +8911,7 @@ impl ZaloGuiApp {
     }
 
     /// Raise OS banners and the menu badge for messages received by an inactive account.
+    #[cfg(feature = "full")]
     fn handle_background_account_activity(
         &mut self,
         activity: crate::background_accounts::BackgroundActivity,
@@ -8916,6 +9000,7 @@ impl ZaloGuiApp {
     }
 
     /// Reload the saved accounts shown in the account menu.
+    #[cfg(feature = "full")]
     pub(crate) fn refresh_account_menu_accounts(&mut self) {
         self.account_menu_accounts = crate::account_manager::list_saved_accounts(&self.user_uin);
         self.has_saved_credentials_cached = self.is_logged_in
@@ -8924,6 +9009,7 @@ impl ZaloGuiApp {
     }
 
     /// Switch the UI to another saved account without scanning a QR code again.
+    #[cfg(feature = "full")]
     pub(crate) fn switch_to_saved_account(&mut self, target_uin: String) {
         // Pending notes belong to the current account's database; flush before the switch.
         self.flush_group_note_pending();
@@ -8934,6 +9020,7 @@ impl ZaloGuiApp {
     }
 
     /// Open the login screen to sign in one more account while keeping the current one.
+    #[cfg(feature = "full")]
     pub(crate) fn begin_add_account(&mut self) {
         self.flush_group_note_pending();
         if let Err(e) = crate::account_manager::save_current_account_snapshot(&self.user_uin) {
@@ -8977,6 +9064,7 @@ impl ZaloGuiApp {
     }
 
     /// Leave the add-account login screen and return to the account used before.
+    #[cfg(feature = "full")]
     fn exit_add_account(&mut self) {
         let Some(prev_uin) = self.pending_add_account_uin.take() else {
             return;

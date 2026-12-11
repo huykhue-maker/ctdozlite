@@ -825,6 +825,7 @@ impl MessageStore {
     }
     /// Lưu 1 script per-thread. `trigger`: manual|on_message|on_interval_N|on_keyword:kw.
     /// Trả id row mới.
+    #[cfg(feature = "full")]
     pub fn save_thread_script(
         &mut self,
         thread_id: &str,
@@ -846,6 +847,7 @@ impl MessageStore {
     }
 
     /// Cập nhật 1 script đã có (thuộc đúng thread). Không match → Ok(false).
+    #[cfg(feature = "full")]
     pub fn update_thread_script(
         &mut self,
         id: i64,
@@ -867,6 +869,7 @@ impl MessageStore {
     }
 
     /// Bật/tắt 1 script.
+    #[cfg(feature = "full")]
     pub fn set_thread_script_enabled(&mut self, id: i64, enabled: bool) -> Result<()> {
         let _ = Self::ensure_script_schema(&self.conn);
         let now = crate::login::unix_now();
@@ -878,6 +881,7 @@ impl MessageStore {
     }
 
     /// Xoá 1 script (đúng thread).
+    #[cfg(feature = "full")]
     pub fn delete_thread_script(&mut self, id: i64, thread_id: &str) -> Result<()> {
         let _ = Self::ensure_script_schema(&self.conn);
         self.conn.execute(
@@ -888,6 +892,7 @@ impl MessageStore {
     }
 
     /// Liệt kê script của 1 thread (mới → cũ theo id DESC).
+    #[cfg(feature = "full")]
     pub fn list_thread_scripts(&self, thread_id: &str) -> Vec<crate::thread_script::ThreadScript> {
         if thread_id.is_empty() { return Vec::new(); }
         let mut stmt = match self.conn.prepare(
@@ -917,6 +922,7 @@ impl MessageStore {
     }
 
     /// Liệt kê script đang bật của các thread cho trước (worker tick: chỉ thread có script mới chạy).
+    #[cfg(feature = "full")]
     pub fn list_enabled_scripts_for(&self, thread_ids: &[String]) -> Vec<crate::thread_script::ThreadScript> {
         if thread_ids.is_empty() { return Vec::new(); }
         let placeholders = thread_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
@@ -949,6 +955,7 @@ impl MessageStore {
         .unwrap_or_default()
     }
     /// Liệt kê mọi script đang bật trong DB (worker tick interval: DB per-acc nên không lẫn acc).
+    #[cfg(feature = "full")]
     pub fn all_enabled_scripts(&self) -> Vec<crate::thread_script::ThreadScript> {
         let mut stmt = match self.conn.prepare(
             "SELECT id, thread_id, name, code, trigger, trigger_arg, enabled, created_at, updated_at
@@ -977,6 +984,7 @@ impl MessageStore {
     }
 
     /// Thread có script enabled nào khớp event tin nhắn không (gate rẻ cho on_message).
+    #[cfg(feature = "full")]
     pub fn thread_has_message_scripts(&self, thread_id: &str) -> bool {
         if thread_id.is_empty() { return false; }
         let mut stmt = match self.conn.prepare(
@@ -1032,6 +1040,7 @@ impl MessageStore {
 
     /// Liệt kê key KV của 1 thread (A–Z).
     /// Bridge file mapping upsert.
+    #[cfg(feature = "full")]
     pub fn bridge_file_put(&mut self, f: &crate::tg_bridge::BridgeFile) -> Result<()> {
         let _ = Self::ensure_script_schema(&self.conn);
         self.conn.execute(
@@ -1046,6 +1055,7 @@ impl MessageStore {
     }
 
     /// All bridge files (for quota LRU).
+    #[cfg(feature = "full")]
     pub fn bridge_files_all(&self) -> Result<Vec<crate::tg_bridge::BridgeFile>> {
         let _ = Self::ensure_script_schema(&self.conn);
         let mut stmt = self.conn.prepare(
@@ -1068,6 +1078,7 @@ impl MessageStore {
     }
 
     /// Mark a TG message as bridge-originated (echo-guard).
+    #[cfg(feature = "full")]
     pub fn bridge_sent_put(&mut self, tg_key: &str, zalo_msg_id: &str) -> Result<()> {
         let _ = Self::ensure_script_schema(&self.conn);
         self.conn.execute(
@@ -1077,6 +1088,7 @@ impl MessageStore {
         Ok(())
     }
 
+    #[cfg(feature = "full")]
     pub fn bridge_sent_has(&self, tg_key: &str) -> bool {
         let _ = Self::ensure_script_schema(&self.conn);
         self.conn
@@ -1089,6 +1101,7 @@ impl MessageStore {
     }
 
     /// Delete one bridge mapping (file itself removed by caller).
+    #[cfg(feature = "full")]
     pub fn bridge_file_delete(&mut self, msg_id: &str) -> Result<()> {
         let _ = Self::ensure_script_schema(&self.conn);
         self.conn.execute("DELETE FROM bridge_files WHERE msg_id = ?1", rusqlite::params![msg_id])?;
@@ -1110,6 +1123,7 @@ impl MessageStore {
     }
 
     /// Ghi 1 dòng log chạy script; giữ tối đa 200 dòng/thread (xoá cũ nhất).
+    #[cfg(feature = "full")]
     pub fn push_script_log(&mut self, thread_id: &str, name: &str, level: &str, msg: &str) -> Result<()> {
         if thread_id.is_empty() { return Ok(()); }
         let _ = Self::ensure_script_schema(&self.conn);
@@ -1130,6 +1144,7 @@ impl MessageStore {
     }
 
     /// Đọc log chạy script của 1 thread (mới nhất trước, tối đa `limit`).
+    #[cfg(feature = "full")]
     pub fn list_script_logs(&self, thread_id: &str, limit: usize) -> Vec<crate::thread_script::ScriptLog> {
         if thread_id.is_empty() { return Vec::new(); }
         let lim = limit.clamp(1, 200) as i64;
@@ -1155,6 +1170,7 @@ impl MessageStore {
     }
 
     /// Xoá log của 1 thread (nút Xoá trong UI).
+    #[cfg(feature = "full")]
     pub fn clear_script_logs(&mut self, thread_id: &str) -> Result<()> {
         if thread_id.is_empty() { return Ok(()); }
         let _ = Self::ensure_script_schema(&self.conn);
@@ -2653,7 +2669,7 @@ impl MessageStore {
                 let time = if sm.ts > 0 {
                     crate::clock::message_time(sm.ts)
                 } else {
-                    crate::ui::clock()
+                    crate::clock::now_clock()
                 };
                 let mut backup_wire = None;
                 let mut sticker_id = None;
@@ -2699,7 +2715,7 @@ impl MessageStore {
                             time: if sm.ts > 0 {
                                 crate::clock::message_time(sm.ts)
                             } else {
-                                crate::ui::clock()
+                                crate::clock::now_clock()
                             },
                             is_outgoing: sm.is_outgoing,
                             ts: sm.ts,

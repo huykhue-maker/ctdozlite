@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 
 use zalo_rust::account_manager::delete_saved_account_in;
+#[cfg(feature = "full")]
 use zalo_rust::scheduler::{
     claim_due_scheduled_messages, list_pending_scheduled, recover_stale_sending_messages,
     schedule_message, update_scheduled_message,
@@ -205,6 +206,7 @@ fn issue235_delete_saved_account_in_returns_err_when_history_db_locked() {
 }
 
 #[test]
+#[cfg(feature = "full")]
 fn issue234_recover_stale_sending_messages_marks_failed_and_allows_edit() {
     let base = TempDirGuard::new("234-sched");
     let db_path = base.path().join("sched.db");

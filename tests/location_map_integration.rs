@@ -923,6 +923,7 @@ async fn partial_tile_failure_returns_error_so_preview_stays_retryable() {
 }
 
 #[test]
+#[cfg(feature = "full")]
 fn tui_location_body_preserves_surrounding_text_and_label_mismatch() {
     let prose_msg = ChatMessage {
         text: "Hẹn lúc 18h tại https://www.google.com/maps?q=10.776900,106.700900".to_string(),
@@ -1114,6 +1115,7 @@ fn sqlite_hydration_ignores_deleted_and_vanished_location_tombstones() {
         assert_eq!(msg.kind, MessageKind::Text);
         assert_eq!(msg.location, None);
         assert_eq!(msg.resolved_location(), None);
+        #[cfg(feature = "full")]
         assert_eq!(zalo_rust::tui::tui_openable_url(msg), None);
     }
 }
@@ -1327,7 +1329,9 @@ fn vanished_location_message_clears_location_and_is_not_openable_in_tui() {
     assert_eq!(msg.kind, MessageKind::Text);
     assert_eq!(msg.location, None);
     assert_eq!(msg.resolved_location(), None);
+    #[cfg(feature = "full")]
     assert_eq!(zalo_rust::tui::tui_openable_url(&msg), None);
+    #[cfg(feature = "full")]
     assert_eq!(
         zalo_rust::tui::format_tui_message_body(&msg),
         VANISH_EXPIRED_TEXT
@@ -1347,7 +1351,9 @@ fn vanished_location_message_clears_location_and_is_not_openable_in_tui() {
         ..Default::default()
     };
     assert_eq!(stale_vanished.resolved_location(), None);
+    #[cfg(feature = "full")]
     assert_eq!(zalo_rust::tui::tui_openable_url(&stale_vanished), None);
+    #[cfg(feature = "full")]
     assert_eq!(
         zalo_rust::tui::format_tui_message_body(&stale_vanished),
         VANISH_EXPIRED_TEXT

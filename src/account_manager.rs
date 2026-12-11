@@ -664,6 +664,7 @@ pub fn delete_saved_account(uin: &str) -> Result<()> {
         return Ok(());
     }
     let res = delete_saved_account_in(Path::new("."), uin);
+    #[cfg(feature = "full")]
     crate::background_accounts::request_reconcile();
     res
 }

@@ -1151,7 +1151,7 @@ impl<'a> TuiApp<'a> {
         let to_id = t.id.clone();
         let is_group = t.is_group;
 
-        let now = crate::ui::clock();
+        let now = crate::clock::now_clock();
         let ts = unix_now_ms();
         let msg = ChatMessage {
             id: format!("local_{ts}"),
@@ -1781,7 +1781,7 @@ impl<'a> TuiApp<'a> {
 
     /// Push a console output line straight into the current thread (sync path).
     fn push_console_local(&mut self, thread_id: &str, text: &str) {
-        let now = crate::ui::clock();
+        let now = crate::clock::now_clock();
         let ts = unix_now_ms();
         if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
             t.messages.push(ChatMessage {
@@ -1864,7 +1864,7 @@ impl<'a> TuiApp<'a> {
 
         self.input_text.clear();
         let reply = self.reply_target.take();
-        let now = crate::ui::clock();
+        let now = crate::clock::now_clock();
         let ts = unix_now_ms();
         let msg = ChatMessage {
             id: format!("local_{ts}"),
@@ -2815,7 +2815,7 @@ impl<'a> TuiApp<'a> {
                 BgEvent::PollDone { threads, state } => {
                     self.poll_inflight = false;
                     let changed = self.apply_polled(threads, state);
-                    self.status = format!("Cập nhật {}", crate::ui::clock());
+                    self.status = format!("Cập nhật {}", crate::clock::now_clock());
                     if changed {
                         self.save_threads_cache_prod();
                         self.persist_async();
@@ -2934,7 +2934,7 @@ impl<'a> TuiApp<'a> {
                 }
                 BgEvent::ConsoleLine { thread_id, text } => {
                     self.busy = false;
-                    let now = crate::ui::clock();
+                    let now = crate::clock::now_clock();
                     let ts = unix_now_ms();
                     if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
                         t.messages.push(ChatMessage {

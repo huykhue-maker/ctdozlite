@@ -11,14 +11,18 @@
 use anyhow::Result;
 use session::Session;
 pub use zalo_rust::{
-    account_manager, agent, api_mcp, audio, auth, call, chat, clock, crypto, data_dir, endpoints,
-    feed, gui, history_sync, llm, logger, login, media, media_resources, message_model,
-    param_cipher, qr, reactions, scheduler, session, single_instance, socket, storage_manager,
-    store, tg_bridge, tui, ui, unread, updater, voip_log,
+    account_manager, audio, call, chat, clock, crypto, data_dir, endpoints,
+    feed, gui, history_sync, logger, login, media, media_resources, message_model,
+    param_cipher, qr, reactions, session, single_instance, socket, storage_manager,
+    store, unread, voip_log,
 };
+
+#[cfg(feature = "full")]
+pub use zalo_rust::{agent, api_mcp, auth, llm, scheduler, tg_bridge, tui, ui, updater};
 
 pub const POLL_SECS: u64 = 4;
 
+#[cfg(feature = "full")]
 fn run_async<F: std::future::Future<Output = Result<()>>>(fut: F) -> Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -33,6 +37,7 @@ fn main() -> Result<()> {
         println!("ctdozlite v{}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    #[cfg(feature = "full")]
     if args.iter().any(|a| a == "--check-update") {
         return run_async(async {
             match gui::check_github_release_cli().await {
@@ -79,6 +84,18 @@ fn main() -> Result<()> {
             }
         });
     }
+    #[cfg(not(feature = "full"))]
+    if let Some(arg) = args.iter().find(|arg| {
+        matches!(
+            arg.split('=').next().unwrap_or_default(),
+            "--tui" | "--qr" | "--phone" | "--pass" | "--agent" | "--agent-send"
+                | "--tg-bridge" | "--mcp" | "--api-port" | "--api-only" | "--auth"
+                | "--check-update" | "--offline" | "--dev" | "--verbose" | "-v"
+                | "--dump" | "--dump-raw" | "-d"
+        )
+    }) {
+        anyhow::bail!("Tùy chọn này chỉ có trong bản Full: {}", arg.split('=').next().unwrap_or_default());
+    }
     #[cfg(windows)]
     if data_dir::set_persistent_directory(&args)? {
         return Ok(());
@@ -116,6 +133,7 @@ fn main() -> Result<()> {
     let force_logout = args.iter().any(|a| a == "--logout");
     let force_mcp = args.iter().any(|a| a == "--mcp");
     // --auth status|set <key>|clear : manage the LLM API key (own auth, never opencode's).
+    #[cfg(feature = "full")]
     if let Some(i) = args.iter().position(|a| a == "--auth") {
         let sub = args.get(i + 1).cloned().unwrap_or_else(|| "status".into());
         match sub.as_str() {
@@ -147,14 +165,18 @@ fn main() -> Result<()> {
             _ => anyhow::bail!("--auth status|set <key>|clear"),
         }
     }
+    #[cfg(feature = "full")]
     let offline_mode = args.iter().any(|a| a == "--offline");
+    #[cfg(feature = "full")]
     let thread_arg: Option<String> = args
         .iter()
         .position(|a| a == "--thread")
         .and_then(|i| args.get(i + 1))
         .cloned();
     let agent_mode = args.iter().any(|a| a == "--agent");
+    #[cfg(feature = "full")]
     let agent_send = args.iter().any(|a| a == "--agent-send");
+    #[cfg(feature = "full")]
     let agent_poll: u64 = args
         .iter()
         .position(|a| a == "--agent-poll")
@@ -162,18 +184,21 @@ fn main() -> Result<()> {
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(30);
     let tg_bridge = args.iter().any(|a| a == "--tg-bridge");
+    #[cfg(feature = "full")]
     let tg_map: String = args
         .iter()
         .position(|a| a == "--tg-map")
         .and_then(|i| args.get(i + 1))
         .cloned()
         .unwrap_or_default();
+    #[cfg(feature = "full")]
     let tg_owner: i64 = args
         .iter()
         .position(|a| a == "--tg-owner")
         .and_then(|i| args.get(i + 1))
         .and_then(|v| v.parse::<i64>().ok())
         .unwrap_or(0);
+    #[cfg(feature = "full")]
     let tg_quota_gb: u64 = args
         .iter()
         .position(|a| a == "--bridge-quota-gb")
@@ -181,9 +206,11 @@ fn main() -> Result<()> {
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|&n| n >= 1)
         .unwrap_or(10);
+    #[cfg(feature = "full")]
     let tg_dry = args.iter().any(|a| a == "--dry-run");
+    #[cfg(feature = "full")]
     let tg_media = args.iter().any(|a| a == "--media");
-    let api_port = data_dir::api_port(&args);
+    let api_port = if cfg!(feature = "full") { data_dir::api_port(&args) } else { None };
     let cli_proxy: Option<String> = args
         .iter()
         .position(|a| a == "--proxy")
@@ -278,7 +305,7 @@ fn main() -> Result<()> {
     }
 
     // Attempt to restore persistent session from disk
-    let session_restored = if !force_logout {
+    let _session_restored = if !force_logout {
         if let Ok(_) = s.load_from_file("session.json") {
             if let Some(li) = &s.login {
                 let name = if li.display_name.is_empty() {
@@ -302,6 +329,7 @@ fn main() -> Result<()> {
     };
 
     // `--agent --thread <id>`: per-thread autonomous loop (dry-run unless --agent-send).
+    #[cfg(feature = "full")]
     if agent_mode {
         let Some(tid) = thread_arg.clone() else {
             anyhow::bail!("--agent yêu cầu --thread <id>");
@@ -311,6 +339,7 @@ fn main() -> Result<()> {
     }
 
     // `--tg-bridge --tg-map "<tg_chat>[/topic]:<zalo_tid>[,...]" [--tg-owner ID] [--dry-run]`.
+    #[cfg(feature = "full")]
     if tg_bridge {
         let map = tg_bridge::parse_topic_map(&tg_map);
         if map.is_empty() {
@@ -330,13 +359,16 @@ fn main() -> Result<()> {
     }
     // If `--mcp` is requested, run the Model Context Protocol JSON-RPC 2.0 server over stdio (#35).
     // `--thread <id>` locks thread-scoped tools to one thread (per-thread agent session).
+    #[cfg(feature = "full")]
     let cli_uin = s
         .login
         .as_ref()
         .map(|l| l.uin.as_str())
         .unwrap_or("")
         .to_string();
+    #[cfg(feature = "full")]
     let cli_db = store::db_path_for_account(&cli_uin);
+    #[cfg(feature = "full")]
     if force_mcp {
         account_manager::set_active_uin(&cli_uin);
         let shared = std::sync::Arc::new(tokio::sync::Mutex::new(s));
@@ -348,6 +380,7 @@ fn main() -> Result<()> {
 
     // If `--api-port <PORT>` is set without `--gui`/`--tui`, run headless REST + MCP server if `--api-only` is passed;
     // otherwise spawn the REST server inside the worker (GUI) or TUI async runtime (#35).
+    #[cfg(feature = "full")]
     if let Some(port) = api_port {
         account_manager::set_active_uin(&cli_uin);
         if args.iter().any(|a| a == "--api-only") {
@@ -391,6 +424,7 @@ fn main() -> Result<()> {
 
         let startup_uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or("");
         account_manager::set_active_uin(startup_uin);
+        #[cfg(feature = "full")]
         if !startup_uin.is_empty() {
             let _ = account_manager::save_current_account_snapshot(startup_uin);
         }
@@ -435,6 +469,8 @@ fn main() -> Result<()> {
         return res;
     }
 
+    #[cfg(feature = "full")]
+    {
     run_async(async move {
     if let Some(port) = api_port {
         let shared = std::sync::Arc::new(tokio::sync::Mutex::new(s.clone()));
@@ -464,7 +500,7 @@ fn main() -> Result<()> {
 
     // Validate the stored session, but never destroy it for anything but a server
     // verdict: only `600` / `-102` mean the credentials are gone (#21).
-    let mut session_restored = session_restored;
+    let mut session_restored = _session_restored;
     let mut server_ok = false;
     if session_restored && s.is_expired_marked() {
         // A previous run already read `600` / `-102`; the file still holds the old
@@ -595,6 +631,9 @@ fn main() -> Result<()> {
 
     Ok(())
     })
+    }
+    #[cfg(not(feature = "full"))]
+    anyhow::bail!("Bản Lite yêu cầu giao diện đồ họa");
 }
 
 /// Command-line modes that decide whether this launch ends in the GUI.

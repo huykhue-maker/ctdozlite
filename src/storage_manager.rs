@@ -542,8 +542,11 @@ pub fn clear_all_caches() -> u64 {
     freed
 }
 
-/// Default automatic disk budget for temporary cache files (`cache/`): 64 MiB.
+/// Default automatic disk budget for temporary cache files (`cache/`).
+#[cfg(feature = "full")]
 pub const DEFAULT_CACHE_DISK_BUDGET: u64 = 64 * 1024 * 1024;
+#[cfg(not(feature = "full"))]
+pub const DEFAULT_CACHE_DISK_BUDGET: u64 = crate::media_resources::DISK_BUDGET;
 
 /// Evict oldest files (by modification time) in `cache/` until total size is at or below
 /// `max_bytes`. Returns total bytes freed.

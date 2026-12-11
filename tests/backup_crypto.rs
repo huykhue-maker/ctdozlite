@@ -1110,6 +1110,7 @@ fn opening_up_to_date_store_does_not_require_a_writer_lock() {
     first.conn.execute_batch("ROLLBACK").unwrap();
 }
 #[tokio::test]
+#[cfg(feature = "full")]
 async fn bound_history_is_not_exposed_by_local_api_when_logged_out() {
     use std::sync::Arc;
     let dir = tempfile::tempdir().unwrap();

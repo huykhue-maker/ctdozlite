@@ -4610,6 +4610,7 @@ fn render_voice_card(
 }
 
 /// Extensions supported by the in-app universal previewer (`doc_preview::is_previewable_ext`).
+#[cfg(feature = "full")]
 pub(super) fn previewable_ext(file_name: &str) -> bool {
     let ext = crate::chat::attachment_file_extension(file_name);
     crate::doc_preview::is_previewable_ext(&ext)
@@ -4687,6 +4688,7 @@ fn render_doc_card(
     let secondary_btn_fill = pal.bg_elevated;
     let secondary_btn_stroke = Stroke::new(1.0_f32, pal.border);
 
+    #[cfg(feature = "full")]
     let can_fetch_preview = preview.is_none()
         && preview_page.is_none()
         && !preview_loading
@@ -4739,6 +4741,7 @@ fn render_doc_card(
                 });
             }
         }
+        #[cfg(feature = "full")]
         if can_fetch_preview {
             let prev_resp = ui
                 .add(
@@ -4762,6 +4765,7 @@ fn render_doc_card(
         }
     });
 
+    #[cfg(feature = "full")]
     if let Some((page_tex, total_pages)) = preview_page {
         ui.add_space(6.0);
         let [tw, th] = page_tex.size();
@@ -6307,12 +6311,14 @@ pub(super) enum BubbleAction {
     React(&'static str),
     TogglePin,
     ToggleStar,
+    #[cfg(feature = "full")]
     ScheduleReminder,
     /// Mở editor sửa tin (chỉ text của mình, trong 15 phút).
     EditMessage,
     /// Mở modal lịch sử các bản cũ của tin đã sửa.
     ShowEditHistory,
     /// WaveA1: nhắc về tin này (modal chọn giờ). Xử lý ở workspace.
+    #[cfg(feature = "full")]
     RemindMessage,
     DeleteForMe,
     RecallForEveryone,
@@ -6363,12 +6369,14 @@ pub(super) enum BubbleAction {
         action: Box<BubbleAction>,
     },
     /// Tải + trích text xem trước tài liệu trong app (chỉ khi bấm, không tự fetch).
+    #[cfg(feature = "full")]
     FetchDocPreview {
         url: String,
         file_name: String,
         msg_id: String,
     },
     /// Mở popup xem đầy đủ text đã trích (session-only).
+    #[cfg(feature = "full")]
     OpenDocViewer {
         msg_id: String,
         file_name: String,
@@ -6912,6 +6920,7 @@ pub(super) fn bubble_context_menu(
                         close_menu = true;
                     }
 
+                    #[cfg(feature = "full")]
                     if !vanished
                         && menu_item(ui, lucide::BELL, "Nhắc tôi về tin này", pal.text_primary)
                             .clicked()
@@ -6920,6 +6929,7 @@ pub(super) fn bubble_context_menu(
                         close_menu = true;
                     }
 
+                    #[cfg(feature = "full")]
                     if !vanished
                         && menu_item(ui, lucide::BELL, "Hẹn giờ / Nhắc hẹn", pal.text_primary)
                             .clicked()
@@ -7935,6 +7945,7 @@ mod preview_tests {
     use super::*;
 
     #[test]
+    #[cfg(feature = "full")]
     fn doc_preview_card_shows_limit_error_and_opens_next_document() {
         let ctx = egui::Context::default();
         let palette = ThemePalette::dark();
@@ -8101,10 +8112,15 @@ mod preview_tests {
         };
         assert!(matches!(classify_attachment(&ppt_msg), Some(AttachmentKind::PowerPoint)));
 
+        #[cfg(feature = "full")]
         assert!(previewable_ext("Flight Booking CTA Preference Test Report.pdf"));
+        #[cfg(feature = "full")]
         assert!(previewable_ext("Flight Booking CTA Preference Test Report.pdf (183.1 KB)"));
+        #[cfg(feature = "full")]
         assert!(previewable_ext("4B-Trees2.ppt"));
+        #[cfg(feature = "full")]
         assert!(previewable_ext("4B-Trees2.ppt (1.4 MB)"));
+        #[cfg(feature = "full")]
         assert!(!previewable_ext("pdf"));
 
         let resolved_ppt = crate::chat::resolve_attachment_file_name(

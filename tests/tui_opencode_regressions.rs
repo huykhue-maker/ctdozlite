@@ -1,3 +1,5 @@
+#![cfg(feature = "full")]
+
 //! Regression tests for the OpenCode-style TUI command palette, slash commands, and mouse hit-testing.
 //!
 //! Pure offline unit checks; no network, no real session, and no mock chat/user data.

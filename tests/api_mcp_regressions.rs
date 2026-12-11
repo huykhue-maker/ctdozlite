@@ -1,3 +1,5 @@
+#![cfg(feature = "full")]
+
 use rusqlite::Connection;
 use serde_json::json;
 use std::fs;

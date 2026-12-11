@@ -376,6 +376,7 @@ impl ZaloGuiApp {
                         .clicked()
                     {
                         self.profile_menu_open = !self.profile_menu_open;
+                        #[cfg(feature = "full")]
                         if self.profile_menu_open {
                             self.refresh_account_menu_accounts();
                         }
@@ -727,6 +728,7 @@ impl ZaloGuiApp {
                     {
                         self.settings_modal_open = !self.settings_modal_open;
                         if self.settings_modal_open {
+                            #[cfg(feature = "full")]
                             if has_upd_badge {
                                 self.settings_tab = SettingsTab::Update;
                             }
@@ -749,6 +751,7 @@ impl ZaloGuiApp {
             self.render_call_overlay(ctx, pal);
             self.render_image_viewer_modal(ctx, pal);
             self.render_video_player_modal(ctx, pal);
+            #[cfg(feature = "full")]
             self.render_doc_viewer_modal(ctx, pal);
             self.render_phone_lookup_modal(ctx, pal);
             self.render_settings_modal(ctx, pal);
@@ -767,6 +770,7 @@ impl ZaloGuiApp {
             self.render_call_overlay(ctx, pal);
             self.render_image_viewer_modal(ctx, pal);
             self.render_video_player_modal(ctx, pal);
+            #[cfg(feature = "full")]
             self.render_doc_viewer_modal(ctx, pal);
             self.render_phone_lookup_modal(ctx, pal);
             self.render_settings_modal(ctx, pal);
@@ -2499,6 +2503,7 @@ impl ZaloGuiApp {
                                     ui.close_menu();
                                 }
 
+                                #[cfg(feature = "full")]
                                 if context_menu_item(
                                     ui,
                                     Some(lucide::CLOCK),
@@ -3730,21 +3735,22 @@ impl ZaloGuiApp {
                                             }
                                         }
 
+                                        let show_group_workspace = cfg!(feature = "full") && d_is_group;
                                         let ext_id = Id::new(("drw_sec_ext", d_id.as_str()));
-                                        let ext_open: bool = d_is_group
+                                        let ext_open: bool = show_group_workspace
                                             && ui.ctx().data(|d| d.get_temp(ext_id)).unwrap_or(false);
                                         if draw_circle_action(
                                             ui,
                                             lucide::SETTINGS,
-                                            if d_is_group { "Quản lý" } else { "Đồng bộ" },
-                                            if d_is_group { "nhóm" } else { "lịch sử" },
+                                            if show_group_workspace { "Quản lý" } else { "Đồng bộ" },
+                                            if show_group_workspace { "nhóm" } else { "lịch sử" },
                                             ext_open,
                                         )
                                         .clicked()
                                         {
                                             let (next_open, should_scroll, should_sync) =
-                                                resolve_group_manage_click(d_is_group, ext_open);
-                                            if d_is_group {
+                                                resolve_group_manage_click(show_group_workspace, ext_open);
+                                            if show_group_workspace {
                                                 let scroll_id =
                                                     Id::new(("drw_sec_ext_scroll", d_id.as_str()));
                                                 ui.ctx().data_mut(|d| {
@@ -3863,6 +3869,7 @@ impl ZaloGuiApp {
                                                     .clicked()
                                                 {
                                                     self.refresh_saved_items();
+                                                    #[cfg(feature = "full")]
                                                     self.toast_due_saved();
                                                 }
                                             });
@@ -4274,6 +4281,7 @@ impl ZaloGuiApp {
                         }
 
                         // Group Workspace: ghi chú + thống kê + theo dõi (mặc định thu gọn dưới mục Bảng tin / Quản lý nhóm)
+                        #[cfg(feature = "full")]
                         let ext_sec_open: bool = ui
                             .ctx()
                             .data(|d| d.get_temp(Id::new(("drw_sec_ext", d_id.as_str()))))
@@ -4282,6 +4290,7 @@ impl ZaloGuiApp {
                                 .ctx()
                                 .data(|d| d.get_temp(Id::new(("drw_board_notes", d_id.as_str()))))
                                 .unwrap_or(false);
+                        #[cfg(feature = "full")]
                         if d_is_group && ext_sec_open {
                             let ws_id = d_id.clone();
                             let load_err = self.group_note_load_error.get(&ws_id).cloned();
@@ -5533,6 +5542,7 @@ impl ZaloGuiApp {
                             ui.painter().rect_filled(sep_s, Rounding::ZERO, pal.bg_app);
                         }
 
+                        #[cfg(feature = "full")]
                         if let Some((d_id2, _, _, _, _, _)) = &thread_meta {
                             let ws_id2 = d_id2.clone();
                             let sec_scr_id = Id::new(("drw_sec_script", ws_id2.as_str()));
@@ -5822,7 +5832,7 @@ impl ZaloGuiApp {
                         id: m.id.clone(),
                         name: m.name.clone(),
                         preview: "Bắt đầu cuộc trò chuyện".to_string(),
-                        time: crate::ui::clock(),
+                        time: crate::clock::now_clock(),
                         avatar: m.avatar.clone(),
                         is_group: false,
                         messages: Vec::new(),
@@ -6799,6 +6809,7 @@ impl ZaloGuiApp {
                     }
 
                     // 1c-0. GitHub Release Update Available Notification Banner
+                    #[cfg(feature = "full")]
                     if let Some(upd) = self.update_info.clone() {
                         if upd.has_update
                             && !self.update_banner_dismissed
@@ -7225,10 +7236,13 @@ impl ZaloGuiApp {
                             .typing_map
                             .get(&thread_id)
                             .is_some_and(|(_, until)| *until > std::time::Instant::now());
+                    #[cfg(feature = "full")]
                     let has_sched_banner = self
                         .scheduled_items
                         .iter()
                         .any(|s| s.thread_id == thread_id);
+                    #[cfg(not(feature = "full"))]
+                    let has_sched_banner = false;
                     let sticker_picker_t = self.anim_bool(
                         ctx,
                         Id::new("sticker_picker_anim"),
@@ -7684,12 +7698,24 @@ impl ZaloGuiApp {
                                                         self.translate_pending.contains(
                                                             &crate::chat::translate_request_key(&thread_id, &msg.id),
                                                         ),
+                                                        #[cfg(feature = "full")]
                                                         self.doc_previews.get_text(&msg.id).as_deref(),
+                                                        #[cfg(not(feature = "full"))]
+                                                        None,
+                                                        #[cfg(feature = "full")]
                                                         self.doc_preview_thumbs
                                                             .get(&msg.id)
                                                             .map(|(tex, count)| (tex, *count)),
+                                                        #[cfg(not(feature = "full"))]
+                                                        None,
+                                                        #[cfg(feature = "full")]
                                                         self.doc_preview_loading.contains(&msg.id),
+                                                        #[cfg(not(feature = "full"))]
+                                                        false,
+                                                        #[cfg(feature = "full")]
                                                         self.doc_preview_errors.get(&msg.id).map(|s| s.as_str()),
+                                                        #[cfg(not(feature = "full"))]
+                                                        None,
                                                         crate::gui::messages::MdOptions {
                                                             enabled: self.settings.render_markdown,
                                                             zalo_bold: self.settings.zalo_single_star_bold,
@@ -8022,9 +8048,11 @@ impl ZaloGuiApp {
                                     self.edit_history_cache.insert(m.id.clone(), items);
                                     self.edit_history_open = Some((m.id.clone(), m.text.clone()));
                                 }
+                                #[cfg(feature = "full")]
                                 BubbleAction::RemindMessage => {
                                     self.open_remind_picker(&thread_id, &m);
                                 }
+                                #[cfg(feature = "full")]
                                 BubbleAction::ScheduleReminder => {
                                     let snippet = m.text.trim();
                                     if self.input_message.trim().is_empty() && !snippet.is_empty() {
@@ -8211,6 +8239,7 @@ impl ZaloGuiApp {
                                     );
                                     self.mention_profile_sheet = Some(sheet);
                                 }
+                                #[cfg(feature = "full")]
                                 BubbleAction::FetchDocPreview { url, file_name, msg_id } => {
                                     // Chặn gửi trùng khi user bấm liên tục.
                                     if self.doc_preview_loading.insert(msg_id.clone()) {
@@ -8229,6 +8258,7 @@ impl ZaloGuiApp {
                                         }
                                     }
                                 }
+                                #[cfg(feature = "full")]
                                 BubbleAction::OpenDocViewer { msg_id, file_name } => {
                                     let text = self.doc_previews.get_text(&msg_id).unwrap_or_default();
                                     if !text.is_empty() || self.doc_preview_blobs.contains_key(&msg_id) {
@@ -8745,12 +8775,14 @@ impl ZaloGuiApp {
                         }
                     }
 
+                    #[cfg(feature = "full")]
                     let thread_sched: Vec<crate::scheduler::ScheduledMessage> = self
                         .scheduled_items
                         .iter()
                         .filter(|s| s.thread_id == thread_id)
                         .cloned()
                         .collect();
+                    #[cfg(feature = "full")]
                     if let Some(next_sched) = thread_sched.first() {
                         let mut open_sched_mgr = false;
                         let mut cancel_sched_id: Option<i64> = None;
@@ -9286,10 +9318,12 @@ impl ZaloGuiApp {
                                     }
                                 }
 
+                                #[cfg(feature = "full")]
                                 let (sched_rect, sched_resp) = ui.allocate_exact_size(
                                     Vec2::new(30.0, 28.0),
                                     Sense::click(),
                                 );
+                                #[cfg(feature = "full")]
                                 if self.schedule_modal_open || sched_resp.hovered() {
                                     ui.painter().rect_filled(
                                         sched_rect,
@@ -9297,6 +9331,7 @@ impl ZaloGuiApp {
                                         pal.bg_hover,
                                     );
                                 }
+                                #[cfg(feature = "full")]
                                 draw_icon_clock(
                                     ui.painter(),
                                     sched_rect.center(),
@@ -9307,6 +9342,7 @@ impl ZaloGuiApp {
                                         pal.text_secondary
                                     },
                                 );
+                                #[cfg(feature = "full")]
                                 if sched_resp
                                     .on_hover_cursor(CursorIcon::PointingHand)
                                     .on_hover_text("Hẹn giờ gửi tin nhắn & Nhắc hẹn")
@@ -9472,6 +9508,7 @@ impl ZaloGuiApp {
                                                             Vec2::new(send_btn_w, 32.0),
                                                             Sense::click(),
                                                         );
+                                                    #[cfg(feature = "full")]
                                                     if send_resp.secondary_clicked() {
                                                         self.schedule_modal_open = true;
                                                     }
@@ -9865,10 +9902,13 @@ impl ZaloGuiApp {
         self.render_image_viewer_modal(ctx, pal);
         self.render_map_viewer_modal(ctx, pal);
         self.render_video_player_modal(ctx, pal);
+        #[cfg(feature = "full")]
         self.render_doc_viewer_modal(ctx, pal);
         self.render_phone_lookup_modal(ctx, pal);
+        #[cfg(feature = "full")]
         self.render_schedule_modal(ctx, pal);
         self.render_saved_modal(ctx, pal);
+        #[cfg(feature = "full")]
         self.render_reminder_ui(ctx, pal);
         self.render_edit_history_modal(ctx, pal);
         self.render_folder_modal(ctx, pal);
@@ -10099,6 +10139,7 @@ impl ZaloGuiApp {
         }
     }
     /// Tab Scripts trong drawer hội thoại: list script + editor + panel log/output.
+    #[cfg(feature = "full")]
     fn render_script_tab(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, thread_id: &str) {
         let tid = thread_id.to_string();
         ui.horizontal(|ui| {
@@ -10493,6 +10534,7 @@ impl ZaloGuiApp {
     }
 
     /// Editor soạn script: tên + trigger + code + nút Lưu/Chạy thử/Xóa.
+    #[cfg(feature = "full")]
     fn render_script_editor(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, thread_id: &str) {
         let tid = thread_id.to_string();
         ui.label(
@@ -11458,6 +11500,7 @@ impl ZaloGuiApp {
     }
     // ── Message reminders (WaveA1) ──────────────────────────────────
     /// Mở picker nhanh sau menu "Nhắc tôi về tin này".
+    #[cfg(feature = "full")]
     pub(super) fn open_remind_picker(&mut self, thread_id: &str, m: &crate::chat::ChatMessage) {
         let preview: String = m.text.chars().take(140).collect();
         let preview = if preview.trim().is_empty() {
@@ -11472,6 +11515,7 @@ impl ZaloGuiApp {
     }
 
     /// Lưu 1 reminder vào SQLite (gọi từ picker/modal). Trả `Ok(())` hoặc message lỗi.
+    #[cfg(feature = "full")]
     pub(super) fn save_reminder_at(&mut self, due_at: i64) -> Result<(), String> {
         let (thread_id, msg_id, preview) = match self.remind_pick_msg.clone() {
             Some(v) => v,
@@ -11499,6 +11543,7 @@ impl ZaloGuiApp {
     }
 
     /// Render picker nhanh + modal quản lý reminder. Gọi cuối `render_chat_workspace`.
+    #[cfg(feature = "full")]
     pub(super) fn render_reminder_ui(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         // Toast reminder tới giờ: banner click được → nhảy tới tin (tái dùng QuoteJump).
         if !self.reminder_due_pending.is_empty() {
