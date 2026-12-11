@@ -7690,10 +7690,12 @@ pub fn listen_for_testkit_control(ctx: egui::Context) {
 /// Offline harness entry points that reuse the production chat text renderer.
 #[cfg(feature = "testkit-fixtures")]
 pub mod testkit_fixture {
+    #[cfg(feature = "testkit-ui-preview")]
     use super::{ActiveCallOverlay, ChatMessage, ImageViewerModal, SettingsTab, Thread, ZaloGuiApp};
     use eframe::egui;
 
     /// Render production widgets in an isolated preview, without starting the session worker.
+    #[cfg(feature = "testkit-ui-preview")]
     pub fn preview(
         cc: &eframe::CreationContext<'_>,
         scene: &str,

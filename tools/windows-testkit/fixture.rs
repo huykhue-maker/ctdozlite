@@ -526,17 +526,20 @@ fn run() -> Result<()> {
 }
 
 fn main() {
-    let result = if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--preview-ui")) {
-        run_preview()
-    } else {
+    let execute = || {
+        #[cfg(feature = "testkit-ui-preview")]
+        if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--preview-ui")) {
+            return run_preview();
+        }
         run()
     };
-    if let Err(error) = result {
+    if let Err(error) = execute() {
         eprintln!("{error:#}");
         std::process::exit(1);
     }
 }
 
+#[cfg(feature = "testkit-ui-preview")]
 fn run_preview() -> Result<()> {
     let mut args = std::env::args().skip(2);
     let directory = std::path::PathBuf::from(args.next().context("preview directory missing")?);

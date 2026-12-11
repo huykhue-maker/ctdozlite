@@ -56,6 +56,10 @@ try {
     } | Set-Content -LiteralPath "$root/SHA256SUMS.txt" -Encoding ascii
 
     Compress-Archive -Path (Join-Path $root '*') -DestinationPath $zip -Force
+    $appBytes = (Get-Item -LiteralPath "$root/App/Nhevio.exe").Length
+    $kitBytes = (Get-Item -LiteralPath "$root/TestKit/TestKit.exe").Length
+    $fixtureBytes = (Get-Item -LiteralPath "$root/TestKit/TestKitFixture.exe").Length
+    Write-Output "::notice title=Portable component sizes::App=$appBytes TestKit=$kitBytes fixture=$fixtureBytes"
     $unpacked = Join-Path $stage ('B' + [char]0x1ED9 + ' ki' + [char]0x1EC3 + 'm th' + [char]0x1EED)
     Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
     foreach ($path in @('App/LICENSE-MIT', 'App/LICENSE-APACHE', 'App/CHANGELOG.md',

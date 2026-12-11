@@ -23,6 +23,7 @@ full = [
 lite = ["history-sync-v2"]
 history-sync-v2 = ["dep:wasmtime"]
 testkit-fixtures = []
+testkit-ui-preview = ["testkit-fixtures"]
 
 [dependencies]
 aes = "0.8"
