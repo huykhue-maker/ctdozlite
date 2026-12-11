@@ -533,6 +533,7 @@ fn malformed_storage_options_fail_before_startup() {
         vec!["--data-dir", "--logout"],
         vec!["--data-dir", "-d"],
         vec!["--data-dir", "-v"],
+        vec!["--data-dir", "--api-only"],
     ] {
         let result = Command::new(env!("CARGO_BIN_EXE_ctdozlite"))
             .args(&args)
@@ -545,6 +546,24 @@ fn malformed_storage_options_fail_before_startup() {
         assert!(String::from_utf8_lossy(&result.stderr).contains("--data-dir"));
     }
     assert_eq!(std::fs::read_dir(&fixture.0).unwrap().count(), 0);
+}
+
+#[test]
+#[cfg(not(feature = "full"))]
+fn lite_rejects_full_only_flags_without_creating_storage() {
+    let fixture = Fixture::new();
+    let storage = fixture.0.join("unused");
+    let output = Command::new(env!("CARGO_BIN_EXE_ctdozlite"))
+        .arg("--data-dir")
+        .arg(&storage)
+        .args(["--api-port=3000", "--api-only"])
+        .current_dir(&fixture.0)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("chỉ có trong bản Full: --api-port"), "{error}");
+    assert!(!storage.exists());
 }
 
 #[test]

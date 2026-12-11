@@ -85,16 +85,21 @@ fn main() -> Result<()> {
         });
     }
     #[cfg(not(feature = "full"))]
-    if let Some(arg) = args.iter().find(|arg| {
-        matches!(
-            arg.split('=').next().unwrap_or_default(),
-            "--tui" | "--qr" | "--phone" | "--pass" | "--agent" | "--agent-send"
-                | "--tg-bridge" | "--mcp" | "--api-port" | "--api-only" | "--auth"
-                | "--check-update" | "--offline" | "--dev" | "--verbose" | "-v"
-                | "--dump" | "--dump-raw" | "-d"
-        )
-    }) {
-        anyhow::bail!("Tùy chọn này chỉ có trong bản Full: {}", arg.split('=').next().unwrap_or_default());
+    if let Some(option) = args
+        .iter()
+        .map(|arg| arg.split_once('=').map_or(arg.as_str(), |(name, _)| name))
+        .find(|option| {
+            matches!(
+                *option,
+                "--tui" | "--qr" | "--phone" | "--pass" | "--agent" | "--agent-send"
+                    | "--tg-bridge" | "--mcp" | "--api-port" | "--api-only" | "--auth"
+                    | "--check-update" | "--offline" | "--dev" | "--verbose" | "-v"
+                    | "--dump" | "--dump-raw" | "-d"
+            )
+        })
+    {
+        data_dir::validate_options(&args)?;
+        anyhow::bail!("Tùy chọn này chỉ có trong bản Full: {option}");
     }
     #[cfg(windows)]
     if data_dir::set_persistent_directory(&args)? {

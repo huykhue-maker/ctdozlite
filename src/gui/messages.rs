@@ -8160,10 +8160,13 @@ mod preview_tests {
             texts.iter().any(|t| t == "Bài thuyết trình PPT"),
             "expected PowerPoint subtitle, got {texts:?}"
         );
-        assert!(
+        assert_eq!(
             texts.iter().any(|t| t == "Xem trước"),
-            "expected Xem trước button, got {texts:?}"
+            cfg!(feature = "full"),
+            "unexpected preview action for this edition: {texts:?}"
         );
+        assert!(texts.iter().any(|t| t == "Mở"));
+        assert!(texts.iter().any(|t| t == "Lưu về máy"));
         assert!(
             !texts.iter().any(|t| t.contains("4 MB)")),
             "must not leak truncated size as extension, got {texts:?}"

@@ -42,17 +42,7 @@ pub enum Platform<'a> {
     Other,
 }
 
-/// Resolve paths without changing process state, including in parallel tests.
-///
-/// # Errors
-/// Returns an error for invalid storage options or a missing/relative HOME on macOS/Linux.
-pub fn resolve(
-    args: &[String],
-    cwd: &Path,
-    executable: &Path,
-    home: Option<&Path>,
-    platform: Platform<'_>,
-) -> Result<(PathBuf, bool)> {
+fn parse_options(args: &[String]) -> Result<(Option<PathBuf>, Option<String>)> {
     let mut explicit = None;
     let mut profile_name = None;
     let mut i = 0;
@@ -103,6 +93,30 @@ pub fn resolve(
         }
         i += 1;
     }
+    Ok((explicit, profile_name))
+}
+
+/// Check storage arguments without changing the filesystem.
+///
+/// # Errors
+/// Returns an error for malformed storage options.
+#[cfg(not(feature = "full"))]
+pub fn validate_options(args: &[String]) -> Result<()> {
+    parse_options(args).map(|_| ())
+}
+
+/// Resolve paths without changing process state, including in parallel tests.
+///
+/// # Errors
+/// Returns an error for invalid storage options or a missing/relative HOME on macOS/Linux.
+pub fn resolve(
+    args: &[String],
+    cwd: &Path,
+    executable: &Path,
+    home: Option<&Path>,
+    platform: Platform<'_>,
+) -> Result<(PathBuf, bool)> {
+    let (explicit, profile_name) = parse_options(args)?;
     if let Some(path) = explicit {
         return Ok((
             if path.is_absolute() || path.to_str().is_some_and(|s| s.starts_with('/')) {
