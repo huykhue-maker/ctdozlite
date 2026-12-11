@@ -130,3 +130,4 @@ Bản `e647d46` xuất `ZaloLite-Windows-x64-TestKit.zip` (32.606.163 byte), g�
 
 - Preflight gói đã giải nén kiểm tra giấy phép, logo, icon, manifest và thông tin phiên bản. EXE xác minh chọn đúng hai thư mục hồ sơ Unicode riêng cho bản gốc và bản sao phục hồi. Đây là ca chọn đường dẫn có kiểm soát. Regression migration và session vault vẫn chạy trong Windows CI, còn khôi phục tài khoản người dùng thật được kiểm tra tại chỗ.
 - Lite tắt trace bảng ghim và dùng lỗi tải ghim theo nội dung cố định. Tài liệu bảo mật nêu cách giữ riêng nhật ký cũ và bản sao DPAPI. RC.5 vẫn dùng một ZIP portable và không có bản phát hành công khai.
+- Ca thử bàn phím Xvfb cho thấy ban đầu Tab không làm hiện focus trong Cài đặt. Đưa focus vào mục đang chọn khi mở đã sửa ca đó. Ảnh sau hai lần nhấn Tab có viền focus chuyển sang mục khác và Escape đóng bảng. Ca này chạy với hồ sơ tổng hợp, không khởi động worker kết nối.

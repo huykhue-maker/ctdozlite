@@ -1869,11 +1869,13 @@ impl ZaloGuiApp {
     }
     pub(super) fn render_settings_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         if !self.settings_modal_open {
+            self.settings_focus_initialized = false;
             self.app_lock_ui.reset_settings_drafts();
             return;
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.settings_modal_open = false;
+            self.settings_focus_initialized = false;
             self.app_lock_ui.reset_settings_drafts();
             self.settings.save();
             return;
@@ -2034,6 +2036,12 @@ impl ZaloGuiApp {
                                             resp.widget_info(|| egui::WidgetInfo::selected(
                                                 egui::WidgetType::SelectableLabel, true, is_active, title
                                             ));
+                                            if is_active && !self.settings_focus_initialized {
+                                                // The sidebar is rendered after the main workspace. Move focus inside the modal.
+                                                resp.request_focus();
+                                                resp.scroll_to_me(Some(Align::Center));
+                                                self.settings_focus_initialized = true;
+                                            }
                                             if is_active || resp.hovered() {
                                                 ui.painter().rect_filled(
                                                     rect,

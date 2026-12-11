@@ -2399,6 +2399,7 @@ pub struct ZaloGuiApp {
     #[cfg(windows)]
     windows_quit_ready: bool,
     settings_modal_open: bool,
+    settings_focus_initialized: bool,
     backup_file: Option<std::path::PathBuf>,
     backup_key: zeroize::Zeroizing<String>,
     backup_operation: Option<std::sync::Arc<BackupOperation>>,
@@ -2895,6 +2896,7 @@ impl ZaloGuiApp {
             #[cfg(windows)]
             windows_quit_ready: false,
             settings_modal_open: false,
+            settings_focus_initialized: false,
             backup_file: None,
             backup_key: zeroize::Zeroizing::new(String::new()),
             backup_operation: None,
