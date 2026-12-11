@@ -3,7 +3,7 @@
 Bản thử nghiệm dựa trên ctdozlite v0.1.7-beta, ứng dụng độc lập của cộng đồng. Giữ README, các tệp LICENSE và notices đi kèm khi dùng bản portable. Bản này giữ phiên, chat cá nhân/nhóm, ảnh/tệp, thoại/video 1:1 và thông báo. Dữ liệu người dùng đặt ngoài ZIP. Dùng tài khoản thử nghiệm trước khi đưa dữ liệu thật vào ứng dụng.
 
 1. Tải `Nhevio-Windows-x64-Portable.zip` từ **Artifacts** của Windows CI. So SHA-256 của ZIP với giá trị trong Windows CI trước khi giải nén. Sau đó so các tệp với manifest bên trong ZIP.
-2. Giải nén vào thư mục người dùng có quyền ghi. Giữ các DLL app-local cùng thư mục với `Nhevio.exe`. Windows 11 cung cấp thư viện hệ điều hành và Universal CRT. Mở `START_NHEVIO.cmd` bằng quyền người dùng thường. `App/Nhevio.exe` là tệp chạy và `RUN_TEST.cmd` mở TestKit. Artifact được dùng cho smoke test và benchmark có kiểm soát. Xem kết quả test và audit trước khi dùng tài khoản thật.
+2. Giải nén vào thư mục người dùng có quyền ghi. Giữ các DLL app-local cùng thư mục với `Nhevio.exe`. Windows 11 cung cấp thư viện hệ điều hành và Universal CRT. Mở `START_NHEVIO.cmd` bằng quyền người dùng thường. `App/Nhevio.exe` là tệp chạy. Artifact được dùng cho smoke test và benchmark có kiểm soát. Xem kết quả test và audit trước khi dùng tài khoản thật.
 3. Muốn kiểm tra video, lấy FFmpeg từ nhà cung cấp đã ghim bên dưới. Upstream tìm `ffmpeg.exe` cạnh EXE hoặc trong thư mục con `bin`. Cài đặt cục bộ sau đây lấy FFmpeg trực tiếp từ nhà cung cấp vì quyền phân phối lại chính xác binary GPL và mã nguồn tương ứng vẫn cần xác minh.
 
 Sync V2 tìm module Wasm từ bản Zalo PC được cài trên máy. Có thể cung cấp bản sao cục bộ đáng tin trong thư mục con `zproto` của hồ sơ dữ liệu hoặc đặt `CTDOZLITE_ZPROTO_WASM` tới đường dẫn tệp. ZIP portable chỉ chứa runtime Wasmtime, mã ứng dụng và các tệp đi kèm.
@@ -42,16 +42,18 @@ Launcher đặt thư mục làm việc ở gốc gói portable. Thư mục dữ 
 3. Kiểm tra bản mới trên một bản sao hồ sơ. Từ gốc gói mới chạy `App\Nhevio.exe --gui --data-dir "C:\du-lieu-thu-nghiem"` trong Command Prompt. Chạy TestKit Standard và kiểm tra mở lại phiên, lịch sử và thoát.
 4. Nếu cần quay lại, thoát bản mới và chạy EXE cũ với bản sao lưu trước nâng cấp. Dùng thư mục riêng cho mỗi lần phục hồi. Giữ lại hồ sơ của lượt thử để đối chiếu dữ liệu mới khi cần.
 
-## Chẩn đoán tùy chọn
+## Nhật ký runtime và Developer TestKit
 
-Thêm `--diagnostics` khi mở `App\Nhevio.exe` nếu cần điều tra khởi động, reconnect hoặc thoát. Tệp `diagnostics.ndjson` nằm trong hồ sơ dữ liệu, với giới hạn 128 KiB. Mỗi dòng chỉ chứa thời gian, loại sự kiện và counter của tiến trình ứng dụng. Chế độ này tắt mặc định và lưu cục bộ. TestKit Standard phù hợp khi cần chuỗi mẫu theo thời gian và ZIP bàn giao.
+Nhật ký `logs\NHEVIO_RUNTIME.md` nằm trong thư mục hồ sơ. Để tìm đúng hồ sơ, mở Command Prompt ở gốc ZIP và chạy `App\Nhevio.exe --print-data-dir`. Mặc định portable ghi trong `App` nếu thư mục ghi được. Hồ sơ đã chọn hoặc cấu hình thư mục dữ liệu có thể đổi vị trí. Đóng Nhevio để lấy cả batch cuối, rồi sao chép riêng tệp Markdown nếu muốn gửi cho AI. Tệp được tạo lại ở lần ghi sau khi xóa. Để tắt log, thêm `--no-runtime-log` vào lệnh mở Nhevio hoặc đặt biến môi trường `NHEVIO_RUNTIME_LOG=off`.
+
+Để benchmark sâu, tải `Nhevio-Windows-x64-Developer-TestKit.zip` từ cùng lượt Windows CI và giải nén riêng. Gói này chứa đúng ứng dụng cùng build để chạy đối chứng. Mở `RUN_TEST.cmd` và chọn Standard. Khi cần A/B collector, chạy hai lượt với các điều kiện như nhau. Lượt bật dùng môi trường mặc định. Lượt tắt mở TestKit từ Command Prompt đã đặt `set NHEVIO_RUNTIME_LOG=off`.
 
 ## Kiểm thử trên laptop
 
 1. Dùng một thư mục dữ liệu dành riêng cho lượt thử và đăng nhập QR từ giao diện. So với ctdozlite Full trên cùng hồ sơ thử nghiệm hoặc fixture tương đương.
 2. Kiểm tra danh bạ, tìm kiếm, gửi/nhận nhóm và cá nhân, ảnh/tệp, Unicode tiếng Việt, tray và thông báo. Ngắt mạng rồi kết nối lại. Kiểm tra thứ tự, tin trùng và tin thiếu.
 3. Kiểm tra gọi thoại/video đến và đi, mute, camera, kết thúc cuộc gọi và tiến trình FFmpeg sau cuộc gọi. Khởi động lại để kiểm tra lưu phiên và Sleep/Wake. Đồng bộ lịch sử hai lần trên chat cá nhân và nhóm, ghi nguồn Sync V1/V2 nếu UI báo.
-4. Mở `RUN_TEST.cmd` và chạy Standard với hồ sơ riêng để lấy mốc startup, idle và khay. Sau khi xem lại, gửi `Reports\AI_HANDOFF_ALL.zip` để phân tích. Đo sau đăng nhập và sau khi gọi bằng Real Usage trong mục Nâng cao. Có thể dùng `TestKit\benchmark-windows.ps1` khi cần đối chiếu bộ đếm. [Hướng dẫn benchmark](BENCHMARK_WINDOWS.md)
+4. Mở `RUN_TEST.cmd` trong gói Developer TestKit và chạy Standard với hồ sơ riêng để lấy mốc startup, idle và khay. Sau khi xem lại, gửi `Reports\AI_HANDOFF_ALL.zip` để phân tích. Đo sau đăng nhập và sau khi gọi bằng Real Usage trong mục Nâng cao. Có thể dùng `TestKit\benchmark-windows.ps1` khi cần đối chiếu bộ đếm. [Hướng dẫn benchmark](BENCHMARK_WINDOWS.md)
 
 Gói ZIP giữ EXE nguyên trạng sau link. Windows lấy video runtime app-local sau khi thực hiện bước FFmpeg trên. Các bản so sánh Thin LTO, Full LTO và opt-level s chỉ dùng báo cáo dung lượng. Kết quả CI là smoke kỹ thuật, chưa có số đo trên ASUS.
 

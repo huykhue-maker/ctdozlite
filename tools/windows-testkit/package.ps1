@@ -12,7 +12,26 @@ $exe = (Resolve-Path -LiteralPath $TestKitExe).Path
 $output = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
 $stage = Join-Path ([IO.Path]::GetTempPath()) ('zalo-testkit-' + [Guid]::NewGuid())
 $root = Join-Path $stage 'bundle'
-$zip = Join-Path $output 'Nhevio-Windows-x64-Portable.zip'
+$zip = Join-Path $output 'Nhevio-Windows-x64-Developer-TestKit.zip'
+$dailyZip = Join-Path $output 'Nhevio-Windows-x64-Portable.zip'
+
+function Write-Manifest([string] $Directory) {
+    Get-ChildItem -LiteralPath $Directory -Recurse -File | Sort-Object FullName | ForEach-Object {
+        '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(),
+            [IO.Path]::GetRelativePath($Directory, $_.FullName).Replace('\','/')
+    } | Set-Content -LiteralPath "$Directory/SHA256SUMS.txt" -Encoding ascii
+}
+
+function Verify-Manifest([string] $Directory) {
+    foreach ($line in Get-Content -LiteralPath "$Directory/SHA256SUMS.txt") {
+        if ($line -notmatch '^([a-f0-9]{64})  (.+)$') { throw 'Invalid SHA-256 manifest row.' }
+        $expectedHash = $Matches[1]
+        $name = $Matches[2]
+        if ((Get-FileHash -LiteralPath (Join-Path $Directory $name) -Algorithm SHA256).Hash -ine $expectedHash) {
+            throw "Checksum mismatch: $name"
+        }
+    }
+}
 try {
     New-Item -ItemType Directory -Path "$root/App", "$root/TestKit", "$root/Reports" -Force | Out-Null
     foreach ($entry in Get-ChildItem -LiteralPath $app) {
@@ -50,10 +69,34 @@ try {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $root
     }
     Set-Content -LiteralPath "$root/Reports/README.txt" -Value 'Local TestKit reports are written here.' -Encoding ascii
-    Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object FullName | ForEach-Object {
-        '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(),
-            [IO.Path]::GetRelativePath($root, $_.FullName).Replace('\','/')
-    } | Set-Content -LiteralPath "$root/SHA256SUMS.txt" -Encoding ascii
+    Write-Manifest $root
+
+    $daily = (New-Item -ItemType Directory -Path (Join-Path $stage 'daily')).FullName
+    Copy-Item -LiteralPath "$root/App", "$root/START_NHEVIO.cmd" -Destination $daily -Recurse
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../docs/lite/RUN_LITE_WINDOWS.md') -Destination "$daily/README_VI.md"
+    Write-Manifest $daily
+    Compress-Archive -Path (Join-Path $daily '*') -DestinationPath $dailyZip -Force
+    $dailyUnpacked = Join-Path $stage ('Nhevio ' + [char]0x1EE9 + 'ng d' + [char]0x1EE5 + 'ng')
+    Expand-Archive -LiteralPath $dailyZip -DestinationPath $dailyUnpacked
+    $dailyEntries = @(Get-ChildItem -LiteralPath $dailyUnpacked -Force | ForEach-Object Name)
+    if (Compare-Object @('App','START_NHEVIO.cmd','README_VI.md','SHA256SUMS.txt') $dailyEntries) {
+        throw 'Unexpected daily package contents.'
+    }
+    if (Get-ChildItem -LiteralPath "$dailyUnpacked/App" -File -Recurse | Where-Object Name -Match '(TestKit|^ffmpeg)') {
+        throw 'Unexpected development or FFmpeg file in the daily package.'
+    }
+    Verify-Manifest $dailyUnpacked
+    $dailyVersion = Join-Path $stage 'daily-version.txt'
+    $versionProbe = Start-Process -FilePath "$dailyUnpacked/App/Nhevio.exe" -ArgumentList '--version' -WorkingDirectory $dailyUnpacked -RedirectStandardOutput $dailyVersion -PassThru
+    if (!$versionProbe.WaitForExit(15000)) {
+        $versionProbe.Kill()
+        $versionProbe.WaitForExit()
+        throw 'Daily package version check timed out.'
+    }
+    $versionProbe.WaitForExit()
+    if ($versionProbe.ExitCode -ne 0 -or (Get-Content -LiteralPath $dailyVersion -Raw) -notmatch '^Nhevio ') {
+        throw 'Daily package version check failed.'
+    }
 
     Compress-Archive -Path (Join-Path $root '*') -DestinationPath $zip -Force
     $appBytes = (Get-Item -LiteralPath "$root/App/Nhevio.exe").Length
@@ -62,6 +105,7 @@ try {
     Write-Output "::notice title=Portable component sizes::App=$appBytes TestKit=$kitBytes fixture=$fixtureBytes"
     $unpacked = Join-Path $stage ('B' + [char]0x1ED9 + ' ki' + [char]0x1EC3 + 'm th' + [char]0x1EED)
     Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
+    Verify-Manifest $unpacked
     foreach ($path in @('App/LICENSE-MIT', 'App/LICENSE-APACHE', 'App/CHANGELOG.md',
         'App/VERSION.txt', 'App/branding/logo.svg', 'App/branding/app.ico', 'SHA256SUMS.txt')) {
         if (!(Test-Path -LiteralPath (Join-Path $unpacked $path) -PathType Leaf)) {
@@ -145,10 +189,13 @@ try {
         }
     } finally { $archive.Dispose() }
     Write-Output '::notice title=TestKit automatic verification::Synthetic workload and handoff, cancellation before start and after package verification, Unicode extraction path'
-    $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-    Write-Output "TestKit ZIP SHA-256 $sha"
-    if ($env:GITHUB_STEP_SUMMARY) { "TestKit ZIP SHA-256: $sha" >> $env:GITHUB_STEP_SUMMARY }
-    Write-Output "::notice title=TestKit ZIP SHA-256::$sha"
+    foreach ($archivePath in @($dailyZip, $zip)) {
+        $archiveInfo = Get-Item -LiteralPath $archivePath
+        $sha = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $evidence = '{0} | SHA-256 {1} | {2} bytes' -f $archiveInfo.Name, $sha, $archiveInfo.Length
+        if ($env:GITHUB_STEP_SUMMARY) { $evidence >> $env:GITHUB_STEP_SUMMARY }
+        Write-Output "::notice title=Nhevio ZIP::$evidence"
+    }
 } finally {
     Remove-Item -LiteralPath $stage -Recurse -Force
 }

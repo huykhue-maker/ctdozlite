@@ -1,5 +1,10 @@
 # Changelog
 
+## Nhevio 0.1.7-rc.6
+
+- Nhật ký runtime cục bộ bật mặc định, có build provenance, các mốc GUI, SQLite, mạng, Wasmtime và cleanup.
+- CI tạo ZIP daily và ZIP Developer TestKit riêng. ZIP daily giữ launcher, runtime app-local, ghi công và manifest.
+
 ## Nhevio 0.1.7-rc.5
 
 - Preflight ZIP xác minh các tệp giấy phép, nhận diện và việc chọn riêng hồ sơ gốc hoặc bản sao phục hồi qua đường dẫn Unicode.

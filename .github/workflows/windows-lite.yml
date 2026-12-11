@@ -224,7 +224,7 @@ jobs:
           Copy-Item src/assets/nhevio/logo.svg, src/assets/nhevio/app.ico -Destination $branding
           @("Product=Nhevio", "Version=$productVersion", "Commit=$(git rev-parse HEAD)") |
             Set-Content (Join-Path $portable 'VERSION.txt')
-          Copy-Item docs/lite/RUN_LITE_WINDOWS.md -Destination $portable
+          Copy-Item docs/lite/RUN_LITE_WINDOWS.md, RUNTIME_LOG_SPEC.md, OBSERVABILITY_MAP.md -Destination $portable
           $licenses = (New-Item -ItemType Directory -Force (Join-Path $portable 'licenses')).FullName
           Copy-Item src/assets/fonts/*.txt, src/assets/emoji/*LICENSE* -Destination $licenses
           $coreFiles = Get-ChildItem -LiteralPath $portable -File -Recurse | Sort-Object FullName
@@ -315,11 +315,20 @@ jobs:
           $package.SmokeFfmpeg = $ffmpeg[0].FullName
           & ./tools/windows-testkit/package.ps1 @package
 
-      - name: Upload integrated TestKit ZIP
+      - name: Upload portable daily ZIP
         if: steps.package.outputs.packaged == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: baseline-dist/testkit/Nhevio-Windows-x64-Portable.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload developer TestKit ZIP
+        if: steps.package.outputs.packaged == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: baseline-dist/testkit/Nhevio-Windows-x64-Developer-TestKit.zip
           archive: false
           if-no-files-found: error
           retention-days: 7
