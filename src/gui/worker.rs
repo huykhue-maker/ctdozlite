@@ -1732,6 +1732,7 @@ pub fn write_app_settings(
                 }
             }
             SettingsRequest::Flush => {
+                crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::SettingsQueueDrained);
                 let _ = gui_tx.send(GuiEvent::SettingsFlushed);
                 break;
             }

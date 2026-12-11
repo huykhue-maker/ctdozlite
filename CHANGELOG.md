@@ -7,6 +7,8 @@
 
 Mọi thay đổi đáng chú ý của `ctdozlite` được ghi nhận tại tệp này theo chuẩn [Keep a Changelog](https://keepachangelog.com/vi/1.1.0/) và [Semantic Versioning](https://semver.org/).
 Xem thêm quy ước tại [ADR 0003 — Chính sách Changelog & Release Notes](docs/adr/0003-changelog-policy.md).
+- Profile Eco, Balanced và Performance, cắt phần hiển thị lỗi đăng nhập và thêm chẩn đoán cục bộ tùy chọn.
+- Fixture TestKit kiểm tra SQLite bằng quick_check và ghi tín hiệu kiểm chứng vào báo cáo.
 
 ## [Unreleased]
 

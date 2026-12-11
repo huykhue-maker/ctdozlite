@@ -37,6 +37,10 @@ try {
 
 Launcher đặt thư mục làm việc ở gốc gói portable. Lựa chọn thư mục lưu đã lưu, hồ sơ cũ và tên nhận dạng nội bộ tiếp tục được dùng. Khi giải nén sang thư mục mới, có thể dùng `App\Nhevio.exe --gui --data-dir "C:\du-lieu-cu"` để trỏ vào hồ sơ hiện có sau khi đã thoát bản cũ. Giữ bản sao lưu trước khi dùng hai bản với cùng hồ sơ.
 
+## Chẩn đoán tùy chọn
+
+Thêm `--diagnostics` khi mở `App\Nhevio.exe` nếu cần điều tra khởi động, reconnect hoặc thoát. Tệp `diagnostics.ndjson` nằm trong hồ sơ dữ liệu, với giới hạn 128 KiB. Mỗi dòng chỉ chứa thời gian, loại sự kiện và counter của tiến trình ứng dụng. Chế độ này tắt mặc định và lưu cục bộ. TestKit Standard phù hợp khi cần chuỗi mẫu theo thời gian và ZIP bàn giao.
+
 ## Kiểm thử trên laptop
 
 1. Dùng một thư mục dữ liệu dành riêng cho lượt thử và đăng nhập QR từ giao diện. So với ctdozlite Full trên cùng hồ sơ thử nghiệm hoặc fixture tương đương.

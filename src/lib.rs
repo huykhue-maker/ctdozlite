@@ -1,3 +1,4 @@
+pub mod lifecycle_diagnostics;
 pub mod performance;
 pub mod branding;
 pub mod account_manager;

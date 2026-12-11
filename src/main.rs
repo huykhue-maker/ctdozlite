@@ -116,6 +116,10 @@ fn main() -> Result<()> {
                     == Some(std::ffi::OsStr::new(".temporary-profile"))
         })
         && data_path.file_name() == Some(std::ffi::OsStr::new(".temporary-profile"));
+    if args.iter().any(|arg| arg == "--diagnostics") {
+        zalo_rust::lifecycle_diagnostics::enable();
+        zalo_rust::lifecycle_diagnostics::record(zalo_rust::lifecycle_diagnostics::Event::Startup);
+    }
     if args.iter().any(|a| a == "--print-data-dir") {
         println!("{}", data_path.display());
         return Ok(());

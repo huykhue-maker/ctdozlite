@@ -85,7 +85,7 @@ try {
         if ($automaticReport.mode -ne 'ci_automatic' -or $automaticReport.run_outcome -ne 'pass' -or
             $automaticReport.execution_scope.gui -ne 'not_exercised' -or $automaticReport.execution_scope.live_calls -or
             (Compare-Object @(1000,10000,50000) @($automaticReport.subsystems.datasets)) -or
-            !$automaticReport.subsystems.worker_joined -or !$automaticReport.subsystems.synthetic_audio_mp3_bytes) {
+            !$automaticReport.subsystems.sqlite_quick_check -or !$automaticReport.subsystems.worker_joined -or !$automaticReport.subsystems.synthetic_audio_mp3_bytes) {
             throw 'Automatic workload evidence is incomplete.'
         }
         if ($SmokeFfmpeg -and $automaticReport.media.status -ne 'pass') { throw 'TestKit software H.264 fixture failed.' }

@@ -51,6 +51,7 @@ fn sqlite_fixture(path: &Path, datasets: &[usize]) -> Result<MessageStore> {
             })?;
         }
     }
+    store.quick_check_for_testkit()?;
     for (thread, &count) in datasets.iter().enumerate() {
         let id = thread_id(thread);
         ensure!(
@@ -452,7 +453,7 @@ fn run() -> Result<()> {
         std::fs::write(
             &evidence,
             serde_json::to_vec(&json!({
-                "datasets": datasets, "sqlite_setup_ms":setup_ms,"conversation_count":THREADS,
+                "datasets": datasets, "sqlite_quick_check":true, "sqlite_setup_ms":setup_ms,"conversation_count":THREADS,
                 "history_page_rows":PAGE,"synthetic_audio_mp3_bytes":audio_bytes,"synthetic_video_crop":[448,252],"worker_joined":true,
                 "render_scope":"headless_egui","texture_release":null
             }))?,
@@ -514,7 +515,7 @@ fn run() -> Result<()> {
     std::fs::write(
         &evidence,
         serde_json::to_vec(&json!({
-            "datasets": datasets, "sqlite_setup_ms":setup_ms,"conversation_count":THREADS,
+            "datasets": datasets, "sqlite_quick_check":true, "sqlite_setup_ms":setup_ms,"conversation_count":THREADS,
             "history_page_rows":PAGE,"synthetic_audio_mp3_bytes":audio_bytes,"synthetic_video_crop":[448,252],"worker_joined":true,
             "render_scope":"interactive_egui","frames":frames,"peak_image_textures":textures,"avatar_fixture_textures":AVATARS,
             "texture_handles_released":released,"gpu_driver_reclamation_verified":false

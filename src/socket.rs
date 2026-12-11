@@ -530,6 +530,11 @@ fn spawn_with_role(sess: Session, role: SocketRole) -> mpsc::UnboundedReceiver<W
             if tx.is_closed() {
                 break;
             }
+            if role == SocketRole::Active && crate::lifecycle_diagnostics::enabled() {
+                tokio::task::spawn_blocking(|| {
+                    crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::ReconnectScheduled);
+                });
+            }
             // `3002 NOT_FOUND_WORKER` means this shard does not host the session; rotate.
             endpoint_idx = endpoint_idx.wrapping_add(1);
             tokio::select! {

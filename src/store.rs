@@ -268,6 +268,14 @@ impl MessageStore {
         Ok(())
     }
 
+    /// Verify the isolated synthetic database without modifying its contents.
+    #[cfg(feature = "testkit-fixtures")]
+    pub fn quick_check_for_testkit(&self) -> Result<()> {
+        let result: String = self.conn.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+        anyhow::ensure!(result == "ok", "SQLite quick_check failed");
+        Ok(())
+    }
+
     /// Open SQLite database at `path` and initialize table schemas and indices if absent.
     ///
     /// # Errors
