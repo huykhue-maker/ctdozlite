@@ -12,7 +12,7 @@
 - Startup là thời gian đến cửa sổ chính đầu tiên. Lần mở với hồ sơ mới và lần mở lại có định nghĩa riêng. Đây là phép đo cửa sổ, chưa phải thời gian tải đầy đủ hội thoại.
 - Private Bytes là bộ nhớ riêng đã commit. Tổng Working Set của cây có thể đếm lặp trang chia sẻ. CPU theo một logical core có thể vượt 100%. CPU toàn máy chia theo số logical processors đang hoạt động. P95 dùng nearest-rank trên các mẫu có dữ liệu, trung bình được trọng số theo khoảng thời gian.
 - Job Object giới hạn thu thập và dọn dẹp vào cây do TestKit mở. Tiến trình rất ngắn có thể biến mất giữa hai mẫu. Transfer I/O của tiến trình bao gồm nhiều loại thiết bị hoặc cache. GPU dùng engine quan sát cao nhất khi provider Windows có dữ liệu.
-- Runtime báo null khi nguồn đo thiếu. Bản đầu chưa xác minh P/E/LP, VRAM/WDDM/codec, nhiệt độ, NVMe/SATA của volume, context switches, network hoặc frame counters theo tiến trình. Phép đo ghi tệp tạm 1 MiB và đọc lại có ảnh hưởng cache.
+- Runtime báo null khi nguồn đo thiếu. Lớp hiệu suất Windows giúp nhận biết CPU hybrid. Nhãn P/E/LP cần nguồn xác minh riêng. DXGI cung cấp dung lượng GPU và mức hỗ trợ D3D11, còn WMI có thể xác minh bus ổ đĩa. WDDM/codec, nhiệt độ đáng tin cậy, context switches, network và frame counters theo tiến trình vẫn giới hạn. Phép đo ghi tệp tạm 1 MiB và đọc lại có ảnh hưởng cache.
 - Dashboard so lượt trước khi các trường cấu hình và chế độ khớp. Hãy giữ tải nền và nguồn điện tương đương. Một lượt ngắn chỉ cho dấu hiệu tăng bộ nhớ sơ bộ.
 - Full, Media, Real Usage, Comparison với Zalo chính thức và Battery là các mốc sau. FFmpeg dùng bản app-local theo tài liệu trong App. Gói không kèm FFmpeg.
 

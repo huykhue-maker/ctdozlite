@@ -38,14 +38,18 @@ pub(crate) struct Sample {
     pub cpu_seconds_delta: Option<f64>,
     pub cpu_percent_core: Option<f64>,
     pub cpu_percent_machine: Option<f64>,
-    pub working_set_bytes: u64,
-    pub private_bytes: u64,
+    pub memory_processes: usize,
+    pub working_set_bytes: Option<u64>,
+    pub private_bytes: Option<u64>,
     pub private_working_set_bytes: Option<u64>,
     pub threads: Option<u64>,
     pub handles: Option<u64>,
     pub transfer_read_bytes_delta: Option<u64>,
     pub transfer_write_bytes_delta: Option<u64>,
     pub system_commit_bytes: Option<u64>,
+    pub system_disk_read_bytes_per_second: Option<u64>,
+    pub system_disk_write_bytes_per_second: Option<u64>,
+    pub system_hard_fault_read_ops_per_second: Option<u64>,
     pub gpu_max_engine_percent: Option<u64>,
     pub collector_ms: u64,
     pub collector_cpu_ms: Option<f64>,
@@ -143,12 +147,12 @@ pub(crate) fn write(
     let profile = json!({"schema_version": 1, "toolkit_version": env!("CARGO_PKG_VERSION"), "hardware": hardware});
     json_file(&path.join("HARDWARE.json"), &profile)?;
     json_file(&path.join("hardware-profile.json"), &profile)?;
-    let private_peak = samples.iter().map(|s| s.private_bytes).max();
-    let ws_peak = samples.iter().map(|s| s.working_set_bytes).max();
+    let private_peak = samples.iter().filter_map(|s| s.private_bytes).max();
+    let ws_peak = samples.iter().filter_map(|s| s.working_set_bytes).max();
     let stability = samples
         .iter()
         .filter(|s| s.phase == "idle")
-        .map(|s| s.private_bytes);
+        .filter_map(|s| s.private_bytes);
     let growth = stability
         .clone()
         .next()
@@ -173,7 +177,8 @@ pub(crate) fn write(
         "limits": ["Working Set may count shared pages repeatedly", "Process transfer counters are not disk or network in isolation",
             "Short-lived or inaccessible descendants can be missed", "First window is not interactive readiness",
             "Frame counters, per-process hard faults, context switches and network counters unavailable",
-            "GPU counter reports the highest observed engine instance, not a sum across engines"],
+            "GPU counter reports the highest observed engine instance, not a sum across engines",
+            "System hard fault read ops count disk read operations, not the number of page faults"],
     });
     // Compare prior numeric fields only. Never re-emit input paths or arbitrary text.
     if let Some(old) = previous {
@@ -211,14 +216,14 @@ pub(crate) fn write(
     json_file(&path.join("BENCHMARK.json"), &benchmark)?;
 
     let mut csv = File::create(path.join("METRICS.csv"))?;
-    writeln!(csv, "elapsed_ms,interval_ms,phase,processes,cpu_processes,cpu_seconds_delta,cpu_percent_core,cpu_percent_machine,working_set_bytes,private_bytes,private_working_set_bytes,threads,handles,transfer_read_bytes_delta,transfer_write_bytes_delta,system_commit_bytes,gpu_max_engine_percent,collector_ms,collector_cpu_ms")?;
+    writeln!(csv, "elapsed_ms,interval_ms,phase,processes,cpu_processes,cpu_seconds_delta,cpu_percent_core,cpu_percent_machine,memory_processes,working_set_bytes,private_bytes,private_working_set_bytes,threads,handles,transfer_read_bytes_delta,transfer_write_bytes_delta,system_commit_bytes,system_disk_read_bytes_per_second,system_disk_write_bytes_per_second,system_hard_fault_read_ops_per_second,gpu_max_engine_percent,collector_ms,collector_cpu_ms")?;
     fn cell<T: ToString>(value: Option<T>) -> String {
         value.map(|value| value.to_string()).unwrap_or_default()
     }
     for s in samples {
         writeln!(
             csv,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             s.elapsed_ms,
             s.interval_ms,
             s.phase,
@@ -227,14 +232,18 @@ pub(crate) fn write(
             cell(s.cpu_seconds_delta),
             cell(s.cpu_percent_core),
             cell(s.cpu_percent_machine),
-            s.working_set_bytes,
-            s.private_bytes,
+            s.memory_processes,
+            cell(s.working_set_bytes),
+            cell(s.private_bytes),
             cell(s.private_working_set_bytes),
             cell(s.threads),
             cell(s.handles),
             cell(s.transfer_read_bytes_delta),
             cell(s.transfer_write_bytes_delta),
             cell(s.system_commit_bytes),
+            cell(s.system_disk_read_bytes_per_second),
+            cell(s.system_disk_write_bytes_per_second),
+            cell(s.system_hard_fault_read_ops_per_second),
             cell(s.gpu_max_engine_percent),
             s.collector_ms,
             cell(s.collector_cpu_ms)
@@ -263,7 +272,7 @@ pub(crate) fn write(
     };
     let charts = [
         plot(samples, "Private Bytes (MiB)", |s| {
-            Some(s.private_bytes as f64 / 1048576.0)
+            s.private_bytes.map(|bytes| bytes as f64 / 1048576.0)
         }),
         plot(samples, "CPU toàn máy (%)", |s| s.cpu_percent_machine),
         plot(samples, "GPU engine cao nhất (%)", |s| {
@@ -296,7 +305,7 @@ mod tests {
         fs::write(path.join("session.json"), "DO_NOT_EXPORT").unwrap();
         let rows = [Sample {
             phase: "idle",
-            private_bytes: 12,
+            private_bytes: Some(12),
             ..Sample::default()
         }];
         write(&path, "fixture", None, &json!({}), &[], &rows, None).unwrap();

@@ -1,16 +1,21 @@
 //! Read-only Windows device and capability inventory.
 
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Read, Seek, Write};
 use std::path::Path;
 use std::time::Instant;
-use windows_sys::Win32::Foundation::SYSTEMTIME;
-use windows_sys::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
+use windows_sys::Win32::Foundation::{POINT, SYSTEMTIME};
+use windows_sys::Win32::Graphics::Gdi::{
+    EnumDisplaySettingsW, MonitorFromPoint, DEVMODEW, ENUM_CURRENT_SETTINGS,
+    MONITOR_DEFAULTTOPRIMARY,
+};
 use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows_sys::Win32::System::ProcessStatus::{K32GetPerformanceInfo, PERFORMANCE_INFORMATION};
-use windows_sys::Win32::System::SystemInformation::GetSystemTime;
-use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
+use windows_sys::Win32::System::SystemInformation::{
+    CpuSetInformation, GetSystemCpuSetInformation, GetSystemTime, SYSTEM_CPU_SET_INFORMATION,
+};
+use windows_sys::Win32::UI::Shell::GetScaleFactorForMonitor;
 use wmi::{Variant, WMIConnection};
 
 pub(crate) type Row = HashMap<String, Variant>;
@@ -143,6 +148,187 @@ fn io_probe(path: &Path) -> Option<Value> {
     result
 }
 
+fn cpu_sets() -> Option<Value> {
+    let mut bytes = 0;
+    // SAFETY: A null buffer requests the required byte count for all system CPU sets.
+    unsafe {
+        GetSystemCpuSetInformation(std::ptr::null_mut(), 0, &mut bytes, std::ptr::null_mut(), 0)
+    };
+    if bytes == 0 || bytes > 1024 * 1024 {
+        return None;
+    }
+    let mut aligned = vec![0u64; (bytes as usize).div_ceil(8)];
+    let mut returned = 0;
+    // SAFETY: The aligned buffer has at least bytes bytes and remains alive for the call.
+    if unsafe {
+        GetSystemCpuSetInformation(
+            aligned.as_mut_ptr().cast(),
+            bytes,
+            &mut returned,
+            std::ptr::null_mut(),
+            0,
+        )
+    } == 0
+        || returned > bytes
+    {
+        return None;
+    }
+    let mut classes = BTreeMap::<u8, (usize, BTreeSet<(u16, u8)>)>::new();
+    let mut offset = 0usize;
+    while offset + size_of::<SYSTEM_CPU_SET_INFORMATION>() <= returned as usize {
+        // SAFETY: Bounds are checked above. Records can have a different alignment.
+        let entry = unsafe {
+            aligned
+                .as_ptr()
+                .cast::<u8>()
+                .add(offset)
+                .cast::<SYSTEM_CPU_SET_INFORMATION>()
+                .read_unaligned()
+        };
+        if (entry.Size as usize) < size_of::<SYSTEM_CPU_SET_INFORMATION>()
+            || entry.Size as usize > returned as usize - offset
+        {
+            return None;
+        }
+        if entry.Type == CpuSetInformation {
+            // SAFETY: Type identifies the active union member.
+            let cpu = unsafe { entry.Anonymous.CpuSet };
+            let stats = classes.entry(cpu.EfficiencyClass).or_default();
+            stats.0 += 1;
+            stats.1.insert((cpu.Group, cpu.CoreIndex));
+        }
+        offset += entry.Size as usize;
+    }
+    if classes.is_empty() {
+        return None;
+    }
+    let hybrid = classes.len() > 1;
+    let groups = classes.into_iter().map(|(class, (threads, cores))|
+        json!({"efficiency_class":class,"logical_processors":threads,"physical_cores":cores.len()}))
+        .collect::<Vec<_>>();
+    Some(json!({"multiple_efficiency_classes":hybrid,"classes":groups,"p_e_lp_labels":null}))
+}
+
+fn dxgi_adapters() -> Option<Value> {
+    use windows::Win32::Graphics::{
+        Direct3D::{
+            D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_11_0,
+            D3D_FEATURE_LEVEL_11_1,
+        },
+        Direct3D11::{D3D11CreateDevice, D3D11_CREATE_DEVICE_FLAG, D3D11_SDK_VERSION},
+        Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE},
+    };
+    // SAFETY: DXGI returns owned COM references and all queried outputs remain valid.
+    let factory = unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }.ok()?;
+    let mut result = Vec::new();
+    for index in 0..32 {
+        let Ok(adapter) = (unsafe { factory.EnumAdapters1(index) }) else {
+            break;
+        };
+        let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
+            continue;
+        };
+        let count = desc
+            .Description
+            .iter()
+            .position(|c| *c == 0)
+            .unwrap_or(desc.Description.len());
+        let mut level = D3D_FEATURE_LEVEL::default();
+        let software = desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0;
+        // A feature-level query does not create any resources on the selected adapter.
+        let has_d3d11 = !software
+            && unsafe {
+                D3D11CreateDevice(
+                    &adapter,
+                    D3D_DRIVER_TYPE_UNKNOWN,
+                    windows::Win32::Foundation::HMODULE::default(),
+                    D3D11_CREATE_DEVICE_FLAG(0),
+                    Some(&[D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0]),
+                    D3D11_SDK_VERSION,
+                    None,
+                    Some(&mut level),
+                    None,
+                )
+            }
+            .is_ok();
+        result.push(json!({
+            "description":public_device_label(&String::from_utf16_lossy(&desc.Description[..count])),
+            "vendor_id":desc.VendorId, "device_id":desc.DeviceId, "software":software,
+            "dedicated_video_bytes":desc.DedicatedVideoMemory,"shared_system_bytes":desc.SharedSystemMemory,
+            "d3d11_feature_level":has_d3d11.then(||format!("{:x}",level.0)),
+        }));
+    }
+    (!result.is_empty()).then(|| json!(result))
+}
+
+fn display_scale() -> Option<i32> {
+    let mut scale = 0;
+    // SAFETY: Query is limited to the primary monitor and writes to one valid output.
+    let primary = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
+    (!primary.is_null() && unsafe { GetScaleFactorForMonitor(primary, &mut scale) } == 0)
+        .then_some(scale)
+}
+
+fn storage_bus(root: &Path) -> Option<Value> {
+    let root = root.canonicalize().ok()?;
+    let root = root
+        .to_str()?
+        .strip_prefix(r"\\?\")
+        .unwrap_or(root.to_str()?);
+    let drive = root.as_bytes().get(..2)?;
+    if !drive[0].is_ascii_alphabetic() || drive[1] != b':' {
+        return None;
+    }
+    let letter = char::from(drive[0]);
+    let provider = WMIConnection::with_namespace_path(r"ROOT\Microsoft\Windows\Storage").ok()?;
+    let partitions = query(
+        &provider,
+        &format!("SELECT DiskNumber FROM MSFT_Partition WHERE DriveLetter = '{letter}'"),
+    )?;
+    let disk_index = number(partitions.first()?, "DiskNumber")?;
+    let disks = query(
+        &provider,
+        &format!("SELECT BusType FROM MSFT_Disk WHERE Number = {disk_index}"),
+    )?;
+    let bus = number(disks.first()?, "BusType")?;
+    let label = match bus {
+        1 => "SCSI",
+        3 => "ATA",
+        7 => "USB",
+        8 => "RAID",
+        10 => "SAS",
+        11 => "SATA",
+        12 => "SD",
+        13 => "MMC",
+        14 => "Virtual",
+        17 => "NVMe",
+        19 => "UFS",
+        _ => return None,
+    };
+    Some(json!({"type":label}))
+}
+
+fn active_power_plan() -> Option<Value> {
+    let provider = WMIConnection::with_namespace_path(r"ROOT\CIMV2\power").ok()?;
+    let plans = query(
+        &provider,
+        "SELECT ElementName FROM Win32_PowerPlan WHERE IsActive = TRUE",
+    )?;
+    let Variant::String(name) = plans.first()?.get("ElementName")? else {
+        return None;
+    };
+    // A user can rename a plan. Export only recognized built-in names.
+    [
+        "Balanced",
+        "High performance",
+        "Power saver",
+        "Ultimate Performance",
+    ]
+    .iter()
+    .find(|label| label.eq_ignore_ascii_case(name))
+    .map(|label| json!(label))
+}
+
 pub(crate) fn inventory(root: &Path) -> Value {
     let conn = WMIConnection::new().ok();
     let conn = conn.as_ref();
@@ -156,68 +342,21 @@ pub(crate) fn inventory(root: &Path) -> Value {
         unsafe { EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut display) } != 0;
     let power_valid = unsafe { GetSystemPowerStatus(&mut power) } != 0;
     let battery_ns = WMIConnection::with_namespace_path(r"ROOT\WMI").ok();
-    let plans = conn
-        .and_then(|c| {
-            query(
-                c,
-                "SELECT ElementName FROM Win32_PowerPlan WHERE IsActive = TRUE",
-            )
-        })
-        .and_then(|rows| rows.into_iter().next())
-        .and_then(|row| match row.get("ElementName") {
-            Some(Variant::String(name)) => {
-                // Report only recognized built-in names. A user can rename a power plan.
-                [
-                    "Balanced",
-                    "High performance",
-                    "Power saver",
-                    "Ultimate Performance",
-                ]
-                .iter()
-                .find(|label| label.eq_ignore_ascii_case(name))
-                .map(|label| json!(label))
-            }
-            _ => None,
-        });
-    let active_plan = if plans.is_some() {
-        plans
-    } else {
-        let provider = WMIConnection::with_namespace_path(r"ROOT\CIMV2\power").ok();
-        provider
-            .as_ref()
-            .and_then(|c| {
-                query(
-                    c,
-                    "SELECT ElementName FROM Win32_PowerPlan WHERE IsActive = TRUE",
-                )
-            })
-            .and_then(|rows| rows.into_iter().next())
-            .and_then(|row| match row.get("ElementName") {
-                Some(Variant::String(name)) => [
-                    "Balanced",
-                    "High performance",
-                    "Power saver",
-                    "Ultimate Performance",
-                ]
-                .iter()
-                .find(|label| label.eq_ignore_ascii_case(name))
-                .map(|label| json!(label)),
-                _ => None,
-            })
-    };
     json!({
         "cpu":record(conn, "Win32_Processor", &["Architecture","NumberOfCores","NumberOfLogicalProcessors","L2CacheSize","L3CacheSize","CurrentClockSpeed","MaxClockSpeed"], &["Name"]),
         "cpu_caches":record(conn, "Win32_CacheMemory", &["Level", "InstalledSize"], &[]),
         "simd":reading("Rust runtime CPUID / OS support", Some(json!({"sse":std::is_x86_feature_detected!("sse"),"sse2":std::is_x86_feature_detected!("sse2"),"sse4_2":std::is_x86_feature_detected!("sse4.2"),"avx":std::is_x86_feature_detected!("avx"),"avx2":std::is_x86_feature_detected!("avx2"),"aes":std::is_x86_feature_detected!("aes"),"fma":std::is_x86_feature_detected!("fma")})), ""),
-        "hybrid_classes":reading("Windows CPU Sets", None, "physical_core_classes_not_verified"),
+        "hybrid_classes":reading("GetSystemCpuSetInformation", cpu_sets(), "cpu_sets_unavailable"),
         "gpu":record(conn, "Win32_VideoController", &[], &["Name","DriverVersion"]),
-        "gpu_details":reading("DXGI / Media Foundation", None, "vram_wddm_codec_capabilities_not_verified"),
+        "gpu_memory_and_d3d":reading("DXGI / D3D11 feature query", dxgi_adapters(), "dxgi_unavailable"),
+        "gpu_video":reading("WDDM / Media Foundation", None, "wddm_and_codec_capabilities_not_verified"),
         "ram":reading("GetPerformanceInfo", memory().map(|m| json!({"total_bytes":m.PhysicalTotal*m.PageSize,"available_bytes":m.PhysicalAvailable*m.PageSize,"commit_bytes":m.CommitTotal*m.PageSize,"commit_limit_bytes":m.CommitLimit*m.PageSize})), "counter_unavailable"),
         "ram_modules":record(conn, "Win32_PhysicalMemory", &["ConfiguredClockSpeed","Capacity"], &[]),
         "pagefile":record(conn, "Win32_PageFileUsage", &["AllocatedBaseSize","CurrentUsage","PeakUsage"], &[]),
+        "computer_model":record(conn, "Win32_ComputerSystem", &[], &["Manufacturer","Model"]),
         "system":record(conn, "Win32_OperatingSystem", &[], &["Version","BuildNumber","OSArchitecture","Caption"]),
-        "display":reading("EnumDisplaySettingsW / GetDpiForSystem", display_valid.then(|| json!({"width":display.dmPelsWidth,"height":display.dmPelsHeight,"refresh_hz":(display.dmDisplayFrequency>1).then_some(display.dmDisplayFrequency),"system_dpi":unsafe{GetDpiForSystem()}})), "primary_display_unavailable"),
-        "power_plan":reading("Win32_PowerPlan", active_plan, "provider_unavailable_or_custom_plan"),
+        "display":reading("EnumDisplaySettingsW / GetScaleFactorForMonitor", display_valid.then(|| json!({"width":display.dmPelsWidth,"height":display.dmPelsHeight,"refresh_hz":(display.dmDisplayFrequency>1).then_some(display.dmDisplayFrequency),"primary_scale_percent":display_scale()})), "primary_display_unavailable"),
+        "power_plan":reading("Win32_PowerPlan", active_power_plan(), "provider_unavailable_or_custom_plan"),
         "power":reading("GetSystemPowerStatus", power_valid.then(||json!({"ACLineStatus":(power.ACLineStatus!=255).then_some(power.ACLineStatus),"battery_percent":(power.BatteryLifePercent<=100).then_some(power.BatteryLifePercent),"battery_flags":(power.BatteryFlag!=255).then_some(power.BatteryFlag)})), "power_status_unavailable"),
         "battery_design":record(battery_ns.as_ref(), "BatteryStaticData", &["DesignedCapacity"], &[]),
         "battery_full":record(battery_ns.as_ref(), "BatteryFullChargedCapacity", &["FullChargedCapacity"], &[]),
@@ -225,7 +364,7 @@ pub(crate) fn inventory(root: &Path) -> Value {
         "temperature":reading("hardware telemetry", None, "no_verified_cpu_or_gpu_temperature_provider"),
         "storage":reading("Windows volumes (package volume)", volume(root), "volume_not_found"),
         "storage_probe":reading("1 MiB write+flush / cached read", io_probe(root), "probe_unavailable"),
-        "storage_bus":reading("storage topology", None, "package_volume_to_physical_bus_not_verified")
+        "storage_bus":reading("MSFT_Partition / MSFT_Disk", storage_bus(root), "package_volume_to_physical_bus_not_verified")
     })
 }
 

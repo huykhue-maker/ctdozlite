@@ -181,8 +181,9 @@ impl Collector {
                     )
                 } != 0
                 {
-                    sample.working_set_bytes += mem.WorkingSetSize as u64;
-                    sample.private_bytes += mem.PrivateUsage as u64;
+                    *sample.working_set_bytes.get_or_insert(0) += mem.WorkingSetSize as u64;
+                    sample.memory_processes += 1;
+                    *sample.private_bytes.get_or_insert(0) += mem.PrivateUsage as u64;
                 }
                 sample.threads = Some(sample.threads.unwrap_or_default() + u64::from(threads));
                 if unsafe { GetProcessHandleCount(process.0, &mut handles) } != 0 {
@@ -230,6 +231,22 @@ impl Collector {
                     let pid = name.strip_prefix("pid_")?.split('_').next()?.parse().ok()?;
                     ids.contains(&pid).then(|| hardware::number(row, "UtilizationPercentage")).flatten()
                 }).max();
+            }
+        }
+        if let Some(conn) = self.wmi.as_ref() {
+            if let Some(rows) = hardware::query(conn, "SELECT DiskReadBytesPersec,DiskWriteBytesPersec FROM Win32_PerfFormattedData_PerfDisk_PhysicalDisk WHERE Name = '_Total'") {
+                if let Some(row) = rows.first() {
+                    sample.system_disk_read_bytes_per_second = hardware::number(row, "DiskReadBytesPersec");
+                    sample.system_disk_write_bytes_per_second = hardware::number(row, "DiskWriteBytesPersec");
+                }
+            }
+            if let Some(rows) = hardware::query(
+                conn,
+                "SELECT PageReadsPersec FROM Win32_PerfFormattedData_PerfOS_Memory",
+            ) {
+                sample.system_hard_fault_read_ops_per_second = rows
+                    .first()
+                    .and_then(|row| hardware::number(row, "PageReadsPersec"));
             }
         }
         sample.processes = this.len();
