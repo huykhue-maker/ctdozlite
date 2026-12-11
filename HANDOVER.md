@@ -58,3 +58,17 @@ Bản `e647d46` xuất `ZaloLite-Windows-x64-TestKit.zip` (32.606.163 byte), g�
 
 - Windows MSVC x64 qua 377 test Lite và 8 test TestKit. Hai ca trợ giúp được fixture gọi riêng. CI xác minh PE/DLL, launcher từ thư mục Unicode, manifest, ZIP báo cáo, SQLite/render dữ liệu tổng hợp, H.264 software và cú pháp PowerShell 5.1. Pha lấy mẫu nhanh chậm nhất của fixture là 12 ms. [Windows CI cuối](https://github.com/huykhue-maker/ctdozlite/actions/runs/48791995509)
 - Mốc A `4807ccc` ghi nguồn gốc sai lệch đo. Kiểm tra giới hạn timer của CI bị lỗi ở mốc này và được sửa ở mốc B `51bdae6` cùng thay đổi snapshot và fixture. Mốc C `43c22cc` kiểm thử giảm backlog khung hình và repaint. Mốc D `a3e4967` và `e647d46` hoàn chỉnh gói TestKit. [CI mốc A](https://github.com/huykhue-maker/ctdozlite/actions/runs/48790269028) · [CI mốc B](https://github.com/huykhue-maker/ctdozlite/actions/runs/48790797816) · [CI mốc C](https://github.com/huykhue-maker/ctdozlite/actions/runs/48791076808)
+
+## Phase 6.1 — TestKit 2.0.0
+
+- Chọn Express, Standard hoặc Deep rồi nhấn Bắt đầu. Lượt mặc định hoàn thành hoặc hủy đều xuất phần kết quả đã có vào Reports/AI_HANDOFF_ALL.zip. Dashboard từng lượt vẫn được lưu riêng. [Hướng dẫn TestKit](tools/windows-testkit/README_VI.md)
+- Kế hoạch trong orchestrator điều phối phần cứng, kiểm tra gói, startup, cửa sổ và khay, fixture, codec và xuất báo cáo. GUI nhận sự kiện mẫu và kết quả theo chặng. Windows Job Object giới hạn thao tác và dọn dẹp ở cây được mở riêng. Khôi phục từ khay và thoát đi qua stdin riêng của hồ sơ tạm.
+- Fixture có 512 hội thoại, ba mức SQLite 1.000/10.000/50.000 tin nhắn, trang lịch sử 240 tin, dựng danh sách/cuộn, 16 avatar tổng hợp, decode PNG, đường cắt khung RGBA và mã hóa MP3 production. Chặng media nhả texture handle rồi đo idle. Fixture gọi H.264 khi FFmpeg app-local có sẵn.
+- Lượt fixture chạy đủ ba dataset trên Linux với màn hình ảo đã xác nhận worker kết thúc và texture handle được nhả. Windows CI dùng tuyến headless để xác minh ZIP, dữ liệu tổng hợp, FFmpeg và xuất báo cáo khi hủy. Kiểm chứng DPI, thao tác cửa sổ/tray của Lite và thời lượng từng chế độ trên laptop Windows. Phạm vi không bao gồm tài khoản, cuộc gọi thật, hoặc việc driver thực sự trả bộ nhớ GPU.
+
+### Điểm tiếp quản
+
+- Mã nguồn dùng để build là `a7410de` trên `lite/implementation`. Đã qua 358 test Lite trên Linux, 5 test TestKit trên Linux, Clippy cho target Windows x64, kiểm tra invariant và parse package PowerShell. Fixture đồ họa Linux chạy cả ba dataset với 16 avatar, ghi 1.417 lượt cập nhật GUI và nhả texture handle. Đây là kiểm thử fixture trên màn hình ảo.
+- Windows CI đang kiểm tra bản MSVC x64 tại thời điểm tạo checkpoint. Lấy artifact `ZaloLite-Windows-x64-TestKit.zip` và SHA-256 ở annotation **TestKit ZIP SHA-256** sau khi bước upload thành công. Nếu lỗi, đọc kết luận từng bước và annotation của job `windows-msvc`. [Windows CI a7410de](https://github.com/huykhue-maker/ctdozlite/actions/runs/48797934907)
+- Tuyến đóng gói chạy `--ci-automatic` và `--ci-automatic-cancelled`. Ca đầu cần đủ ba dataset, artifact chỉ chứa tệp báo cáo cho phép và H.264 software đạt với FFmpeg fixture. Ca sau cần `run_outcome=cancelled`, sáu chặng SKIP và không có mẫu. Ca headless đánh dấu GUI Lite chưa được chạy.
+- Trên Windows desktop, chạy Express bằng hồ sơ tạm để xác nhận thu nhỏ, vào khay, tự khôi phục, Quit và dashboard. Kiểm tra DPI bằng cách mở ở mức scaling khác. Sau đó mới xác minh Standard/Deep theo thời lượng mục tiêu.
