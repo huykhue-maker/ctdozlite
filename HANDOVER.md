@@ -81,3 +81,4 @@ Bản `e647d46` xuất `ZaloLite-Windows-x64-TestKit.zip` (32.606.163 byte), g�
 - Mốc B ở `7fc8733`. [Windows CI mốc B](https://github.com/huykhue-maker/ctdozlite/actions/runs/48811829601)
 - Bảy báo cáo có sẵn thuộc TestKit 1.0.0. ZIP TestKit 2.0 gốc chưa có trong workspace. [Baseline](PERFORMANCE_BASELINE.md) · [Lộ trình](ROADMAP.md) · [Thiết kế](DESIGN_SYSTEM.md) · [Việc còn xác minh](KNOWN_ISSUES.md)
 - Mốc C thêm palette xanh ngọc, đăng nhập hai cột thích ứng, nhãn điều hướng, màn hình chat trống và sửa lỗi URL yêu cầu đăng nhập từng xuất hiện trên giao diện. Hai regression bảo đảm giao diện không phản chiếu dữ liệu lỗi nhạy cảm. Phần bố cục được kiểm tra trên màn hình ảo Linux, còn Windows DPI và phiên đăng nhập thật cần kiểm tra riêng.
+- Mốc D chuyển sáu texture phản ứng sang lần mở workspace và dùng một kết nối SQLite khi đọc nháp/nhắc việc. [Phương pháp và số đếm](PERFORMANCE_BASELINE.md)

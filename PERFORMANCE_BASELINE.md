@@ -13,3 +13,9 @@
 Bảy ZIP hiện có ghi TestKit 1.0.0 và tổng cộng 892 mẫu. Chưa có bản gốc AI_HANDOFF_ALL.zip TestKit 2.0 trong workspace của phiên này. Cột phải là số do người dùng cung cấp, chưa đối chiếu mốc thời gian, chế độ nguồn, scope, SHA ứng dụng và cách tổng hợp. Giữ kết quả đăng nhập riêng với idle chưa đăng nhập, production riêng với fixture và Working Set riêng với Private Bytes. [Dữ liệu Phase 4 đã đối chiếu](docs/lite/phase-5-6.md)
 
 Đo Standard trên cùng máy và cùng điều kiện nguồn/màn hình trước khi chọn tối ưu. Với RAM sau đăng nhập, dùng tài khoản thử nghiệm và giữ từng giai đoạn logged-in idle, post-media idle và post-call idle đủ dài. Mốc cửa sổ đầu tiên không xác minh trạng thái tương tác hay sẵn sàng sau đăng nhập.
+
+## Thay đổi có thể đếm được trong RC
+
+- Màn hình chưa đăng nhập bỏ sáu lần giải mã PNG và sáu lần tạo texture phản ứng. Sáu ảnh 48 × 48 tương đương 55.296 byte pixel RGBA trước chi phí cấp phát/driver. Workspace vẫn nạp chúng ở lần render đầu tiên sau đăng nhập.
+- Làm mới nháp và nhắc việc dùng lại một kết nối SQLite. Trước đây thao tác mở cùng tệp hai lần để đọc danh sách và nội dung nháp.
+- Các số đếm trên đến từ đường mã và kích thước tài nguyên. Cần đo Windows thực tế để biết chênh lệch RAM, CPU và độ trễ.

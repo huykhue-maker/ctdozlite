@@ -308,6 +308,10 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn render_chat_workspace(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        if !self.emoji_textures_loaded {
+            self.emoji_textures = load_default_emoji_textures(ctx);
+            self.emoji_textures_loaded = true;
+        }
         self.load_selected_local_history();
         // Responsive breakpoints based on live viewport width
         let screen_rect = ctx.screen_rect();

@@ -2270,6 +2270,7 @@ pub struct ZaloGuiApp {
     /// Decoded non-call textures queued for bounded per-frame GPU upload.
     pending_texture_uploads: VecDeque<(String, PendingTextureUpload)>,
     emoji_textures: HashMap<String, TextureHandle>,
+    emoji_textures_loaded: bool,
     app_logo_texture: Option<TextureHandle>,
     sticker_store_packs: Vec<crate::chat::StickerPackInfo>,
     sticker_store_loading: bool,
@@ -2758,7 +2759,8 @@ impl ZaloGuiApp {
             loading_maps: HashSet::new(),
             failed_maps: HashMap::new(),
             pending_texture_uploads: VecDeque::new(),
-            emoji_textures: load_default_emoji_textures(&cc.egui_ctx),
+            emoji_textures: HashMap::new(),
+            emoji_textures_loaded: false,
             app_logo_texture: load_app_logo_texture(&cc.egui_ctx),
             sticker_store_packs: Vec::new(),
             sticker_store_loading: false,
@@ -3950,25 +3952,23 @@ impl ZaloGuiApp {
     /// Tải lại badge nháp + list reminder từ DB acc hiện tại (WaveA1).
     pub(super) fn refresh_draft_reminder_cache(&mut self) {
         let db = crate::store::db_path_for_account(&self.user_uin);
-        if let Ok(store) = crate::store::MessageStore::open(&db) {
-            self.draft_threads = store.list_draft_threads().into_iter().collect();
-            self.reminder_items = store.list_reminders();
-        } else {
+        let Ok(store) = crate::store::MessageStore::open(&db) else {
             self.draft_threads.clear();
             self.reminder_items.clear();
-        }
-        // Nạp nháp RAM từ DB cho các thread chưa có (mở app lại vẫn giữ nháp).
-        if let Ok(store) = crate::store::MessageStore::open(&db) {
-            for tid in self.draft_threads.clone() {
-                if !self.draft_map.contains_key(&tid) {
-                    if let Some(d) = store.get_draft(&tid) {
-                        if !d.text.is_empty() {
-                            self.draft_map.insert(tid.clone(), d.text);
-                        }
-                        if !d.reply_ref.is_empty() {
-                            self.draft_reply_map.insert(tid, d.reply_ref);
-                        }
-                    }
+            return;
+        };
+        self.draft_threads = store.list_draft_threads().into_iter().collect();
+        self.reminder_items = store.list_reminders();
+        for tid in &self.draft_threads {
+            if self.draft_map.contains_key(tid) {
+                continue;
+            }
+            if let Some(draft) = store.get_draft(tid) {
+                if !draft.text.is_empty() {
+                    self.draft_map.insert(tid.clone(), draft.text);
+                }
+                if !draft.reply_ref.is_empty() {
+                    self.draft_reply_map.insert(tid.clone(), draft.reply_ref);
                 }
             }
         }
