@@ -8771,44 +8771,61 @@ impl ZaloGuiApp {
     }
 
     fn render_login_screen(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
+        let two_columns = cfg!(feature = "lite") && ui.available_width() >= 760.0;
+        let viewport_height = ui.available_height();
+        let compact = cfg!(feature = "lite") && !two_columns && viewport_height < 720.0;
+        let qr_max_side = if compact {
+            (viewport_height - 335.0).clamp(176.0, 218.0)
+        } else {
+            268.0
+        };
         egui::ScrollArea::vertical()
             .id_salt("login_screen_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.add_space((ui.available_height() * 0.085).clamp(16.0, 64.0));
-                if cfg!(feature = "lite") && ui.available_width() >= 760.0 {
+                ui.add_space(if compact {
+                    16.0
+                } else {
+                    (viewport_height * 0.085).clamp(16.0, 64.0)
+                });
+                if two_columns {
                     ui.columns(2, |columns| {
                         columns[0].vertical_centered(|ui| {
                             ui.add_space(90.0);
-                            self.render_login_identity(ui, pal);
+                            self.render_login_identity(ui, pal, compact);
                         });
-                        columns[1].vertical_centered(|ui| self.render_login_form(ui, pal));
+                        columns[1].vertical_centered(|ui| {
+                            self.render_login_form(ui, pal, qr_max_side);
+                        });
                     });
                 } else {
                     ui.vertical_centered(|ui| {
-                        self.render_login_identity(ui, pal);
-                        ui.add_space(20.0);
-                        self.render_login_form(ui, pal);
+                        self.render_login_identity(ui, pal, compact);
+                        ui.add_space(if compact { 12.0 } else { 20.0 });
+                        self.render_login_form(ui, pal, qr_max_side);
                     });
                 }
             });
     }
 
-    fn render_login_identity(&self, ui: &mut egui::Ui, pal: &ThemePalette) {
+    fn render_login_identity(&self, ui: &mut egui::Ui, pal: &ThemePalette, compact: bool) {
         if let Some(texture) = &self.app_logo_texture {
-            ui.image((texture.id(), Vec2::splat(80.0)));
-            ui.add_space(12.0);
+            ui.image((texture.id(), Vec2::splat(if compact { 52.0 } else { 80.0 })));
+            ui.add_space(if compact { 6.0 } else { 12.0 });
         }
         ui.label(
             RichText::new(crate::branding::NAME)
-                .font(FontId::new(36.0, font_family_semibold()))
+                .font(FontId::new(
+                    if compact { 28.0 } else { 36.0 },
+                    font_family_semibold(),
+                ))
                 .color(pal.text_primary),
         );
         ui.add_space(6.0);
         ui.label(RichText::new("Đăng nhập để nhắn tin và gọi").color(pal.text_secondary).size(14.0));
     }
 
-    fn render_login_form(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
+    fn render_login_form(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, qr_max_side: f32) {
         #[cfg(feature = "full")]
         let adding_account = self.pending_add_account_uin.is_some();
         #[cfg(feature = "full")]
@@ -8816,7 +8833,7 @@ impl ZaloGuiApp {
             ui.label(RichText::new("Thêm tài khoản Zalo").strong());
         }
         let card_w = (ui.available_width() - 48.0).clamp(180.0, 340.0);
-        let qr_box_side = (card_w - 8.0).min(268.0);
+        let qr_box_side = (card_w - 8.0).min(qr_max_side);
         let qr_img_side = qr_box_side - 28.0;
         let pad_x = if card_w < 300.0 { 16.0 } else { 28.0 };
 
