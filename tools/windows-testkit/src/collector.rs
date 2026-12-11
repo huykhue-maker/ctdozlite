@@ -356,8 +356,9 @@ impl Collector {
         };
         sample.interval_ms = self
             .previous_time
+            .filter(|_| self.previous_phase == phase)
             .map_or(0, |previous| sample.elapsed_ms - previous);
-        let comparable = sample.interval_ms > 0 && self.previous_phase == phase;
+        let comparable = sample.interval_ms > 0;
         let mut this = HashMap::new();
         let entries = process_snapshot();
         let (owned, members, attached) = match scope {
@@ -688,7 +689,7 @@ mod tests {
             root.try_wait().unwrap().is_none(),
             "attach drop stopped the root"
         );
-        eprintln!("collector fast path: largest observed {largest_ms} ms");
+        eprintln!("\ncollector fast path: largest observed {largest_ms} ms");
         drop(job);
         let _ = root.wait();
     }

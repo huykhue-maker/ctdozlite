@@ -4,6 +4,8 @@
 
 Đọc BENCHMARK.json, HARDWARE.json, METRICS.csv, ERRORS.log và SUMMARY.md trong cả bảy gói. Các gói cùng dấu vân tay ứng dụng. Có 892 mẫu gồm Quick 57, Full 652, Real Usage 134 và Comparison 49. Hardware, Media và Battery không có mẫu quá trình. Media thiếu FFmpeg. Ba chặng Battery được bỏ qua. Tệp thô được giữ ngoài Git.
 
+Hồ sơ phần cứng xác nhận S5606MA, Core Ultra 5 125H (14 nhân, 18 luồng), Intel Arc driver 32.0.101.6127, RAM 16 GB theo mô-đun, NVMe, màn hình 3200×2000 ở 120 Hz và 180%, Windows build 26300, AVX2/AES/FMA và hai lớp hiệu suất CPU. Nguồn API chưa phân biệt được LP E-core. Cả bảy lượt ghi trạng thái dùng pin. WMI báo dung lượng thiết kế 75,002 Wh và sạc đầy 61,251 Wh. DXGI xác nhận mức hỗ trợ D3D11. Không có phép đo backend codec hoặc nhiệt độ đủ căn cứ.
+
 | Phép đo | Kết quả đối chiếu |
 |---|---|
 | Kích thước EXE ghi trong Comparison | 55.239.168 byte |

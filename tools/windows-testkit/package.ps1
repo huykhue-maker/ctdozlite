@@ -63,7 +63,7 @@ try {
     $report = @(Get-ChildItem -LiteralPath "$unpacked/Reports" -Directory)
     if ($report.Count -ne 1) { throw 'Expected exactly one extracted preflight report.' }
     $result = Get-Content -LiteralPath "$($report[0].FullName)/BENCHMARK.json" -Raw | ConvertFrom-Json
-    if ($result.schema_version -ne 1 -or $result.mode -ne 'ci_preflight' -or
+    if ($result.schema_version -ne 1 -or $result.toolkit_version -ne '1.1.0' -or $result.mode -ne 'ci_preflight' -or
         !($result.steps | Where-Object { $_.name -eq 'package' -and $_.status -eq 'pass' })) {
         throw 'Preflight did not verify the staged package.'
     }

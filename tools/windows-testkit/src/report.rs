@@ -327,7 +327,7 @@ pub(crate) fn write(
         .collect();
     let mut benchmark = json!({
         "schema_version": 1, "toolkit_version": env!("CARGO_PKG_VERSION"), "mode": mode,
-        "app_sha256": app_hash, "media": hardware.get("media_benchmark"), "usage_markers": hardware.get("usage_markers"), "official_comparison": hardware.get("official_comparison"), "official_workload_comparison": hardware.get("official_workload_comparison"), "battery": hardware.get("battery_test"), "steps": steps, "sample_count": samples.len(),
+        "app_sha256": app_hash, "test_options": hardware.get("test_options"), "media": hardware.get("media_benchmark"), "usage_markers": hardware.get("usage_markers"), "official_comparison": hardware.get("official_comparison"), "official_workload_comparison": hardware.get("official_workload_comparison"), "battery": hardware.get("battery_test"), "steps": steps, "sample_count": samples.len(),
         "workload_scope": if mode == "full" { "production Quick then separately labelled offline synthetic harness" } else { "see mode and phase" },
         "target_interval_ms": if matches!(mode, "media" | "ci_media") { 500 } else { 2000 }, "first_window_ms": startup,
         "window_message_responsive_ms": responsive, "authenticated_ui_ready_ms": null,
@@ -345,6 +345,7 @@ pub(crate) fn write(
             "Short-lived or inaccessible descendants can be missed", "WM_NULL response verifies the window message pump only; authenticated UI readiness is unmeasured",
             "Private Working Set and Working Set share the same PSAPI EX2 observation; invalid or incomplete private totals are blank",
             "Slow samples are attached once with age; Windows provider CPU and final in-flight worker samples are excluded",
+            "Intervals reset when the phase changes; process snapshots are not kernel tracing",
             "Frame counters, per-process hard faults, context switches and network counters unavailable",
             "GPU counter reports the highest observed engine instance, not a sum across engines",
             "System hard fault read ops count disk read operations, not the number of page faults"],
@@ -365,6 +366,8 @@ pub(crate) fn write(
         }) && old_bench.as_ref().is_some_and(|v| {
             v["mode"] == mode
                 && v["schema_version"] == 1
+                && v["test_options"]["requested_duration_minutes"]
+                    == hardware["test_options"]["requested_duration_minutes"]
                 && v["first_window_ms"].is_number()
                 && startup.is_some()
         }) && !hardware["power"]["value"]["ACLineStatus"].is_null()

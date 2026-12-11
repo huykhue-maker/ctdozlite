@@ -131,9 +131,10 @@ pub(crate) fn official_windows() -> Vec<u32> {
 
 fn attach_official(selected: Option<u32>) -> Option<Attached> {
     let candidates = official_windows();
-    let pid = selected
-        .filter(|pid| candidates.contains(pid))
-        .or_else(|| (candidates.len() == 1).then(|| candidates[0]))?;
+    let pid = match selected {
+        Some(pid) => candidates.contains(&pid).then_some(pid)?,
+        None => (candidates.len() == 1).then(|| candidates[0])?,
+    };
     let process = Attached::open(pid)?;
     official_image(&process)?;
     Some(process)
@@ -760,6 +761,9 @@ impl Runs<'_> {
                     ));
                     self.rows.push(process.sample(&mut self.collector, phase));
                     next += Duration::from_secs(2);
+                    if next <= Instant::now() {
+                        next = Instant::now() + Duration::from_secs(2);
+                    }
                 }
                 std::thread::sleep(Duration::from_millis(80));
             }
@@ -801,9 +805,15 @@ impl Runs<'_> {
                 let environment = hardware::power_and_display();
                 let lite_events = self.guided_usage(lite, profile, markers);
                 if self.await_start(markers, "Mở lại Zalo chính thức nếu cần. Lặp lại cùng thao tác trên tài khoản thử nghiệm, rồi chọn Đánh dấu.") {
-                    let official_events = self.observe_usage(ClientProcess::Attached(
-                        attach_official(self.options.official_pid).unwrap_or(official)
-                    ), markers, "official");
+                    let process = if official.alive() {
+                        official
+                    } else if let Some(restarted) = attach_official(None) {
+                        restarted
+                    } else {
+                        self.steps.push(step("comparison_official_usage", "skip", "official_window_missing_or_ambiguous"));
+                        return (json!(records), json!(paired));
+                    };
+                    let official_events = self.observe_usage(ClientProcess::Attached(process), markers, "official");
                     if environment.is_some() && environment == hardware::power_and_display() {
                         for left in lite_events.iter().filter(|event| event["user_completed"] == true) {
                             let right = official_events.iter().find(|event|
@@ -1157,6 +1167,10 @@ pub(crate) fn run(
     let path = report::create(root, &hardware::stamp())?;
     progress("Đang đọc cấu hình máy và đo I/O bằng tệp tạm.");
     let mut inventory = hardware::inventory(&path);
+    inventory["test_options"] = serde_json::json!({
+        "requested_duration_minutes": options.minutes,
+        "express": mode == "express"
+    });
     let mut run = Runs {
         collector: Collector::new(),
         steps: Vec::new(),
