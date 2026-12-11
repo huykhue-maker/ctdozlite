@@ -69,7 +69,8 @@ pub(crate) fn verify(root: &Path) -> Result<String, &'static str> {
         }
         if (name == APP
             || (name.starts_with("TestKit/") && name.to_ascii_lowercase().ends_with(".exe"))
-            || (name.starts_with("App/") && name.to_ascii_lowercase().ends_with(".dll")))
+            || ((name.starts_with("App/") || name.starts_with("TestKit/"))
+                && name.to_ascii_lowercase().ends_with(".dll")))
             && !amd64_pe(&path).unwrap_or(false)
         {
             return Err("not_pe_amd64");
@@ -78,12 +79,15 @@ pub(crate) fn verify(root: &Path) -> Result<String, &'static str> {
     if !seen.contains("testkit/testkit.exe") {
         return Err("testkit_entry_missing");
     }
-    // Video support is an explicit app-local addition supplied by the user.
-    for entry in fs::read_dir(root.join("App")).map_err(|_| "app_directory_missing")? {
-        let entry = entry.map_err(|_| "app_directory_unreadable")?;
-        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if name.ends_with(".dll") && !seen.contains(&format!("app/{name}")) {
-            return Err("unlisted_runtime_dll");
+    for directory in ["App", "TestKit"] {
+        for entry in fs::read_dir(root.join(directory)).map_err(|_| "runtime_directory_missing")? {
+            let entry = entry.map_err(|_| "runtime_directory_unreadable")?;
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if name.ends_with(".dll")
+                && !seen.contains(&format!("{}/{name}", directory.to_ascii_lowercase()))
+            {
+                return Err("unlisted_runtime_dll");
+            }
         }
     }
     app_hash.ok_or("app_entry_missing")

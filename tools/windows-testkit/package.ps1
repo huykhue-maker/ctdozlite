@@ -24,6 +24,27 @@ try {
     }
     Copy-Item -LiteralPath $exe -Destination "$root/TestKit/TestKit.exe"
     Copy-Item -LiteralPath $FixtureExe -Destination "$root/TestKit/TestKitFixture.exe"
+    # MSVC was resolved when staging App. Stage the same app-local CRT alongside both tools.
+    Get-ChildItem -LiteralPath "$root/App" -Filter '*.dll' -File | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination "$root/TestKit"
+    }
+    $system32 = Join-Path $env:WINDIR 'System32'
+    foreach ($binary in Get-ChildItem -LiteralPath "$root/TestKit" -File | Where-Object { $_.Extension -in @('.dll','.exe') }) {
+        $imports = & dumpbin /nologo /dependents $binary.FullName
+        if ($LASTEXITCODE -ne 0) { throw 'TestKit PE import inspection failed.' }
+        foreach ($line in $imports) {
+            if ($line -notmatch '^\s+([A-Za-z0-9_.-]+\.dll)\s*$') { continue }
+            $dll = $Matches[1]
+            if ($dll -match '^(api-ms-win-|ext-ms-win-)') { continue }
+            if ($dll -match '^(msvcp140(?:_[A-Za-z0-9_]+)?|vcruntime140(?:_1)?|concrt140|vcomp140|vccorlib140)\.dll$') {
+                if (!(Test-Path -LiteralPath (Join-Path "$root/TestKit" $dll))) {
+                    throw "Expected app-local MSVC DLL for TestKit: $dll"
+                }
+            } elseif (!(Test-Path -LiteralPath (Join-Path "$root/TestKit" $dll)) -and !(Test-Path -LiteralPath (Join-Path $system32 $dll))) {
+                throw "Missing TestKit dependency: $dll"
+            }
+        }
+    }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../scripts/benchmark-windows.ps1') -Destination "$root/TestKit"
     foreach ($name in @('RUN_TEST.cmd','START_ZALO_LITE.cmd','README_VI.md')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $root
