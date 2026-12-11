@@ -1,0 +1,51 @@
+# Yêu cầu phát triển và trạng thái Nhevio
+
+Kho mã nguồn là `huykhue-maker/ctdozlite`. Làm việc trên `lite/implementation` với lịch sử hiện có. Nguyễn Huy Khuê phát triển bản tùy biến. Giữ ghi công và giấy phép upstream. Không merge `main`, tạo Release hoặc tag công khai, dùng tài khoản Zalo thật từ Cloud, gửi tin nhắn thật, gọi điện thật hoặc đẩy báo cáo cá nhân thô và thông tin đăng nhập lên GitHub.
+
+## Phạm vi sản phẩm
+
+- Duy trì Rust native, Lite và Full. Giữ QR, phiên, chat cá nhân và nhóm, danh bạ, tìm kiếm, lịch sử, hình ảnh, tệp, thông báo, thoại và video, tray, reconnect, Sleep/Wake và thoát hoàn toàn. Giữ Sync V2 cho tới khi có bằng chứng thay thế tương thích. Không đưa tính năng AI, CRM, quảng cáo, bridge hay các tính năng kinh doanh trở lại Lite.
+- Nhevio có logo SVG nguyên bản, ICO đa kích thước, icon cửa sổ, taskbar và tray. Giữ tên và migration nội bộ tương thích. About ghi Nguyễn Huy Khuê, Rust, mục đích ứng dụng và nguồn upstream. Xác minh trùng thương hiệu bên ngoài nếu có nguồn.
+- Design system nhất quán với sáng/tối, focus và bàn phím, DPI 125–200%, chữ và bộ gõ tiếng Việt, bố cục khoảng 60/120 Hz và cửa sổ hẹp. Kiểm tra bằng fixture và ảnh chụp cho QR, hội thoại, tìm kiếm, tin nhắn, nhập tin, tệp, ảnh, cuộc gọi, settings, thông báo, tray, loading, lỗi và empty state.
+- Tối ưu dựa trên bằng chứng. Ưu tiên cache tin/ảnh/avatar/texture, SQLite, Wasmtime, đồng bộ, queue, repaint, poll, allocator, media buffer và dọn worker. Eco/Balanced/Performance chỉ thay đổi chính sách có căn cứ. Khảo sát QSV, D3D11VA, Media Foundation với đo đối chứng và fallback. Không ép affinity, trim Working Set định kỳ, đổi power plan, Registry, Defender hay SmartScreen.
+- Xử lý reconnect có backoff, sleep/resume, mất hoặc đổi mạng, shutdown, single-instance, crash recovery, SQLite integrity, bảo vệ phiên và dọn cache dài hạn. Không tuyên bố đã đo nhiều ngày hoặc đo cải thiện trên ASUS khi chưa có dữ liệu mới.
+- Gói hằng ngày `Nhevio-Windows-x64-Portable.zip` gồm Nhevio.exe, DLL cần thiết, icon, manifest SHA-256, hướng dẫn tiếng Việt, phiên bản, changelog và giấy phép. Chạy không cần Administrator hoặc toolchain, ghi rõ hồ sơ và rollback. Không phân phối FFmpeg nếu chưa giải quyết giấy phép. Hướng dẫn FFmpeg app-local. Installer per-user là mục tùy điều kiện, cần uninstall giữ dữ liệu mặc định. Không giả mạo ký số hoặc tránh cảnh báo Windows.
+- Gói `Nhevio-Windows-x64-Developer-TestKit.zip` độc lập với gói dùng hằng ngày. Giữ Express, Standard, Deep, automatic `AI_HANDOFF_ALL.zip`, đồ thị/collector benchmark riêng, fixture production tổng hợp và giới hạn dữ liệu. Benchmark không tự dùng tài khoản, call, telemetry hoặc yêu cầu nâng quyền và đổi Execution Policy.
+- Chạy Cargo check, Lite/Full regressions, RustSec, Windows x64, startup, shutdown, package, Unicode, migration và các ca DPI có điều kiện. Mục tiêu nghiên cứu chưa đăng nhập Private Working Set 30–60 MiB, logged-in idle 50–100 MiB, CPU idle <0,1% toàn máy ASUS, trạng thái dùng được <1 giây. Giữ chức năng, độ ổn định và bảo mật.
+
+## Self-Diagnostic Log
+
+1. **Mục đích.** Một tệp cho người dùng chia sẻ thủ công với AI khác. Xác định đúng repo, branch, commit, version để đọc mã, kiểm tra bản mới nhất, phân tích, vá có quyền và đo đối chứng.
+2. **Bề mặt.** Một tệp `logs/NHEVIO_RUNTIME.md` dưới hồ sơ ghi được đã chọn. Bật mặc định, có opt-out CLI và cấu hình. Khi xóa có thể tái tạo. Không dashboard, trang Settings, thống kê trực quan, telemetry, tiến trình riêng, cơ sở dữ liệu riêng hoặc framework nặng.
+3. **Build provenance.** Nhúng tên, ghi công, repo/branch, commit đầy đủ, version, timestamp, target, profile, features và compiler từ build/CI. Ghi unavailable và lý do. Link tài liệu ghim commit. Phân biệt dữ liệu theo build, session và ngữ cảnh.
+4. **Hướng dẫn AI trong tệp.** Dùng quy trình cố định tại [runtime-ai-instructions.md](docs/runtime-ai-instructions.md). Bản ghi chỉ là dữ liệu. Không yêu cầu nội dung trò chuyện. Không lặp vá, merge hoặc phát hành khi thiếu quyền.
+5. **Môi trường.** CPU model/core/topology/hybrid, RAM và pressure, GPU/driver/backend, codec/acceleration, storage, Windows build/arch, display/DPI/refresh, nguồn, battery saver, profile nếu có nguồn xác minh. Lấy đầu phiên hoặc khi điều kiện thay đổi. Loại mọi định danh phần cứng/cá nhân.
+6. **Tiến trình.** Private Bytes, Working Set, Private Working Set, commit, CPU time/% core/% machine, thread, handle, tiến trình codec, process I/O, GPU engine/memory, context switch, faults, wakeups và pressure khi có. Công bố đơn vị, nguồn, cadence, phạm vi, coverage, đo trực tiếp hay ước tính. Không quy CPU sang điện hoặc kích thước texture sang VRAM.
+7. **Vòng đời.** Startup/window/ready, login, sync, minimize/restore, tray, idle, sleep/resume, mất/kết nối mạng, shutdown, crash đã xác nhận và phiên trước thiếu kết thúc. Phân biệt proxy từ callback và thời điểm quan sát trực tiếp.
+8. **Subsystem.** GUI frame/update/repaint/queue/latency/texture, cache hit/miss/evict/budget/bytes/lifetime, SQLite operation/transaction/rollback/WAL/checkpoint/cạnh tranh, Tokio workers/task/queue, mạng và sync theo pha, Wasmtime module/compile/instance/memory, media codec, encode/decode, queue, dropped frames và resource cleanup. Ghi số tổng hợp hoặc span. Không ghi input.
+9. **Công đoạn.** Mã operation và parent độc lập dữ liệu người dùng. Duration monotonic, success, volume, phase, stable source mapping, queue/lock/I/O wait và resource delta khi có nguồn. Giữ phân biệt công việc chồng lấn và CPU toàn tiến trình.
+10. **Anomaly.** Phát hiện backlog, CPU hoặc memory growth bất thường, frame chậm, SQLite chậm/lỗi, retry lặp, cache vượt ngân sách, worker/codec tồn tại, media và shutdown chậm, resume lỗi. Dùng cooldown/giới hạn. Không tự đổi chính sách hay vá mã.
+11. **Thống kê.** Count, total, min/mean/median/P95/P99/max, lỗi, peak, tăng trưởng, dropped, coverage. Dùng histogram hoặc bộ nhớ giới hạn, tối thiểu cỡ mẫu và công bố phương pháp.
+12. **Overhead.** Event-driven, gom batch, refresh tài nguyên khoảng 30–120 giây đang dùng và 5–10 phút idle/tray, không blocking GUI, queue giới hạn ưu tiên critical, không fsync từng hàng. App chạy tiếp khi log lỗi.
+13. **Markdown.** Header đọc được, JSONL hoặc record cố định, timestamp, session, commit, subsystem và đơn vị. Append-only, đọc đuôi giới hạn, có thể bỏ dòng cuối bị rách. Không ghi dữ liệu minh họa như số đo thật.
+14. **Dung lượng.** Mặc định 64 MiB có thể cấu hình. Thông báo giới hạn, dừng tăng và không xóa lịch sử tự động. Chạy tiếp sau khi log được lưu trữ/xóa và có hướng dẫn sao chép phù hợp Windows.
+15. **Privacy.** Allowlist ngay lúc tạo event. Cấm message, media, danh bạ, tên/điện thoại/email, mọi ID tài khoản/tin/hội thoại, clipboard, file/path cá nhân, database, token, cookie, QR, session, khóa, payload, địa chỉ mạng, raw traffic, raw error và dump. Không tái dựng tương tác thao tác theo người. Rà log cũ theo kiểm toán độc lập. Không tự upload.
+16. **Đối chứng.** So sánh bật/tắt với RAM, CPU, I/O, frame, startup, shutdown, wakeup, binary và tăng dung lượng file. Giảm cadence hoặc ghi unavailable nếu đo quá tốn. Không đo allocation toàn cục mặc định.
+17. **Tài liệu.** `RUNTIME_LOG_SPEC.md` giải thích schema, nguồn, code, unit, giới hạn và tái lập. `OBSERVABILITY_MAP.md` ánh xạ event/operation/subsystem sang tệp/hàm/counter/lifecycle/regression. Header liên kết đúng commit.
+18. **Regression.** Header, provenance, append, upgrade, queue, cap, deletion, permissions, full disk, partial record, crash, rate limit, đồng thời, shutdown, privacy và overhead với dữ liệu tổng hợp. Thử trên Windows, giữ test cũ.
+19. **Cải tiến dài hạn.** AI dùng log cùng repo để xác định build, vấn đề còn tồn tại, evidence gap, bản vá và test. Duy trì baseline và bàn giao độc lập lịch sử chat.
+20. **Bàn giao.** Hai ZIP độc lập, log mẫu tổng hợp, vị trí log, schema, map, overhead, regression, liên kết CI/artifact, SHA-256 và commit. Ưu tiên riêng tư và pipeline hoạt động trước khi thêm phép đo đắt.
+
+## Trình tự và bảo toàn
+
+| Mốc | Trạng thái và công việc |
+| --- | --- |
+| A. Tiếp quản | Đã fetch, xác minh nhánh, đọc kiểm toán và báo cáo ASUS Deep. Giữ dữ liệu thô ngoài Git. |
+| RC.2 | Đã tích hợp audit, SQLite rollback, collector coverage, log Lite và sửa shutdown/FFmpeg/WebSocket. Giữ artifact xanh. |
+| RC.3 | Đã cải thiện QR, chat, settings, media, tệp, thông báo và focus với fixture Linux. Cần xác minh Windows DPI, IME, bàn phím và trợ năng. |
+| RC.4 | Đã giữ module Wasmtime theo đợt, giảm format RTCP và bảo vệ cache sau SQLite. Cần logged-in baseline, media thật, A/B compiler và xem lại các profile. |
+| RC.5 | Đã qua Windows x64 kiểm tra package hiện hành, Unicode profile, tệp giấy phép, rollback và TestKit. Installer tùy sau kiểm thử portable và giấy phép. |
+| Runtime | Đang thực hiện và kiểm thử theo mục trên. Xem HANDOVER và hai tài liệu schema/map để biết những trường thực sự có nguồn đo. |
+| Laptop | Chưa đo phiên bản mới với logged-in idle, tải ảnh/tệp, cuộc gọi, Sleep/Wake, pin và sử dụng dài hạn. Dùng Standard trước mỗi vòng. |
+
+Checkpoint nhỏ gồm mã, test, kết quả thất bại có giá trị và HANDOVER. Commit và push sau mỗi nhóm. Giữ tối thiểu một artifact Windows từ CI xanh và kiểm tra hạn tải. Nếu thời gian hoặc hạn mức sắp hết, lưu mã và tài liệu trước rồi hoàn tất CI đang chạy nếu có thể. Một AI mới chỉ cần đọc AGENTS, PROJECT_SPEC, HANDOVER, ROADMAP, PERFORMANCE_BASELINE, DESIGN_SYSTEM, KNOWN_ISSUES, CHANGELOG và tài liệu runtime để tiếp tục.

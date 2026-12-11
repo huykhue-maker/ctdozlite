@@ -132,3 +132,9 @@ Bản `e647d46` xuất `ZaloLite-Windows-x64-TestKit.zip` (32.606.163 byte), g�
 - Lite tắt trace bảng ghim và dùng lỗi tải ghim theo nội dung cố định. Tài liệu bảo mật nêu cách giữ riêng nhật ký cũ và bản sao DPAPI. RC.5 vẫn dùng một ZIP portable và không có bản phát hành công khai.
 - Ca thử bàn phím Xvfb cho thấy ban đầu Tab không làm hiện focus trong Cài đặt. Đưa focus vào mục đang chọn khi mở đã sửa ca đó. Ảnh sau hai lần nhấn Tab có viền focus chuyển sang mục khác và Escape đóng bảng. Ca này chạy với hồ sơ tổng hợp, không khởi động worker kết nối.
 - Kiểm tra kích thước phát hiện ZIP RC.4 tăng lên 52.699.038 byte dù EXE ứng dụng giảm nhẹ. Đã tách preview vào feature `testkit-ui-preview` chỉ bật khi phát triển. Linux debug cho thấy fixture từ 171.044.008 byte giảm còn 45.993.120 byte khi build chỉ cho benchmark. Windows ghi riêng kích thước ba EXE trong CI để đối chiếu.
+
+## Nhật ký runtime và phân phối riêng
+
+- [Yêu cầu phát triển và Self-Diagnostic Log](DEVELOPMENT_REQUIREMENTS.md) lưu phạm vi, điều kiện an toàn, checklist và thứ tự các mốc. Dùng `git rev-parse origin/lite/implementation` để lấy SHA đầy đủ của nhánh. Artifact luôn đối chiếu SHA checkout trong Windows CI.
+- Bản RC.5 cuối có artifact Windows xanh tại `9be9707`, 52.675.882 byte, SHA-256 `2163a8099594a0873175f71180aae6224da38f0adab610725d9d4f545871d754`. Bản này còn TestKit chung. [ZIP dự phòng](https://github.com/huykhue-maker/ctdozlite/actions/runs/48827798480/artifacts/16546912335) · [Windows CI](https://github.com/huykhue-maker/ctdozlite/actions/runs/48827798480)
+- Checkpoint runtime đang thay `diagnostics.ndjson` bằng nhật ký Markdown có provenance và tách ZIP TestKit. Mỗi lượt dùng hồ sơ riêng và không lưu báo cáo cá nhân trong Git.

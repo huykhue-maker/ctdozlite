@@ -47,3 +47,5 @@ Harness riêng đo production subsystems với dữ liệu tổng hợp từ 1.0
 Gói portable có `App/Nhevio.exe`, hai launcher, các DLL app-local, logo, ghi công, giấy phép, TestKit 2.0 và manifest kiểm tra SHA-256. Launcher ứng dụng chọn gốc gói làm thư mục làm việc để tương thích hồ sơ bản trước. Phiên bản hiển thị, ID nội bộ và commit build có mục đích riêng. FFmpeg được người dùng đặt app-local theo hướng dẫn. [Hướng dẫn Windows](docs/lite/RUN_LITE_WINDOWS.md)
 
 Giao diện dùng palette sáng và tối, bố cục đăng nhập thích ứng kích thước cửa sổ và điều hướng có nhãn. Các chế độ Eco, Balanced mặc định và Performance điều chỉnh ngân sách texture và chuyển động. TestKit ghi phần cứng, còn chính sách runtime chỉ sử dụng tín hiệu bộ nhớ và nguồn điện đã có. `--diagnostics` tùy chọn ghi các sự kiện vòng đời và counter tiến trình tại chỗ. [Thiết kế](DESIGN_SYSTEM.md) · [Hiệu năng](PERFORMANCE_BASELINE.md) · [Việc còn xác minh](KNOWN_ISSUES.md)
+
+- Yêu cầu nghiệm thu tiếp theo và phạm vi Self-Diagnostic Log được lưu trong [DEVELOPMENT_REQUIREMENTS.md](DEVELOPMENT_REQUIREMENTS.md).
