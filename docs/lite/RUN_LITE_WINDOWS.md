@@ -1,0 +1,41 @@
+# Zalo Lite thử nghiệm trên Windows 11 x64
+
+Bản thử nghiệm dựa trên ctdozlite v0.1.7-beta, ứng dụng độc lập của cộng đồng. Giữ README, các tệp LICENSE và notices đi kèm khi dùng bản portable. Bản này giữ phiên, chat cá nhân/nhóm, ảnh/tệp, thoại/video 1:1 và thông báo. Dữ liệu người dùng đặt ngoài ZIP. Dùng tài khoản thử nghiệm trước khi đưa dữ liệu thật vào ứng dụng.
+
+1. Tải `zalo-lite-windows-x64-portable` từ **Artifacts** của lượt Zalo Lite Windows x64. So SHA-256 của ZIP bên trong với `SHA256SUMS.txt` cùng cấp trước khi giải nén. Sau đó so các tệp với manifest bên trong ZIP.
+2. Giải nén vào thư mục người dùng có quyền ghi. Giữ các DLL app-local cùng thư mục với `ctdozlite.exe`. Windows 11 cung cấp thư viện hệ điều hành và Universal CRT. Mở EXE bằng quyền người dùng thường. Artifact được dùng cho smoke test và benchmark có kiểm soát. Xem kết quả test và audit trước khi dùng tài khoản thật.
+3. Muốn kiểm tra video, lấy FFmpeg từ nhà cung cấp đã ghim bên dưới. Upstream tìm `ffmpeg.exe` cạnh EXE hoặc trong thư mục con `bin`. Cài đặt cục bộ sau đây lấy FFmpeg trực tiếp từ nhà cung cấp vì quyền phân phối lại chính xác binary GPL và mã nguồn tương ứng vẫn cần xác minh.
+
+Chạy đoạn dưới trong thư mục đã giải nén portable. Đoạn này sẽ dừng nếu đã có `ffmpeg.exe`.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+if (!(Test-Path -LiteralPath '.\ctdozlite.exe')) { throw 'Open PowerShell in the portable folder' }
+if (Test-Path -LiteralPath '.\ffmpeg.exe') { throw 'ffmpeg.exe already exists' }
+$stage = Join-Path ([IO.Path]::GetTempPath()) ('ctdozlite-ffmpeg-' + [Guid]::NewGuid())
+New-Item -ItemType Directory -Path $stage | Out-Null
+try {
+    $zip = Join-Path $stage 'ffmpeg.zip'
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip' -OutFile $zip
+    $expected = 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $expected) { throw 'FFmpeg checksum mismatch' }
+    Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $stage 'unpacked')
+    $exe = @(Get-ChildItem (Join-Path $stage 'unpacked') -Recurse -File -Filter ffmpeg.exe)
+    if ($exe.Count -ne 1) { throw 'Expected exactly one ffmpeg.exe' }
+    Copy-Item -LiteralPath $exe[0].FullName -Destination '.\ffmpeg.exe'
+    Get-FileHash -LiteralPath '.\ffmpeg.exe' -Algorithm SHA256
+} finally {
+    Remove-Item -LiteralPath $stage -Recurse -Force
+}
+```
+
+`--version`, PE inspection và fixture FFmpeg xác minh executable/dependency cơ bản trên CI. Camera, microphone, tray, DPAPI trên hồ sơ thật, GPU, chất lượng kết nối và cuộc gọi hai chiều cần kiểm tra trên ASUS bằng tài khoản thử nghiệm. Thiết bị capture hoặc dữ liệu phiên cá nhân chỉ dùng tại chỗ.
+
+## Kiểm thử trên laptop
+
+1. Dùng một thư mục dữ liệu dành riêng cho lượt thử và đăng nhập QR từ giao diện. So với ctdozlite Full trên cùng hồ sơ thử nghiệm hoặc fixture tương đương.
+2. Kiểm tra danh bạ, tìm kiếm, gửi/nhận nhóm và cá nhân, ảnh/tệp, Unicode tiếng Việt, tray và thông báo. Ngắt mạng rồi kết nối lại. Kiểm tra thứ tự, tin trùng và tin thiếu.
+3. Kiểm tra gọi thoại/video đến và đi, mute, camera, kết thúc cuộc gọi và tiến trình FFmpeg sau cuộc gọi. Khởi động lại để kiểm tra lưu phiên và Sleep/Wake. Đồng bộ lịch sử hai lần trên chat cá nhân và nhóm, ghi nguồn Sync V1/V2 nếu UI báo.
+4. Đo startup, idle/tray, gọi và sau gọi bằng `scripts/benchmark-windows.ps1` của gói bàn giao. Dùng nhãn `lite` và cùng thông số với lượt upstream. Chia sẻ chỉ `samples.csv` và `summary.json` sau khi xem lại. [Hướng dẫn benchmark](BENCHMARK_WINDOWS.md)
+
+Gói ZIP giữ EXE nguyên trạng sau link. Windows lấy video runtime app-local sau khi thực hiện bước FFmpeg trên. Các bản so sánh Thin LTO, Full LTO và opt-level s chỉ dùng báo cáo dung lượng. Kết quả CI là smoke kỹ thuật, chưa có số đo trên ASUS.
