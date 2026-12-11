@@ -33,7 +33,7 @@ Operating guide for AI agents and humans working in this repository.
 - On Windows x64, use [the setup script](docs/lite/setup-windows.ps1) and the [portable test guide](docs/lite/RUN_LITE_WINDOWS.md). The workflow named **Zalo Lite Windows x64** produces the portable artifact.
 - The standalone Windows TestKit lives in [tools/windows-testkit](tools/windows-testkit/README_VI.md). Use its separate manifest and lockfile. Keep TestKit dependencies out of the app.
 - Use isolated temporary profiles and synthetic fixtures. Keep real Zalo accounts, sessions and personal data out of development and CI.
-- Each Cloud task has an isolated workspace. Reuse its checkout and the saved environment when present.
+- Each Cloud task has an isolated workspace. Reuse its checkout and the saved environment when present. [Cloud setup](docs/lite/CODEX_CLOUD.md)
 
 ## Architecture Map
 
@@ -85,3 +85,8 @@ MUST read the corresponding standard file under `docs/standards/` before modifyi
 - Keep Private Bytes, Working Set and Private Working Set separate. Use complete, steady-state observations for memory slopes and use matching power, display and workload conditions for comparisons.
 - Keep Windows TestKit and its offline fixture out of production dependencies. External process attachment uses query-only handles. TestKit can request Quit through private stdin for an explicitly launched temporary Lite profile.
 - TestKit 1.1 markers describe user observations. Do not report functional validation or real hardware improvements from CI fixtures. [Phase 5–6 evidence](docs/lite/phase-5-6.md)
+
+## Phase 6.1 automatic benchmark
+
+- Standard is the default plan. Exercise the Windows ZIP checks for a full synthetic run, cancellation before start and cancellation after package validation. Preserve finished stage evidence in partial handoffs.
+- Label headless fixture output, interactive Windows observations and authenticated usage separately. Use Job Object ownership for launched processes and read-only handles for external comparisons.

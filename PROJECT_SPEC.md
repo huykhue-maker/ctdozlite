@@ -38,4 +38,6 @@ Mọi đánh giá RAM, CPU và pin trên ASUS cần kiểm thử lại trên cù
 
 Express, Standard và Deep tự chạy kế hoạch theo chặng và xuất một `AI_HANDOFF_ALL.zip`. GUI hiển thị số chặng đã xử lý, kết quả, thời gian, ETA và mẫu tài nguyên mới nhất. Benchmark worker quản lý tiến trình của lượt đo bằng Job Object. Các thao tác cửa sổ dựa trên PID và HWND. Khôi phục từ khay dùng stdin riêng của hồ sơ tạm.
 
+Standard là lựa chọn mặc định. Khi hủy, báo cáo giữ kết quả đã thu và ghi SKIP cho chặng chưa chạy. Real Usage cần xác thực và có người tham gia nên lượt tự động ghi SKIP. Đối chiếu với lượt cũ yêu cầu cùng chế độ, phạm vi và điều kiện phần cứng quan sát được. Báo cáo lượt lỗi hoặc đã hủy chỉ dùng để chẩn đoán.
+
 Harness riêng đo production subsystems với dữ liệu tổng hợp từ 1.000 đến 50.000 tin nhắn. Báo cáo phân biệt cửa sổ Lite, fixture subsystem, codec app-local và số đo cần xác minh trên máy thật. [Hướng dẫn TestKit](tools/windows-testkit/README_VI.md)
