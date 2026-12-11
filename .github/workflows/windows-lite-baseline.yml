@@ -1,0 +1,271 @@
+name: Zalo Lite Windows baseline
+
+on:
+  push:
+    branches: [lite/windows-baseline]
+    paths:
+      - .github/workflows/windows-lite-baseline.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-msvc:
+    if: github.ref == 'refs/heads/lite/windows-baseline'
+    runs-on: windows-2025
+    timeout-minutes: 55
+    env:
+      BASELINE_SHA: 57dea0efd3f2bb57c76c3e30a7179f9b5eb13ed7
+      BASELINE_LOCK_SHA256: 8705618b2bb91441db789a3315b0389585f9e810d239bc49e4322a81e7c0d2d4
+      MSVC_TARGET: x86_64-pc-windows-msvc
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      CARGO_TERM_COLOR: never
+      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+      FFMPEG_URL: https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip
+      FFMPEG_SHA256: b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify source and prepare Rust
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force baseline-logs | Out-Null
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read HEAD' }
+          @("upstream=$env:BASELINE_SHA", "checkout=$head", "image=$env:ImageVersion") |
+            Set-Content baseline-logs/provenance.txt
+          git diff --exit-code $env:BASELINE_SHA HEAD -- . ':(exclude).github/workflows/windows-lite-baseline.yml' ':(exclude,glob)docs/lite/**' ':(exclude)scripts/benchmark-windows.ps1'
+          if ($LASTEXITCODE -ne 0) { throw 'Source differs from the upstream baseline' }
+          if ((Get-FileHash Cargo.lock).Hash -ine $env:BASELINE_LOCK_SHA256) {
+            throw 'Unexpected Cargo.lock checksum'
+          }
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --target $env:MSVC_TARGET --component llvm-tools 2>&1 |
+            Tee-Object baseline-logs/rustup.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain setup failed' }
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: windows-baseline-msvc-1.100.1
+
+      - name: Build and test locked upstream
+        id: compile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or !$vs) { throw 'MSVC x64 toolset is unavailable' }
+          Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          [string[]] $tools = @(
+            "MSVC=$env:VCToolsVersion",
+            "WindowsSDK=$env:WindowsSDKVersion",
+            "runnerArchitecture=$env:RUNNER_ARCH",
+            (Get-ComputerInfo -Property OsName, OsVersion | Out-String)
+          )
+          $tools | Add-Content baseline-logs/provenance.txt
+          $env:VCToolsRedistDir | Set-Content baseline-logs/vc-redist-root.txt
+
+          function Invoke-Logged {
+            param([string] $Label, [string] $Program, [string[]] $Arguments)
+            & $Program @Arguments 2>&1 | Tee-Object "baseline-logs/$Label.txt" | Out-Host
+            $code = $LASTEXITCODE
+            Add-Content baseline-logs/steps.tsv "$Label`t$code"
+            return $code
+          }
+
+          "step`texit_code" | Set-Content baseline-logs/steps.tsv
+          $checks = @(
+            (Invoke-Logged rustc rustc @('-vV')),
+            (Invoke-Logged cargo-version cargo @('-V')),
+            (Invoke-Logged cmake cmake @('--version')),
+            (Invoke-Logged invariants python @('scripts/check_invariants.py')),
+            (Invoke-Logged dependency-tree cargo @('tree', '--locked', '--target', $env:MSVC_TARGET, '-e', 'normal,build')),
+            (Invoke-Logged dependency-features cargo @('tree', '--locked', '--target', $env:MSVC_TARGET, '-e', 'features,normal,build'))
+          )
+          $build = Invoke-Logged build cargo @('build', '--release', '--locked', '--target', $env:MSVC_TARGET, '--bin', 'ctdozlite')
+          if ($build -eq 0) { 'built=true' >> $env:GITHUB_OUTPUT }
+          $test = Invoke-Logged test cargo @('test', '--locked', '--no-fail-fast', '--target', $env:MSVC_TARGET)
+          $reports = Select-String -Path baseline-logs/test.txt -Pattern '^test result: .*'
+          if ($reports) { $reports.Line | Set-Content baseline-logs/test-suites.txt }
+          if ($build -ne 0 -or $test -ne 0 -or $checks.Where({ $_ -ne 0 }).Count -ne 0 -or !$reports) {
+            throw 'One or more Windows verification commands failed. See steps.tsv.'
+          }
+
+      - name: Inspect PE and package Windows portable
+        id: package
+        if: ${{ !cancelled() && steps.compile.outputs.built == 'true' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or !$vs) { throw 'MSVC x64 toolset is unavailable' }
+          Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+
+          function Assert-Amd64Pe {
+            param([string] $File)
+            $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($File))
+            try {
+              if ($reader.ReadUInt16() -ne 0x5A4D) { throw "Invalid MZ header: $File" }
+              $reader.BaseStream.Position = 0x3C
+              $reader.BaseStream.Position = $reader.ReadUInt32()
+              if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) {
+                throw "Expected PE AMD64 (0x8664): $File"
+              }
+              $reader.BaseStream.Position += 18
+              if ($reader.ReadUInt16() -ne 0x20B) { throw "Expected PE32+: $File" }
+            } finally {
+              $reader.Dispose()
+            }
+          }
+
+          function Get-PeDependencies {
+            param([string] $File, [string] $Report)
+            $imports = & dumpbin /nologo /dependents $File
+            if ($LASTEXITCODE -ne 0) { throw "dumpbin failed: $File" }
+            $imports | Set-Content $Report
+            foreach ($line in $imports) {
+              if ($line -match '^\s+([A-Za-z0-9_.-]+\.dll)\s*$') { $Matches[1] }
+            }
+          }
+
+          $sourceExe = (Resolve-Path "target/$env:MSVC_TARGET/release/ctdozlite.exe").Path
+          Assert-Amd64Pe $sourceExe
+          dumpbin /nologo /headers $sourceExe > baseline-logs/pe-headers.txt
+          if ($LASTEXITCODE -ne 0) { throw 'PE inspection failed' }
+          $system32 = Join-Path $env:WINDIR 'System32'
+          $portable = (New-Item -ItemType Directory -Force 'baseline-dist/portable').FullName
+          $destExe = Join-Path $portable 'ctdozlite.exe'
+          Copy-Item $sourceExe $destExe
+          $redist = if ($env:VCToolsRedistDir) { Join-Path $env:VCToolsRedistDir 'x64' }
+          $pending = [Collections.Generic.Queue[string]]::new()
+          $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+          @(Get-PeDependencies $destExe 'baseline-logs/exe-imports.txt') | ForEach-Object { $pending.Enqueue($_) }
+          if (!$pending.Count) { throw 'PE import list is empty' }
+          while ($pending.Count) {
+            $dll = $pending.Dequeue()
+            if (!$seen.Add($dll)) { continue }
+            if ($dll -match '^(msvcp140(?:_[A-Za-z0-9_]+)?|vcruntime140(?:_1)?|concrt140|vcomp140|vccorlib140)\.dll$') {
+              if (!$redist -or !(Test-Path $redist)) { throw "MSVC redistributable directory missing: $dll" }
+              $match = @(Get-ChildItem -LiteralPath $redist -Filter $dll -Recurse -File)
+              if ($match.Count -ne 1) { throw "Expected one x64 VS redistributable file: $dll" }
+              Assert-Amd64Pe $match[0].FullName
+              $path = Join-Path $portable $dll
+              Copy-Item -LiteralPath $match[0].FullName -Destination $path
+              @(Get-PeDependencies $path "baseline-logs/imports-$dll.txt") | ForEach-Object { $pending.Enqueue($_) }
+            } elseif ($dll -notmatch '^(api-ms-win-|ext-ms-win-)' -and !(Test-Path (Join-Path $system32 $dll))) {
+              throw "Dependency absent from Windows System32 and redistributable allowlist: $dll"
+            }
+          }
+
+          $sysroot = (rustc --print sysroot).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot determine Rust sysroot' }
+          $objcopy = Join-Path $sysroot "lib/rustlib/$env:MSVC_TARGET/bin/llvm-objcopy.exe"
+          $scratch = Join-Path $env:RUNNER_TEMP 'ctdozlite-windows-baseline'
+          New-Item -ItemType Directory -Force $scratch | Out-Null
+          $stripped = Join-Path $scratch 'ctdozlite-strip-debug.exe'
+          & $objcopy --strip-debug $sourceExe $stripped 2>&1 | Tee-Object baseline-logs/strip.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Strip size comparison failed' }
+          Assert-Amd64Pe $stripped
+
+          $versionFile = Join-Path $scratch 'version.stdout'
+          $process = Start-Process -FilePath $destExe -ArgumentList '--version' -WorkingDirectory $portable `
+            -RedirectStandardOutput $versionFile -RedirectStandardError baseline-logs/smoke.stderr -PassThru
+          if (!$process.WaitForExit(15000)) {
+            $process.Kill()
+            throw '--version smoke timed out'
+          }
+          $process.WaitForExit()
+          $version = (Get-Content $versionFile -Raw).Trim()
+          $version | Set-Content baseline-logs/smoke.txt
+          if ($process.ExitCode -ne 0 -or $version -ne 'ctdozlite v0.1.7-beta') { throw 'Unexpected --version result' }
+
+          Copy-Item README.md, LICENSE-MIT, LICENSE-APACHE -Destination $portable
+          Copy-Item docs/lite/PORTABLE_WINDOWS.md -Destination $portable -ErrorAction SilentlyContinue
+          $coreFiles = Get-ChildItem -LiteralPath $portable -File | Sort-Object Name
+          $coreFiles | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant(), $_.Name
+          } | Set-Content "$portable/SHA256SUMS.txt" -Encoding ascii
+          $portableBytes = (Get-ChildItem -LiteralPath $portable -File | Measure-Object Length -Sum).Sum
+          $zipPath = 'baseline-dist/ctdozlite-0.1.7-beta-windows-x64-portable.zip'
+          Compress-Archive -Path (Join-Path $portable '*') -DestinationPath $zipPath -Force
+          $zipFile = Get-Item $zipPath
+          '{0}  {1}' -f (Get-FileHash $zipPath).Hash.ToLowerInvariant(), $zipFile.Name |
+            Set-Content baseline-dist/SHA256SUMS.txt -Encoding ascii
+          $coreFiles | Select-Object Name, Length | Export-Csv baseline-logs/artifact-files.csv -NoTypeInformation
+          [ordered]@{
+            upstreamCommit = $env:BASELINE_SHA
+            releaseExeBytes = (Get-Item $destExe).Length
+            stripDebugExeBytes = (Get-Item $stripped).Length
+            stripMethod = 'llvm-objcopy --strip-debug, measurement copy'
+            unpackedCoreBytes = $portableBytes
+            zipBytes = $zipFile.Length
+            signatureStatus = (Get-AuthenticodeSignature $destExe).Status.ToString()
+          } | ConvertTo-Json | Set-Content baseline-logs/artifact-sizes.json
+          'packaged=true' >> $env:GITHUB_OUTPUT
+
+      - name: Verify FFmpeg video runtime on synthetic media
+        if: ${{ !cancelled() && steps.package.outputs.packaged == 'true' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $scratch = Join-Path $env:RUNNER_TEMP 'ctdozlite-windows-baseline'
+          $archive = Join-Path $scratch 'ffmpeg.zip'
+          Invoke-WebRequest -Uri $env:FFMPEG_URL -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ine $env:FFMPEG_SHA256) { throw 'FFmpeg archive checksum mismatch' }
+          Expand-Archive $archive (Join-Path $scratch 'ffmpeg')
+          $ffmpegFiles = @(Get-ChildItem "$scratch/ffmpeg" -Recurse -File -Filter ffmpeg.exe)
+          if ($ffmpegFiles.Count -ne 1) { throw 'Expected one FFmpeg EXE' }
+          $ffmpeg = $ffmpegFiles[0].FullName
+          & $ffmpeg -version 2>&1 | Tee-Object baseline-logs/ffmpeg-version.txt
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg executable failed' }
+          $devices = & $ffmpeg -hide_banner -devices 2>&1
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg device query failed' }
+          $devices | Set-Content baseline-logs/ffmpeg-devices.txt
+          if (!(($devices -join [Environment]::NewLine) -match '\bdshow\b')) { throw 'DirectShow support missing' }
+          $sample = Join-Path $scratch 'video.h264'
+          & $ffmpeg -hide_banner -loglevel error -f lavfi -i 'color=c=black:s=320x240:r=15' -t 1 -an `
+            -c:v libx264 -profile:v baseline -pix_fmt yuv420p -f h264 $sample 2>&1 | Tee-Object baseline-logs/ffmpeg-encode.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Software H.264 encode failed' }
+          & $ffmpeg -hide_banner -loglevel error -f h264 -i $sample -f null - 2>&1 | Tee-Object baseline-logs/ffmpeg-decode.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Software H.264 decode failed' }
+          $core = Get-Content baseline-logs/artifact-sizes.json -Raw | ConvertFrom-Json
+          [ordered]@{
+            archiveSha256 = $env:FFMPEG_SHA256
+            archiveBytes = (Get-Item $archive).Length
+            ffmpegExeSha256 = (Get-FileHash $ffmpeg).Hash.ToLowerInvariant()
+            ffmpegExeBytes = $ffmpegFiles[0].Length
+            localCorePlusFfmpegExeBytes = $core.unpackedCoreBytes + $ffmpegFiles[0].Length
+            dshowListed = $true
+            fixture = 'H.264 software encode/decode, no device or account'
+          } | ConvertTo-Json | Set-Content baseline-logs/ffmpeg-runtime.json
+
+      - name: Upload Windows build and checksums
+        if: ${{ !cancelled() && steps.package.outputs.packaged == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-x64-portable-ctdozlite
+          path: |
+            baseline-dist/*.zip
+            baseline-dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      - name: Upload Windows baseline logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-x64-baseline-logs
+          path: baseline-logs/
+          if-no-files-found: warn
+          retention-days: 7
