@@ -10,7 +10,7 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use crate::chat::{self, Thread};
 use crate::session::Session;
@@ -360,11 +360,11 @@ pub fn last_mobile_sync_status() -> Option<String> {
 }
 
 
-static CURRENT_SYNC_KEYS: std::sync::Mutex<Option<(rsa::RsaPrivateKey, String)>> =
+static CURRENT_SYNC_KEYS: std::sync::Mutex<Option<(rsa::PrivateKey, String)>> =
     std::sync::Mutex::new(None);
 
 /// Retrieve the active RSA 2048 keys used for mobile sync decryption without consuming them.
-pub fn get_sync_keys() -> Option<(rsa::RsaPrivateKey, String)> {
+pub fn get_sync_keys() -> Option<(rsa::PrivateKey, String)> {
     CURRENT_SYNC_KEYS.lock().ok().and_then(|g| g.clone())
 }
 
@@ -385,7 +385,7 @@ pub fn clear_sync_keys() {
 /// phone thấy thiết bị lạ, bấm vào thông báo không mở được.
 pub fn generate_sync_public_key_for(uin: &str) -> String {
     use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey};
-    use rsa::{RsaPrivateKey, RsaPublicKey};
+    use rsa::{PrivateKey, PublicKey};
     use base64::Engine;
 
     let path = crate::account_manager::sync_rsa_path_for(uin);
@@ -395,8 +395,8 @@ pub fn generate_sync_public_key_for(uin: &str) -> String {
     if let Ok(raw) = std::fs::read_to_string(&path) {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
             if let Some(pem) = v.get("private_pem").and_then(|x| x.as_str()) {
-                if let Ok(priv_key) = RsaPrivateKey::from_pkcs8_pem(pem) {
-                    let pub_key = RsaPublicKey::from(&priv_key);
+                if let Ok(priv_key) = PrivateKey::from_pkcs8_pem(pem) {
+                    let pub_key = PublicKey::from(&priv_key);
                     if let Ok(der) = pub_key.to_public_key_der() {
                         let b64 = base64::engine::general_purpose::STANDARD.encode(der.as_bytes());
                         if let Ok(mut g) = CURRENT_SYNC_KEYS.lock() {
@@ -409,9 +409,8 @@ pub fn generate_sync_public_key_for(uin: &str) -> String {
             }
         }
     }
-    let mut rng = rsa::rand_core::OsRng;
-    if let Ok(priv_key) = RsaPrivateKey::new(&mut rng, 2048) {
-        let pub_key = RsaPublicKey::from(&priv_key);
+    if let Ok(priv_key) = PrivateKey::new(&mut getrandom::SysRng, 2048) {
+        let pub_key = PublicKey::from(&priv_key);
         if let Ok(der) = pub_key.to_public_key_der() {
             let b64 = base64::engine::general_purpose::STANDARD.encode(der.as_bytes());
             if let Ok(pem) = priv_key.to_pkcs8_pem(rsa::pkcs8::LineEnding::LF) {
@@ -1116,7 +1115,6 @@ pub async fn import_mobile_backup_container(
 ) -> Result<usize> {
     use aes::cipher::{BlockDecryptMut, KeyIvInit};
     use base64::Engine;
-    use rsa::Pkcs1v15Encrypt;
     use rusqlite::Connection;
     use serde_json::json;
     use std::collections::{HashMap, HashSet};
@@ -1130,12 +1128,9 @@ pub async fn import_mobile_backup_container(
     let (priv_key, pub_key_b64) = get_sync_keys()
         .ok_or_else(|| anyhow::anyhow!("Không tìm thấy khoá RSA phiên đồng bộ hiện tại"))?;
 
-    let raw_key = if !encrypted_key.is_empty() {
-        let enc_bytes = base64::engine::general_purpose::STANDARD.decode(encrypted_key)?;
-        priv_key.decrypt(Pkcs1v15Encrypt, &enc_bytes)?
-    } else {
-        anyhow::bail!("encrypted_key is empty");
-    };
+    anyhow::ensure!(!encrypted_key.is_empty(), "encrypted_key is empty");
+    let enc_bytes = base64::engine::general_purpose::STANDARD.decode(encrypted_key)?;
+    let raw_key = zeroize::Zeroizing::new(priv_key.pkcs1v15_decrypt(&enc_bytes)?);
 
     let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
     let sek = s.zpw_sek.clone().unwrap_or_default();
@@ -1158,8 +1153,16 @@ pub async fn import_mobile_backup_container(
         anyhow::bail!("backup file too small: {} bytes", crypt_data.len());
     }
 
-    let hex_key: String = raw_key.iter().map(|b| format!("{:02X}", b)).collect();
-    let key_32 = &hex_key.as_bytes()[..32];
+    // Implicit rejection can return synthetic plaintext. Fetch the container
+    // before checking the decrypted key length so the request cannot expose it.
+    let key_prefix = raw_key.get(..16).context("Sync V1 backup key is too short")?;
+    let aes_key = zeroize::Zeroizing::new(
+        key_prefix
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<String>(),
+    );
+    drop(raw_key);
     type Aes256CbcDec = cbc::Decryptor<aes::Aes256>;
 
     let chunk_size = 65536;
@@ -1171,7 +1174,7 @@ pub async fn import_mobile_backup_container(
         let aligned_len = chunk.len() - rem;
         let mut buf = chunk[..aligned_len].to_vec();
 
-        let dec = Aes256CbcDec::new(key_32.into(), &iv_zero.into());
+        let dec = Aes256CbcDec::new(aes_key.as_bytes().into(), &iv_zero.into());
         dec.decrypt_padded_mut::<cipher::block_padding::NoPadding>(&mut buf)
             .map_err(|e| anyhow::anyhow!("{e:?}"))?;
 
