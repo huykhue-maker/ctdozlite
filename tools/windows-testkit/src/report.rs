@@ -206,13 +206,16 @@ fn cpu_stats<'a>(
     })
 }
 
+fn complete_memory_sample(row: &Sample) -> bool {
+    row.expected_processes == Some(row.memory_processes)
+}
+
 fn memory_stats(samples: &[&Sample], field: impl Fn(&Sample) -> Option<u64>) -> Value {
     let points: Vec<_> = samples
         .iter()
+        .filter(|row| complete_memory_sample(row))
         .filter_map(|row| {
-            field(row)
-                .filter(|_| row.expected_processes == Some(row.memory_processes))
-                .map(|value| (row.elapsed_ms, value))
+            field(row).map(|value| (row.elapsed_ms, value))
         })
         .collect();
     let Some((&(start, first), &(stop, last))) = points.first().zip(points.last()) else {
@@ -302,8 +305,9 @@ pub(crate) fn write_files(
     let profile = json!({"schema_version": 1, "toolkit_version": env!("CARGO_PKG_VERSION"), "hardware": hardware});
     json_file(&path.join("HARDWARE.json"), &profile)?;
     json_file(&path.join("hardware-profile.json"), &profile)?;
-    let private_peak = samples.iter().filter_map(|s| s.private_bytes).max();
-    let ws_peak = samples.iter().filter_map(|s| s.working_set_bytes).max();
+    let complete = samples.iter().filter(|row| complete_memory_sample(row));
+    let private_peak = complete.clone().filter_map(|s| s.private_bytes).max();
+    let ws_peak = complete.filter_map(|s| s.working_set_bytes).max();
     let stability: Vec<_> = samples.iter().filter(|row| row.phase == "idle").collect();
     let growth = memory_stats(&stability, |row| row.private_bytes)["growth_bytes"].as_i64();
     let startup = steps
@@ -325,13 +329,15 @@ pub(crate) fn write_files(
                 .iter()
                 .filter(|row| row.client == client && row.phase == phase && row.attempt == attempt)
                 .collect();
+            let private = memory_stats(&rows, |s| s.private_bytes);
+            let working_set = memory_stats(&rows, |s| s.working_set_bytes);
             json!({"phase":phase,"client":client,"attempt":attempt,"samples":rows.len(),
-            "peak_private_bytes":rows.iter().filter_map(|s|s.private_bytes).max(),
-            "peak_working_set_bytes":rows.iter().filter_map(|s|s.working_set_bytes).max(),
+            "peak_private_bytes":private.get("peak"),
+            "peak_working_set_bytes":working_set.get("peak"),
             "attributed_cpu_intervals": rows.iter().filter(|row| row.cpu_processes > 0).count(),
-            "complete_memory_samples": rows.iter().filter(|row| row.expected_processes == Some(row.memory_processes)).count(),
-            "private_bytes":memory_stats(&rows,|s|s.private_bytes),
-            "working_set":memory_stats(&rows,|s|s.working_set_bytes),
+            "complete_memory_samples": rows.iter().filter(|row| complete_memory_sample(row)).count(),
+            "private_bytes":private,
+            "working_set":working_set,
             "private_working_set":memory_stats(&rows,|s|s.private_working_set_bytes),
             "cpu_core":cpu_stats(rows.iter().copied(),|s|s.cpu_percent_core),
             "cpu_machine":cpu_stats(rows.iter().copied(),|s|s.cpu_percent_machine)})
@@ -344,6 +350,7 @@ pub(crate) fn write_files(
         "target_interval_ms": if matches!(mode, "media" | "ci_media") { 500 } else { 2000 }, "first_window_ms": startup,
         "window_message_responsive_ms": responsive, "authenticated_ui_ready_ms": null,
         "phases": phase_summaries, "peak_private_bytes": private_peak, "peak_working_set_bytes": ws_peak,
+        "memory_peak_requires_complete_processes": true,
         "idle_private_growth_bytes": growth,
         "cpu_seconds_observed": samples.iter().filter_map(|s| s.cpu_seconds_delta).reduce(|a,b|a+b),
         "cpu_core": cpu_stats(samples, |s| s.cpu_percent_core),
@@ -354,6 +361,7 @@ pub(crate) fn write_files(
         "counter_worker_cpu_ms_observed": samples.iter().filter_map(|s| s.counter_worker_cpu_ms).reduce(|a,b|a+b),
         "late_intervals": samples.iter().filter(|s| s.interval_ms > if matches!(mode, "media" | "ci_media") { 800 } else { 2500 }).count(),
         "limits": ["Working Set may count shared pages repeatedly", "Process transfer counters are not disk or network in isolation",
+            "Reported memory peaks require full observed process coverage; partial samples remain in the CSV",
             "Short-lived or inaccessible descendants can be missed", "WM_NULL response verifies the window message pump only; authenticated UI readiness is unmeasured",
             "Private Working Set and Working Set share the same PSAPI EX2 observation; invalid or incomplete private totals are blank",
             "Slow samples are attached once with age; Windows provider CPU and final in-flight worker samples are excluded",
@@ -397,7 +405,8 @@ pub(crate) fn write_files(
         if let Some(old) = old_bench.filter(|_| same) {
             benchmark["comparison"] = json!({
                 "previous_first_window_ms": old["first_window_ms"].as_u64(),
-                "previous_peak_private_bytes": old["peak_private_bytes"].as_u64(),
+                "previous_peak_private_bytes": old["peak_private_bytes"].as_u64()
+                    .filter(|_| old["memory_peak_requires_complete_processes"] == true),
                 "scope": "same observed configuration and mode; background load may differ"
             });
         } else {
@@ -565,6 +574,10 @@ pub(crate) fn write_files(
 }
 
 #[cfg(test)]
+#[path = "../tests/fixtures/independent_report_regressions.rs"]
+mod independent_review_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
@@ -620,6 +633,8 @@ mod tests {
         let rows = [Sample {
             phase: "idle",
             private_bytes: Some(12),
+            expected_processes: Some(1),
+            memory_processes: 1,
             ..Sample::default()
         }];
         write(&path, "fixture", None, &json!({}), &[], &rows, None).unwrap();
