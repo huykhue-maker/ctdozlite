@@ -273,13 +273,13 @@ try {
             WorkingSetBytes = $ws
             PrivateBytes = $private
             LargestLifetimePeakWorkingSetBytes = $maxHistoricalWs
-            CpuPercentMachine = if ($cpuPairs) { [Math]::Round(100 * $cpuDelta / ($dt * $logicalCpu), 4) }
+            CpuPercentMachine = $(if ($cpuPairs) { [Math]::Round(100 * $cpuDelta / ($dt * $logicalCpu), 4) })
             Threads = $threads
             Handles = $handles
-            ProcessIoReadBytesDelta = if ($ioPairs) { $ioReadDelta }
-            ProcessIoWriteBytesDelta = if ($ioPairs) { $ioWriteDelta }
-            SystemDiskReadBytesDelta = if ($diskGood) { $disk.Read - $lastDisk.Read }
-            SystemDiskWriteBytesDelta = if ($diskGood) { $disk.Write - $lastDisk.Write }
+            ProcessIoReadBytesDelta = $(if ($ioPairs) { $ioReadDelta })
+            ProcessIoWriteBytesDelta = $(if ($ioPairs) { $ioWriteDelta })
+            SystemDiskReadBytesDelta = $(if ($diskGood) { $disk.Read - $lastDisk.Read })
+            SystemDiskWriteBytesDelta = $(if ($diskGood) { $disk.Write - $lastDisk.Write })
             CpuProcessCount = $cpuPairs
             ProcessIoCount = $ioPairs
         } | Export-Csv -LiteralPath $samplesFile -Append -NoTypeInformation -Encoding UTF8
@@ -314,16 +314,16 @@ try {
             PeakWorkingSetBytes = $stats.PeakWorkingSetBytes
             PeakPrivateBytes = $stats.PeakPrivateBytes
             LargestLifetimePeakWorkingSetBytes = $stats.LargestLifetimePeakWorkingSetBytes
-            AverageCpuPercentMachine = if ($stats.CpuObservedSeconds -gt 0) {
+            AverageCpuPercentMachine = $(if ($stats.CpuObservedSeconds -gt 0) {
                 [Math]::Round(100 * $stats.CpuSeconds / ($stats.CpuObservedSeconds * $logicalCpu), 4)
-            }
+            })
             CpuObservedSeconds = [Math]::Round($stats.CpuObservedSeconds, 3)
             PeakThreads = $stats.PeakThreads
             PeakHandles = $stats.PeakHandles
             PeakProcesses = $stats.PeakProcesses
             DiskIntervals = $stats.DiskIntervals
-            SystemDiskReadBytes = if ($stats.DiskIntervals) { $stats.DiskReadBytes }
-            SystemDiskWriteBytes = if ($stats.DiskIntervals) { $stats.DiskWriteBytes }
+            SystemDiskReadBytes = $(if ($stats.DiskIntervals) { $stats.DiskReadBytes })
+            SystemDiskWriteBytes = $(if ($stats.DiskIntervals) { $stats.DiskWriteBytes })
         }
     }
     [ordered]@{
@@ -338,7 +338,7 @@ try {
         StartupKind = 'launch to first detected main window on root process'
         Complete = $endedReason -eq 'duration' -and $phases.Count -gt 0
         EndReason = $endedReason
-        CallMarkersComplete = if ($Scenario -eq 'Call') { $events.Count -eq 2 }
+        CallMarkersComplete = $(if ($Scenario -eq 'Call') { $events.Count -eq 2 })
         CallMarkers = @($events.ToArray())
         Phases = @($phaseReports | Where-Object { $null -ne $_ })
         DiskScope = 'PhysicalDisk _Total, entire machine'
