@@ -885,6 +885,10 @@ pub enum GuiEvent {
     },
     /// Files resolved by a picker, paste or drop, ready to join the composer queue.
     AttachmentsPrepared(attachments::PreparedBatch),
+    CallFrameReady {
+        key: String,
+        pending: std::sync::Arc<std::sync::Mutex<Option<egui::ColorImage>>>,
+    },
     StickerImageReady {
         key: String,
         image: egui::ColorImage,
@@ -4568,6 +4572,16 @@ impl ZaloGuiApp {
         let bytes = (image.size[0] as u64)
             .saturating_mul(image.size[1] as u64)
             .saturating_mul(4);
+        if is_call_texture_key(&key) {
+            if let Some(texture) = self.sticker_textures.get_mut(&key) {
+                if texture.size() == image.size {
+                    texture.set_partial([0, 0], image, options);
+                    self.texture_lru.touch(&key);
+                    mark_texture_used(&key);
+                    return;
+                }
+            }
+        }
         let tex = ctx.load_texture(&key, image, options);
         install_uploaded_texture(
             &mut self.sticker_textures,
@@ -6147,6 +6161,14 @@ impl ZaloGuiApp {
                         }
                     }
                     ctx.request_repaint();
+                }
+                GuiEvent::CallFrameReady { key, pending } => {
+                    let latest = pending.lock().ok().and_then(|mut frame| frame.take());
+                    if is_live_active_call(self.active_call.as_ref()) {
+                        if let Some(image) = latest {
+                            self.upload_decoded_texture(ctx, key, image);
+                        }
+                    }
                 }
                 GuiEvent::StickerImageReady { key, image } => {
                     self.failed_stickers.remove(&key);

@@ -1324,10 +1324,10 @@ fn spawn_camera_capture_thread(
 
         // Optional local preview decoder (`ffmpeg` H.264 -> 240x180 RGBA)
         let (prev_tx, prev_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(15);
-        if let (Some(gtx), Some(ctx)) = (gui_tx.clone(), egui_ctx.clone()) {
+        if let Some(gtx) = gui_tx.clone() {
             let stop_p = stop.clone();
             thread::spawn(move || {
-                run_local_preview_decoder(stop_p, prev_rx, gtx, ctx);
+                run_local_preview_decoder(stop_p, prev_rx, gtx);
             });
         }
 
@@ -1737,14 +1737,42 @@ impl SrtpContext {
 
 pub(crate) type VideoFrameTx = crate::gui::GuiTx;
 
-fn emit_sticker_image_ready(
-    gui_tx: &VideoFrameTx,
-    egui_ctx: &eframe::egui::Context,
-    key: String,
-    image: eframe::egui::ColorImage,
-) {
-    let _ = gui_tx.send(crate::gui::GuiEvent::StickerImageReady { key, image });
-    egui_ctx.request_repaint();
+/// One pending decoded frame per reader. The existing GUI channel carries only its wake-up.
+#[derive(Clone, Default)]
+struct CallFrameMailbox {
+    pending: Arc<std::sync::Mutex<Option<eframe::egui::ColorImage>>>,
+}
+
+impl CallFrameMailbox {
+    fn publish(&self, gui_tx: &VideoFrameTx, key: &str, image: eframe::egui::ColorImage) {
+        let Ok(mut pending) = self.pending.lock() else { return };
+        let needs_wake = pending.replace(image).is_none();
+        drop(pending);
+        if needs_wake {
+            let _ = gui_tx.send(crate::gui::GuiEvent::CallFrameReady {
+                key: key.to_owned(),
+                pending: Arc::clone(&self.pending),
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn call_frame_mailbox_keeps_latest_and_rearms_after_drain() {
+    let (sender, rx) = std::sync::mpsc::channel();
+    let sender = VideoFrameTx::new(sender, eframe::egui::Context::default());
+    let mailbox = CallFrameMailbox::default();
+    let frame = |byte| eframe::egui::ColorImage::from_rgba_unmultiplied([1, 1], &[byte, 0, 0, 255]);
+    mailbox.publish(&sender, "call_local_video", frame(1));
+    mailbox.publish(&sender, "call_local_video", frame(2));
+    let crate::gui::GuiEvent::CallFrameReady { pending, .. } = rx.try_recv().unwrap() else {
+        panic!("expected a frame notification");
+    };
+    assert!(rx.try_recv().is_err());
+    assert_eq!(pending.lock().unwrap().take().unwrap().pixels[0].r(), 2);
+    mailbox.publish(&sender, "call_local_video", frame(3));
+    assert!(rx.try_recv().is_ok());
 }
 
 fn emit_sticker_image_failed(gui_tx: &Option<VideoFrameTx>, key: String) {
@@ -1760,7 +1788,6 @@ fn run_local_preview_decoder(
     stop: Arc<AtomicBool>,
     rx: std::sync::mpsc::Receiver<Vec<u8>>,
     gui_tx: VideoFrameTx,
-    egui_ctx: eframe::egui::Context,
 ) {
     use std::io::{Read, Write};
     use std::process::Stdio;
@@ -1851,11 +1878,14 @@ fn run_local_preview_decoder(
     });
 
     let mut frame = vec![0u8; PREV_BYTES];
+    let mailbox = CallFrameMailbox::default();
     while !stop.load(Ordering::Relaxed) {
         if stdout.read_exact(&mut frame).is_ok() {
             let (cw, ch, cropped) = trim_black_borders(&frame, PREV_W, PREV_H);
             let img = eframe::egui::ColorImage::from_rgba_unmultiplied([cw, ch], &cropped);
-            emit_sticker_image_ready(&gui_tx, &egui_ctx, "call_local_video".to_string(), img);
+            if !stop.load(Ordering::Relaxed) {
+                mailbox.publish(&gui_tx, "call_local_video", img);
+            }
         } else {
             if !stop.load(Ordering::Relaxed) {
                 crate::voip_log::line("LPDEC", "ffmpeg local preview stdout closed early");
@@ -1995,16 +2025,15 @@ fn run_media_loop(
     } else {
         format!("call_remote_video_{slot_idx}")
     };
-    if let (Some(tx), Some(ctx)) = (gui_tx.clone(), egui_ctx.clone()) {
+    if let Some(tx) = gui_tx.clone() {
         let stop_v = stop.clone();
         let synced_v = video_synced.clone();
         decoder_active = true;
         thread::spawn(move || {
-            run_h264_ffmpeg_decoder(stop_v, h264_rx, tx, ctx, synced_v, tex_key);
+            run_h264_ffmpeg_decoder(stop_v, h264_rx, tx, synced_v, tex_key);
         });
     }
     let gui_tx_extra = gui_tx.clone();
-    let egui_ctx_extra = egui_ctx.clone();
     if slot_idx == 0 {
         spawn_camera_capture_thread(
             stop.clone(),
@@ -2729,9 +2758,7 @@ fn run_media_loop(
                         let idx = if let Some(pos) = stream_pos {
                             Some(pos)
                         } else if extra_vid_streams.len() < 5 {
-                            if let (Some(tx), Some(ctx)) =
-                                (gui_tx_extra.clone(), egui_ctx_extra.clone())
-                            {
+                            if let Some(tx) = gui_tx_extra.clone() {
                                 let stream_num = extra_vid_streams.len() + 1;
                                 let tex_key = format!("call_remote_video_{stream_num}");
                                 let tex_key_cl = tex_key.clone();
@@ -2740,7 +2767,7 @@ fn run_media_loop(
                                 let synced_vn = Arc::new(AtomicBool::new(false));
                                 thread::spawn(move || {
                                     run_h264_ffmpeg_decoder(
-                                        stop_vn, rx_n, tx, ctx, synced_vn, tex_key_cl,
+                                        stop_vn, rx_n, tx, synced_vn, tex_key_cl,
                                     );
                                 });
                                 extra_vid_streams.push((
@@ -3002,7 +3029,6 @@ fn run_h264_ffmpeg_decoder(
     stop: Arc<AtomicBool>,
     h264_rx: std::sync::mpsc::Receiver<Vec<u8>>,
     gui_tx: VideoFrameTx,
-    egui_ctx: eframe::egui::Context,
     synced: Arc<AtomicBool>,
     tex_key: String,
 ) {
@@ -3054,6 +3080,7 @@ fn run_h264_ffmpeg_decoder(
     }
 
     let decoded_counter = Arc::new(AtomicU64::new(0));
+    let mailbox = CallFrameMailbox::default();
     while !stop.load(Ordering::Relaxed) {
         synced.store(false, Ordering::Relaxed);
         let Some(mut child) = spawn_ffmpeg_h264_child() else {
@@ -3089,9 +3116,9 @@ fn run_h264_ffmpeg_decoder(
 
         let stop_reader = stop.clone();
         let gui_tx_r = gui_tx.clone();
-        let egui_ctx_r = egui_ctx.clone();
         let tex_key_r = tex_key.clone();
         let dec_cnt_r = decoded_counter.clone();
+        let reader_mailbox = mailbox.clone();
         let reader_handle = thread::spawn(move || {
             let mut raw_frame = vec![0u8; FRAME_BYTES];
             while !stop_reader.load(Ordering::Relaxed) {
@@ -3103,12 +3130,9 @@ fn run_h264_ffmpeg_decoder(
                     let (cw, ch, cropped) = trim_black_borders(&raw_frame, VID_W, VID_H);
                     let color_img =
                         eframe::egui::ColorImage::from_rgba_unmultiplied([cw, ch], &cropped);
-                    emit_sticker_image_ready(
-                        &gui_tx_r,
-                        &egui_ctx_r,
-                        tex_key_r.clone(),
-                        color_img,
-                    );
+                    if !stop_reader.load(Ordering::Relaxed) {
+                        reader_mailbox.publish(&gui_tx_r, &tex_key_r, color_img);
+                    }
                 } else {
                     break;
                 }

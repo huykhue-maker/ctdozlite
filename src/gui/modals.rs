@@ -7195,10 +7195,8 @@ impl ZaloGuiApp {
         let Some(mut call) = self.active_call.clone() else {
             return;
         };
-        // Keep timer and video textures updating smoothly while call window is open
-        ctx.request_repaint_after(Duration::from_millis(66));
-
-        let elapsed_f = call.started_at.elapsed().as_secs_f32();
+        let elapsed_time = call.started_at.elapsed();
+        let elapsed_f = elapsed_time.as_secs_f32();
         let elapsed = elapsed_f as u64;
         let mins = elapsed / 60;
         let secs = elapsed % 60;
@@ -7333,6 +7331,22 @@ impl ZaloGuiApp {
             if vp_ctx.input(|i| i.key_pressed(Key::Escape)) && call.error_reason.is_some() {
                 hangup_clicked = true;
             }
+
+            if vp_ctx.input(|input| input.viewport().minimized == Some(true)) {
+                return;
+            }
+            // New media frames wake the UI independently; the timer only changes each second.
+            ctx.request_repaint_after(Duration::from_secs(1)
+                - Duration::from_nanos(u64::from(elapsed_time.subsec_nanos())));
+            let animate_avatar = self.settings.animations_enabled && call.error_reason.is_none();
+            let pulse_at = |phase: f32| {
+                if animate_avatar {
+                    ctx.request_repaint_after(Duration::from_millis(66));
+                    ((elapsed_f * 2.6 + phase).sin() * 0.5 + 0.5).clamp(0.0, 1.0)
+                } else {
+                    0.5
+                }
+            };
 
             let vp_w = vp_ctx.screen_rect().width();
 
@@ -8751,9 +8765,7 @@ impl ZaloGuiApp {
                                             tile_rect.center().x,
                                             tile_rect.center().y - 16.0,
                                         );
-                                        let pulse = ((elapsed_f * 2.6 + idx as f32).sin() * 0.5
-                                            + 0.5)
-                                            .clamp(0.0, 1.0);
+                                        let pulse = pulse_at(idx as f32);
                                         painter.circle_filled(
                                             center,
                                             40.0 + pulse * 5.0,
@@ -8879,7 +8891,7 @@ impl ZaloGuiApp {
                                     stage_rect.center().y - 16.0,
                                 );
                                 let pulse =
-                                    ((elapsed_f * 2.6).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
+                                    pulse_at(0.0);
                                 painter.circle_filled(
                                     center,
                                     46.0 + pulse * 6.0,
@@ -9036,7 +9048,7 @@ impl ZaloGuiApp {
                             } else {
                                 pal.primary_hover
                             };
-                            let pulse = ((elapsed_f * 2.6).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
+                            let pulse = pulse_at(0.0);
                             ui.painter().circle_filled(
                                 center,
                                 44.0 + pulse * 5.0,
