@@ -1620,6 +1620,8 @@ pub(crate) struct AppSettings {
     pub(crate) scroll_speed: f32,
     #[serde(default = "settings_default_true")]
     pub(crate) animations_enabled: bool,
+    #[cfg(feature = "lite")]
+    pub(crate) performance_profile: crate::performance::Profile,
     #[serde(default = "settings_default_animation_speed")]
     pub(crate) animation_speed: f32,
     pub(crate) custom_primary_color: Option<String>,
@@ -1722,6 +1724,8 @@ impl Default for AppSettings {
             font_scale: 1.0,
             scroll_speed: default_scroll_speed(),
             animations_enabled: true,
+            #[cfg(feature = "lite")]
+            performance_profile: crate::performance::Profile::Balanced,
             animation_speed: 1.0,
             custom_primary_color: None,
             custom_accent_color: None,
@@ -2260,6 +2264,12 @@ pub struct ZaloGuiApp {
     sticker_tab: StickerTab,
     sticker_textures: HashMap<String, TextureHandle>,
     texture_lru: crate::media_resources::ResourceLru,
+    #[cfg(feature = "lite")]
+    performance_hardware: crate::performance::Hardware,
+    #[cfg(feature = "lite")]
+    performance_policy: crate::performance::Policy,
+    #[cfg(feature = "lite")]
+    performance_window_focused: bool,
     last_frame_textures: HashSet<String>,
     loading_stickers: HashSet<String>,
     /// Tracks sticker/avatar/thumb URLs that failed to download: `(attempts, last_failed_at)`.
@@ -2572,6 +2582,10 @@ impl ZaloGuiApp {
         initial_threads: Vec<Thread>,
     ) -> Self {
         let mut loaded_settings = AppSettings::load();
+        #[cfg(feature = "lite")]
+        let performance_hardware = crate::performance::Hardware::read();
+        #[cfg(feature = "lite")]
+        let performance_policy = loaded_settings.performance_profile.policy(performance_hardware);
         setup_custom_fonts_with_choice(&cc.egui_ctx, &loaded_settings.font_family);
         let safe_scale = loaded_settings.normalized_font_scale();
         cc.egui_ctx.set_zoom_factor(safe_scale);
@@ -2598,9 +2612,13 @@ impl ZaloGuiApp {
             loaded_settings.custom_bubble_out_bg.as_deref(),
             loaded_settings.custom_bubble_in_bg.as_deref(),
         );
+        #[cfg(feature = "lite")]
+        let animations_enabled = loaded_settings.animations_enabled && performance_policy.animate;
+        #[cfg(not(feature = "lite"))]
+        let animations_enabled = loaded_settings.animations_enabled;
         initial_palette.apply_to_ctx_with_anim(
             &cc.egui_ctx,
-            loaded_settings.animations_enabled,
+            animations_enabled,
             loaded_settings.normalized_animation_speed(),
         );
 
@@ -2751,7 +2769,16 @@ impl ZaloGuiApp {
             sticker_picker_open: false,
             sticker_tab: StickerTab::Popular,
             sticker_textures: HashMap::new(),
+            #[cfg(feature = "lite")]
+            texture_lru: crate::media_resources::ResourceLru::new(performance_policy.texture_bytes),
+            #[cfg(not(feature = "lite"))]
             texture_lru: crate::media_resources::ResourceLru::new(24 * 1024 * 1024),
+            #[cfg(feature = "lite")]
+            performance_hardware,
+            #[cfg(feature = "lite")]
+            performance_policy,
+            #[cfg(feature = "lite")]
+            performance_window_focused: false,
             last_frame_textures: HashSet::new(),
             loading_stickers: HashSet::new(),
             failed_stickers: HashMap::new(),
@@ -3683,14 +3710,45 @@ impl ZaloGuiApp {
         self.cached_palette
     }
 
+    pub(super) fn motion_enabled(&self) -> bool {
+        #[cfg(feature = "lite")]
+        if !self.performance_policy.animate {
+            return false;
+        }
+        self.settings.animations_enabled
+    }
+
+    pub(super) fn motion_speed(&self) -> f32 {
+        let speed = self.settings.normalized_animation_speed();
+        #[cfg(feature = "lite")]
+        if self.performance_policy.faster_transitions {
+            return (speed * 1.25).min(2.0);
+        }
+        speed
+    }
+
+    #[cfg(feature = "lite")]
+    fn refresh_performance_policy(&mut self) {
+        self.performance_hardware = crate::performance::Hardware::read();
+        let policy = self.settings.performance_profile.policy(self.performance_hardware);
+        if policy == self.performance_policy {
+            return;
+        }
+        self.performance_policy = policy;
+        self.theme_dirty = true;
+        for key in self.texture_lru.set_budget(policy.texture_bytes, &self.last_frame_textures) {
+            self.sticker_textures.remove(&key);
+        }
+    }
+
     pub(super) fn anim_value(&self, ctx: &egui::Context, id: egui::Id, target: f32, base_secs: f32) -> f32 {
         crate::gui::theme::animate_value_scaled(
             ctx,
             id,
             target,
             base_secs,
-            self.settings.animations_enabled,
-            self.settings.normalized_animation_speed(),
+            self.motion_enabled(),
+            self.motion_speed(),
         )
     }
 
@@ -3700,8 +3758,8 @@ impl ZaloGuiApp {
             id,
             value,
             base_secs,
-            self.settings.animations_enabled,
-            self.settings.normalized_animation_speed(),
+            self.motion_enabled(),
+            self.motion_speed(),
         )
     }
 
@@ -7645,6 +7703,14 @@ pub mod testkit_fixture {
 
 impl ZaloGuiApp {
     fn update_frame(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(feature = "lite")]
+        {
+            let has_focus = ctx.input(|input| input.focused);
+            if has_focus && !self.performance_window_focused {
+                self.refresh_performance_policy();
+            }
+            self.performance_window_focused = has_focus;
+        }
         #[cfg(windows)]
         self.update_windows_close(ctx);
         if !self.is_parked_in_windows_tray() {
@@ -7731,8 +7797,8 @@ impl ZaloGuiApp {
             self.refresh_cached_palette();
             self.cached_palette.apply_to_ctx_with_anim(
                 ctx,
-                self.settings.animations_enabled,
-                self.settings.normalized_animation_speed(),
+                self.motion_enabled(),
+                self.motion_speed(),
             );
             self.theme_dirty = false;
         }
@@ -9556,6 +9622,11 @@ impl ZaloGuiApp {
                     match windows_tray::Tray::new(ctx, hwnd) {
                         Ok(tray) => {
                             self.windows_tray = Some(tray);
+                            #[cfg(feature = "lite")]
+                            {
+                                self.last_frame_textures.clear();
+                                self.shrink_idle_textures(4 * 1024 * 1024);
+                            }
                             self.incoming_popup = None;
                             self.try_trigger_lock(ctx);
                         }

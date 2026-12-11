@@ -19,3 +19,7 @@ Bảy ZIP hiện có ghi TestKit 1.0.0 và tổng cộng 892 mẫu. Chưa có b�
 - Màn hình chưa đăng nhập bỏ sáu lần giải mã PNG và sáu lần tạo texture phản ứng. Sáu ảnh 48 × 48 tương đương 55.296 byte pixel RGBA trước chi phí cấp phát/driver. Workspace vẫn nạp chúng ở lần render đầu tiên sau đăng nhập.
 - Làm mới nháp và nhắc việc dùng lại một kết nối SQLite. Trước đây thao tác mở cùng tệp hai lần để đọc danh sách và nội dung nháp.
 - Các số đếm trên đến từ đường mã và kích thước tài nguyên. Cần đo Windows thực tế để biết chênh lệch RAM, CPU và độ trễ.
+
+## Profile trong RC
+
+Balanced mặc định giữ ngân sách texture 24 MiB khi hệ thống không báo áp lực cao. Eco dùng 12 MiB và bỏ chuyển động trang trí. Khi Windows báo tải bộ nhớ từ 90%, ngân sách texture giảm về mức 8 MiB vốn đã dùng cho idle. Texture đang hiển thị được bảo vệ theo chính sách cache hiện có. Performance rút thời gian chuyển động khi xác nhận có nguồn AC và vẫn dùng ngân sách Balanced. Số lõi logic, RAM và nguồn điện lấy từ cơ chế hệ thống tại khởi động, khi lấy lại focus hoặc đổi profile. Không thay power plan, affinity, chu kỳ mạng hay codec mặc định. GPU, topology, refresh và capability codec vẫn đo riêng bằng TestKit. Các profile cần chạy A/B trên ASUS.

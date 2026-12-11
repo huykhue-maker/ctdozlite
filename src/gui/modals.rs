@@ -848,6 +848,7 @@ impl ZaloGuiApp {
         let mut quick_reply_send: Option<(String, bool, String)> = None;
         let mut close_popup = false;
 
+        let anim_enabled = self.motion_enabled();
         if let Some(ref mut popup) = self.incoming_popup {
             let bubble_mode = self.settings.tray_bubble_mode;
             let popup_duration_ms: u64 = if bubble_mode == super::TrayBubbleMode::Simple {
@@ -885,7 +886,6 @@ impl ZaloGuiApp {
                     self.unread_counts.values().sum::<usize>().max(popup.unread_total),
                 );
                 let mut paused = false;
-                let anim_enabled = self.settings.animations_enabled;
                 let anim_speed = self.settings.normalized_animation_speed();
 
                 ctx.show_viewport_immediate(vp_id, builder, |vp_ctx, _class| {
@@ -1004,7 +1004,6 @@ impl ZaloGuiApp {
                 let logo_tex = self.app_logo_texture.clone();
                 let mut draft_local = popup.reply_draft.clone();
                 let mut paused = !draft_local.trim().is_empty();
-                let anim_enabled = self.settings.animations_enabled;
                 let anim_speed = self.settings.normalized_animation_speed();
 
                 ctx.show_viewport_immediate(vp_id, builder, |vp_ctx, _class| {
@@ -1375,7 +1374,7 @@ impl ZaloGuiApp {
             self.toast_reveal_path = None;
             return;
         }
-        let slide = if self.settings.animations_enabled {
+        let slide = if self.motion_enabled() {
             let dur = (0.18 / self.settings.normalized_animation_speed()).max(0.05);
             let raw = (ts.elapsed().as_secs_f32() / dur).clamp(0.0, 1.0);
             if raw < 1.0 {
@@ -3604,6 +3603,32 @@ impl ZaloGuiApp {
                                             });
                                         }
                                         SettingsTab::Appearance => {
+                                            #[cfg(feature = "lite")]
+                                            {
+                                                use crate::performance::Profile;
+                                                let previous = self.settings.performance_profile;
+                                                settings_card_frame(pal).show(ui, |ui| {
+                                                    ui.label(RichText::new("Chế độ hiệu năng").strong());
+                                                    ui.horizontal_wrapped(|ui| {
+                                                        for (profile, label) in [
+                                                            (Profile::Eco, "Eco"),
+                                                            (Profile::Balanced, "Balanced"),
+                                                            (Profile::Performance, "Performance"),
+                                                        ] {
+                                                            ui.selectable_value(&mut self.settings.performance_profile, profile, label);
+                                                        }
+                                                    });
+                                                    ui.label(format!("Giới hạn cache ảnh {} MiB", self.performance_policy.texture_bytes / 1048576));
+                                                    if let Some(on_ac) = self.performance_hardware.on_ac {
+                                                        ui.label(if on_ac { "Đang cắm sạc" } else { "Đang dùng pin" });
+                                                    }
+                                                });
+                                                if previous != self.settings.performance_profile {
+                                                    self.refresh_performance_policy();
+                                                    self.settings.save();
+                                                }
+                                                ui.add_space(12.0);
+                                            }
                                             ui.label(RichText::new("Cài đặt giao diện").color(pal.text_primary).size(13.5).strong());
                                             ui.add_space(8.0);
                                             egui::Frame::none()
@@ -3937,8 +3962,8 @@ impl ZaloGuiApp {
                                                     self.settings.animation_speed = self.settings.normalized_animation_speed();
                                                     pal.apply_to_ctx_with_anim(
                                                         ui.ctx(),
-                                                        self.settings.animations_enabled,
-                                                        self.settings.animation_speed,
+                                                        self.motion_enabled(),
+                                                        self.motion_speed(),
                                                     );
                                                     self.theme_dirty = true;
                                                     self.settings.save();
@@ -7365,7 +7390,7 @@ impl ZaloGuiApp {
             // New media frames wake the UI independently; the timer only changes each second.
             ctx.request_repaint_after(Duration::from_secs(1)
                 - Duration::from_nanos(u64::from(elapsed_time.subsec_nanos())));
-            let animate_avatar = self.settings.animations_enabled && call.error_reason.is_none();
+            let animate_avatar = self.motion_enabled() && call.error_reason.is_none();
             let pulse_at = |phase: f32| {
                 if animate_avatar {
                     ctx.request_repaint_after(Duration::from_millis(66));

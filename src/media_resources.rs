@@ -338,6 +338,11 @@ impl ResourceLru {
             order: VecDeque::new(),
         }
     }
+    pub fn set_budget(&mut self, budget: u64, protected: &std::collections::HashSet<String>) -> Vec<String> {
+        self.budget = budget;
+        self.shrink_to_budget(budget, protected)
+    }
+
     pub fn used(&self) -> u64 {
         self.used
     }
