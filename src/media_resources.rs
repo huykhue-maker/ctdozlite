@@ -346,6 +346,14 @@ impl ResourceLru {
     pub fn used(&self) -> u64 {
         self.used
     }
+    pub(crate) fn texture_snapshot(&self) -> crate::lifecycle_diagnostics::TextureCache {
+        crate::lifecycle_diagnostics::TextureCache {
+            estimated_rgba_bytes: self.used,
+            budget_bytes: self.budget,
+            item_count: self.sizes.len(),
+        }
+    }
+
     pub fn touch(&mut self, key: &str) {
         if self.sizes.contains_key(key) {
             self.order.retain(|k| k != key);
@@ -426,6 +434,7 @@ impl ResourceLru {
             self.sizes.shrink_to_fit();
             self.order.shrink_to_fit();
         }
+        crate::lifecycle_diagnostics::texture_evictions(evicted.len());
         evicted
     }
 }

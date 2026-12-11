@@ -2402,6 +2402,7 @@ pub struct ZaloGuiApp {
     settings_focus_initialized: bool,
     runtime_first_frame: bool,
     runtime_ready: bool,
+    runtime_texture_cache: Option<crate::lifecycle_diagnostics::TextureCache>,
     runtime_minimized: bool,
     backup_file: Option<std::path::PathBuf>,
     backup_key: zeroize::Zeroizing<String>,
@@ -2902,6 +2903,7 @@ impl ZaloGuiApp {
             settings_focus_initialized: false,
             runtime_first_frame: true,
             runtime_ready: false,
+            runtime_texture_cache: None,
             runtime_minimized: false,
             backup_file: None,
             backup_key: zeroize::Zeroizing::new(String::new()),
@@ -7674,6 +7676,11 @@ impl eframe::App for ZaloGuiApp {
         }
         if let Some(started) = started {
             log::gui_update(started.elapsed());
+            let cache = self.texture_lru.texture_snapshot();
+            if self.runtime_texture_cache != Some(cache) {
+                self.runtime_texture_cache = Some(cache);
+                log::texture_cache(cache);
+            }
             if !self.runtime_ready && !ctx.will_discard() {
                 self.runtime_ready = true;
                 log::record(log::Event::ApplicationReady);

@@ -44,7 +44,7 @@ Launcher đặt thư mục làm việc ở gốc gói portable. Thư mục dữ 
 
 ## Nhật ký runtime và Developer TestKit
 
-Nhật ký `logs\NHEVIO_RUNTIME.md` nằm trong thư mục hồ sơ. Để tìm đúng hồ sơ, mở Command Prompt ở gốc ZIP và chạy `App\Nhevio.exe --print-data-dir`. Mặc định portable ghi trong `App` nếu thư mục ghi được. Hồ sơ đã chọn hoặc cấu hình thư mục dữ liệu có thể đổi vị trí. Đóng Nhevio để lấy cả batch cuối, rồi sao chép riêng tệp Markdown nếu muốn gửi cho AI. Tệp được tạo lại ở lần ghi sau khi xóa. Để tắt log, thêm `--no-runtime-log` vào lệnh mở Nhevio hoặc đặt biến môi trường `NHEVIO_RUNTIME_LOG=off`.
+Nhật ký `logs\NHEVIO_RUNTIME.md` nằm trong thư mục hồ sơ. Để tìm đúng hồ sơ, mở Command Prompt ở gốc ZIP và chạy `App\Nhevio.exe --print-data-dir`. Khi mở bằng launcher, mặc định log nằm trong `logs` cạnh `START_NHEVIO.cmd` nếu thư mục gói ghi được. Hồ sơ đã chọn hoặc cấu hình thư mục dữ liệu có thể đổi vị trí. Đóng Nhevio để lấy cả batch cuối, rồi sao chép riêng tệp Markdown nếu muốn gửi cho AI. Tệp được tạo lại ở lần ghi sau khi xóa. Để tắt log, thêm `--no-runtime-log` vào lệnh mở Nhevio hoặc đặt biến môi trường `NHEVIO_RUNTIME_LOG=off`.
 
 Để benchmark sâu, tải `Nhevio-Windows-x64-Developer-TestKit.zip` từ cùng lượt Windows CI và giải nén riêng. Gói này chứa đúng ứng dụng cùng build để chạy đối chứng. Mở `RUN_TEST.cmd` và chọn Standard. Khi cần A/B collector, chạy hai lượt với các điều kiện như nhau. Lượt bật dùng môi trường mặc định. Lượt tắt mở TestKit từ Command Prompt đã đặt `set NHEVIO_RUNTIME_LOG=off`.
 

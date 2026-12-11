@@ -5,4 +5,4 @@
 - Chưa thực hiện tra cứu nhãn hiệu bên ngoài dự án. Tên Nhevio chưa xuất hiện trong checkout trước mốc đổi tên.
 - Artifact thử nghiệm chưa ký số. Giữ cơ chế bảo vệ mặc định của Windows.
 - Hiệu quả GPU, codec và pin cần đủ lượt đo trên phần cứng thật. FFmpeg cài cạnh EXE theo hướng dẫn tiếng Việt. [Chạy trên Windows](docs/lite/RUN_LITE_WINDOWS.md)
-- Runtime Log schema 1 đo tiến trình chính, GUI, snapshot SQLite, WebSocket, Wasmtime và các supervisor codec. GPU, power attribution, bộ nhớ cây tiến trình và từng pha sync lưu `null` hoặc chưa có hook. Xem bảng nguồn và giới hạn trước khi dùng các con số. [Runtime Log Spec](RUNTIME_LOG_SPEC.md)
+- Runtime Log schema 1 đo tiến trình chính, GUI, snapshot SQLite, WebSocket, Wasmtime và các supervisor codec. GPU, power attribution, bộ nhớ cây tiến trình, SQLite lock waits và media theo phiên lưu `null` hoặc chưa có hook. Thời gian Sync V2 transform và ghi SQLite hiện được đo chung. Xem bảng nguồn và giới hạn trước khi dùng các con số. [Runtime Log Spec](RUNTIME_LOG_SPEC.md)

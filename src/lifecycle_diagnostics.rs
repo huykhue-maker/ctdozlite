@@ -27,6 +27,8 @@ static FRAMES: Aggregate = Aggregate::new();
 static DRAIN: Aggregate = Aggregate::new();
 static TEXTURES: Aggregate = Aggregate::new();
 static WASM: Aggregate = Aggregate::new();
+static TEXTURE_CACHE: Mutex<Option<TextureCache>> = Mutex::new(None);
+static TEXTURE_EVICTIONS: AtomicU64 = AtomicU64::new(0);
 static WASM_FAILURES: AtomicU64 = AtomicU64::new(0);
 static FRAME_BUCKETS: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 const FRAME_MS: [u64; 7] = [2, 4, 8, 16, 32, 64, 128];
@@ -110,6 +112,12 @@ pub enum Operation {
     SqliteCommit,
     SqliteRollback,
     PhoneSync,
+    SyncV2Batch,
+    SyncV2Download,
+    SyncV2Decode,
+    SyncV2TransformPersist,
+    SyncV2Hydrate,
+    ThreadCacheWrite,
     WasmCompile,
     WasmInstantiate,
     MediaCleanup,
@@ -119,7 +127,13 @@ impl Operation {
     fn subsystem(self) -> &'static str {
         match self {
             Self::HistorySnapshot | Self::SqliteCommit | Self::SqliteRollback => "sqlite",
-            Self::PhoneSync => "sync",
+            Self::PhoneSync
+            | Self::SyncV2Batch
+            | Self::SyncV2Decode
+            | Self::SyncV2TransformPersist => "sync",
+            Self::SyncV2Download => "network",
+            Self::SyncV2Hydrate => "sqlite",
+            Self::ThreadCacheWrite => "cache",
             Self::WasmCompile | Self::WasmInstantiate => "wasmtime",
             Self::MediaCleanup => "media",
         }
@@ -407,6 +421,25 @@ pub fn wasm_execution(duration: Duration, ok: bool) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct TextureCache {
+    pub(crate) estimated_rgba_bytes: u64,
+    pub(crate) budget_bytes: u64,
+    pub(crate) item_count: usize,
+}
+
+pub(crate) fn texture_cache(cache: TextureCache) {
+    if let Ok(mut snapshot) = TEXTURE_CACHE.try_lock() {
+        *snapshot = Some(cache);
+    }
+}
+
+pub(crate) fn texture_evictions(count: usize) {
+    if count > 0 && enabled() {
+        TEXTURE_EVICTIONS.fetch_add(count as u64, Relaxed);
+    }
+}
+
 fn percentile_upper_ms(buckets: &[u64; 8], percentile: u64, minimum: u64) -> Option<u64> {
     let count: u64 = buckets.iter().sum();
     if count < minimum {
@@ -425,6 +458,8 @@ fn writer(rt: &Runtime, mut file: LogFile) {
     let mut last_sample = None::<Instant>;
     let mut last_anomaly: Option<Instant> = None;
     let mut prior_cpu: Option<(Instant, u64)> = None;
+    let mut previous_memory = None::<(u64, u64, Option<bool>)>;
+    let mut idle_memory_steps = 0_u8;
     let mut idle = false;
     let mut pending = Vec::with_capacity(CAPACITY);
     loop {
@@ -499,9 +534,29 @@ fn writer(rt: &Runtime, mut file: LogFile) {
                 .map(|(cpu, logical)| cpu / f64::from(logical));
             prior_cpu = counters.cpu_100ns.map(|cpu| (now, cpu));
             let power = crate::performance::Hardware::read();
+            let current_idle = rt.idle.load(Relaxed);
+            let profile = rt.profile.load(Relaxed);
+            let memory = counters
+                .private_bytes
+                .map(|bytes| (bytes, profile, power.on_ac));
+            let comparable = current_idle && idle;
+            let idle_growth = memory.zip(previous_memory).and_then(
+                |((bytes, profile, ac), (before, prior_profile, prior_ac))| {
+                    (comparable && profile == prior_profile && ac == prior_ac)
+                        .then(|| bytes.saturating_sub(before))
+                },
+            );
+            idle_memory_steps = if idle_growth.is_some_and(|bytes| bytes >= 8 * 1024 * 1024) {
+                idle_memory_steps.saturating_add(1)
+            } else {
+                0
+            };
+            previous_memory = memory;
             file.write(rt.session, Event::ResourceSample, json!({
                 "scope":"current_process_only", "interval_ms":last_sample.map(|t| now.duration_since(t).as_millis() as u64),
                 "codec_supervisors":crate::codec_process::live_count(),
+                "system_commit_bytes":counters.system_commit_bytes,
+                "system_commit_limit_bytes":counters.system_commit_limit_bytes,
                 "counters":counters, "cpu_machine_pct":cpu_pct, "cpu_one_logical_pct":cpu_core_pct, "on_ac":power.on_ac,
                 "memory_load_pct":power.memory_load_percent,"profile_code":rt.profile.load(Relaxed),
                 "idle":rt.idle.load(Relaxed)
@@ -511,6 +566,8 @@ fn writer(rt: &Runtime, mut file: LogFile) {
             let dropped = rt.dropping.swap(0, Relaxed);
             file.write(rt.session, Event::Aggregate, json!({
                 "gui_updates":FRAMES.drain(),"drain":DRAIN.drain(),"texture_uploads":TEXTURES.drain(),
+                "texture_cache":TEXTURE_CACHE.lock().ok().and_then(|snapshot| *snapshot),
+                "texture_evictions":TEXTURE_EVICTIONS.swap(0, Relaxed),
                 "frame_bucket_upper_ms":FRAME_MS,
                 "frame_bucket_counts":frame_buckets,
                 "frame_p50_upper_ms":percentile_upper_ms(&frame_buckets, 50, 20),
@@ -520,16 +577,20 @@ fn writer(rt: &Runtime, mut file: LogFile) {
                 "drain_budget_hits":drain_budget,"dropped_records":dropped
             })).ok();
             if (drain_budget >= 8
-                || (idle && rt.idle.load(Relaxed) && cpu_pct.is_some_and(|p| p >= 5.0)))
+                || idle_memory_steps >= 3
+                || (comparable && cpu_pct.is_some_and(|p| p >= 5.0)))
                 && last_anomaly.is_none_or(|t| t.elapsed() >= Duration::from_secs(300))
             {
                 file.write(rt.session, Event::Anomaly, json!({
-                    "reason": if drain_budget >= 8 {"gui_backlog_indicator"} else {"process_cpu_while_idle"},
+                    "reason": if drain_budget >= 8 {"gui_backlog_indicator"}
+                        else if idle_memory_steps >= 3 {"persistent_private_bytes_growth_while_idle"}
+                        else {"process_cpu_while_idle"},
+                    "private_bytes_delta":idle_growth, "consecutive_growth_intervals":idle_memory_steps,
                     "drain_budget_hits":drain_budget,"cpu_machine_pct":cpu_pct
                 })).ok();
                 last_anomaly = Some(now);
             }
-            idle = rt.idle.load(Relaxed);
+            idle = current_idle;
             last_sample = Some(now);
         }
         if stopping {
@@ -779,9 +840,10 @@ fn row(
 fn identity() -> String {
     use std::fmt::Write as _;
     let mut s = format!(
-        "Repository: {REPOSITORY}\n\nBranch: {BRANCH}\n\nCommit: {COMMIT}\n\nVersion: {}\n\nBuild Unix seconds: {}\n\nTarget: {}\n\nProfile: {}\n\nFeatures: {}\n\nRust: {}\n\nSchema: 1\n\nInstrumentation: 1\n\n",
+        "Repository: {REPOSITORY}\n\nBranch: {BRANCH}\n\nCommit: {COMMIT}\n\nVersion: {}\n\nBuild Unix seconds: {}\n\nSource state: {}\n\nTarget: {}\n\nProfile: {}\n\nFeatures: {}\n\nRust: {}\n\nSchema: 1\n\nInstrumentation: 1\n\n",
         crate::branding::VERSION,
         env!("NHEVIO_BUILD_UNIX"),
+        env!("NHEVIO_BUILD_SOURCE_STATE"),
         env!("NHEVIO_BUILD_TARGET"),
         env!("NHEVIO_BUILD_PROFILE"),
         env!("NHEVIO_BUILD_FEATURES"),
@@ -908,6 +970,12 @@ fn cpu_model() -> Option<String> {
 struct Counters {
     private_bytes: Option<u64>,
     working_set_bytes: Option<u64>,
+    private_working_set_bytes: Option<u64>,
+    peak_working_set_bytes: Option<u64>,
+    #[serde(skip)]
+    system_commit_bytes: Option<u64>,
+    #[serde(skip)]
+    system_commit_limit_bytes: Option<u64>,
     handle_count: Option<u32>,
     cpu_100ns: Option<u64>,
     page_fault_count: Option<u32>,
@@ -940,7 +1008,10 @@ fn process_counters() -> Counters {
     use windows_sys::Win32::{
         Foundation::FILETIME,
         System::{
-            ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
+            ProcessStatus::{
+                K32GetPerformanceInfo, K32GetProcessMemoryInfo, PERFORMANCE_INFORMATION,
+                PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2,
+            },
             Threading::{
                 GetCurrentProcess, GetProcessHandleCount, GetProcessIoCounters, GetProcessTimes,
                 IO_COUNTERS,
@@ -950,6 +1021,15 @@ fn process_counters() -> Counters {
     let mut counters = Counters::default();
     let mut memory = PROCESS_MEMORY_COUNTERS_EX {
         cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+        ..Default::default()
+    };
+    let mut memory_ex2 = PROCESS_MEMORY_COUNTERS_EX2 {
+        cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
+        PrivateWorkingSetSize: usize::MAX,
+        ..Default::default()
+    };
+    let mut system = PERFORMANCE_INFORMATION {
+        cb: size_of::<PERFORMANCE_INFORMATION>() as u32,
         ..Default::default()
     };
     let mut handles = 0;
@@ -962,6 +1042,18 @@ fn process_counters() -> Counters {
         let process = GetCurrentProcess();
         if K32GetProcessMemoryInfo(
             process,
+            (&mut memory_ex2 as *mut PROCESS_MEMORY_COUNTERS_EX2).cast(),
+            memory_ex2.cb,
+        ) != 0
+        {
+            counters.private_bytes = Some(memory_ex2.PrivateUsage as u64);
+            counters.working_set_bytes = Some(memory_ex2.WorkingSetSize as u64);
+            counters.private_working_set_bytes = (memory_ex2.PrivateWorkingSetSize != usize::MAX)
+                .then_some(memory_ex2.PrivateWorkingSetSize as u64);
+            counters.peak_working_set_bytes = Some(memory_ex2.PeakWorkingSetSize as u64);
+            counters.page_fault_count = Some(memory_ex2.PageFaultCount);
+        } else if K32GetProcessMemoryInfo(
+            process,
             (&mut memory as *mut PROCESS_MEMORY_COUNTERS_EX).cast(),
             memory.cb,
         ) != 0
@@ -969,6 +1061,13 @@ fn process_counters() -> Counters {
             counters.private_bytes = Some(memory.PrivateUsage as u64);
             counters.working_set_bytes = Some(memory.WorkingSetSize as u64);
             counters.page_fault_count = Some(memory.PageFaultCount);
+            counters.peak_working_set_bytes = Some(memory.PeakWorkingSetSize as u64);
+        }
+        if K32GetPerformanceInfo(&mut system, system.cb) != 0 {
+            counters.system_commit_bytes =
+                (system.CommitTotal as u64).checked_mul(system.PageSize as u64);
+            counters.system_commit_limit_bytes =
+                (system.CommitLimit as u64).checked_mul(system.PageSize as u64);
         }
         if GetProcessHandleCount(process, &mut handles) != 0 {
             counters.handle_count = Some(handles);

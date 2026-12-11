@@ -2196,6 +2196,7 @@ fn write_threads_snapshot(writer: impl std::io::Write, threads: &[Thread]) -> se
 /// (never touching a shared `threads_cache.json` across accounts).
 pub fn save_threads_cache_for(uin: &str, threads: &[Thread]) {
     use std::io::Write;
+    use crate::lifecycle_diagnostics::{Operation, Span};
     let account = crate::account_manager::is_safe_uin(uin);
     let path = if account {
         let _ = std::fs::create_dir_all("accounts");
@@ -2203,12 +2204,14 @@ pub fn save_threads_cache_for(uin: &str, threads: &[Thread]) {
     } else {
         std::path::PathBuf::from("threads_cache.json")
     };
+    let span = Span::begin(Operation::ThreadCacheWrite, None);
     let written = crate::data_dir::write_private_atomic_with(&path, |file| {
         let mut writer = std::io::BufWriter::with_capacity(32 * 1024, file);
         write_threads_snapshot(&mut writer, threads)?;
         writer.flush()?;
         Ok(())
     });
+    span.finish(written.is_ok(), Some(threads.len() as u64));
     if account && written.is_ok() {
         let _ = std::fs::remove_file("threads_cache.json");
     }

@@ -3,6 +3,7 @@
 ## Nhevio 0.1.7-rc.6
 
 - Nhật ký runtime cục bộ bật mặc định, có build provenance, các mốc GUI, SQLite, mạng, Wasmtime và cleanup.
+- Thêm pha tải/giải mã/persist của Sync V2, bộ đếm cache texture và Private Working Set khi API Windows hỗ trợ.
 - CI tạo ZIP daily và ZIP Developer TestKit riêng. ZIP daily giữ launcher, runtime app-local, ghi công và manifest.
 
 ## Nhevio 0.1.7-rc.5

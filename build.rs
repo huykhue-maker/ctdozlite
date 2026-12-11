@@ -28,6 +28,8 @@ fn runtime_build_metadata() {
         result.status.success().then_some(())?;
         Some(String::from_utf8(result.stdout).ok()?.trim().to_owned())
     }
+    println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-changed=docs/runtime-ai-instructions.md");
     for key in ["SOURCE_DATE_EPOCH", "GITHUB_REF_NAME", "GITHUB_SHA"] {
         println!("cargo:rerun-if-env-changed={key}");
     }
@@ -54,6 +56,14 @@ fn runtime_build_metadata() {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
     });
+    let state = output("git", &["status", "--porcelain", "--untracked-files=no"]).map(|status| {
+        if status.is_empty() {
+            "clean"
+        } else {
+            "modified"
+        }
+        .to_owned()
+    });
     let mut features: Vec<_> = std::env::vars()
         .filter_map(|(key, _)| {
             key.strip_prefix("CARGO_FEATURE_")
@@ -76,6 +86,7 @@ fn runtime_build_metadata() {
     for (key, value) in [
         ("NHEVIO_BUILD_SHA", sha),
         ("NHEVIO_BUILD_BRANCH", branch),
+        ("NHEVIO_BUILD_SOURCE_STATE", state),
         ("NHEVIO_BUILD_UNIX", timestamp.map(|n| n.to_string())),
         ("NHEVIO_BUILD_TARGET", std::env::var("TARGET").ok()),
         ("NHEVIO_BUILD_PROFILE", std::env::var("PROFILE").ok()),

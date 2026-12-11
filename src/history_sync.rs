@@ -3155,114 +3155,153 @@ pub(crate) async fn import_sync_v2_messages_inner(
     sync_id: Option<&str>,
     is_last: bool,
 ) -> Result<usize> {
+    use crate::lifecycle_diagnostics::{Operation, Span};
+    let batch = Span::begin(Operation::SyncV2Batch, None);
+    let result = import_sync_v2_message_phases(s, url, sync_id, is_last, batch.id()).await;
+    batch.finish(result.is_ok(), result.as_ref().ok().map(|&count| count as u64));
+    result
+}
+
+#[cfg(feature = "history-sync-v2")]
+async fn import_sync_v2_message_phases(
+    s: &Session,
+    url: &str,
+    sync_id: Option<&str>,
+    is_last: bool,
+    parent: Option<u64>,
+) -> Result<usize> {
     let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
     let sek = s.zpw_sek.clone().unwrap_or_default();
     let cookie_hdr = format!("zpw_sek={sek}; zpw_uin={uin}");
 
-    let resp = s
-        .http
-        .get(url)
-        .header("Cookie", cookie_hdr)
-        .header("User-Agent", "ZaloPC-win32-26.11.12")
-        .send()
-        .await?;
+    use crate::lifecycle_diagnostics::{Operation, Span};
+    let network = Span::begin(Operation::SyncV2Download, parent);
+    let downloaded = async {
+        let resp = s
+            .http
+            .get(url)
+            .header("Cookie", cookie_hdr)
+            .header("User-Agent", "ZaloPC-win32-26.11.12")
+            .send()
+            .await?;
 
-    if !resp.status().is_success() {
-        anyhow::bail!("failed to download v2 messages: HTTP {}", resp.status());
-    }
-
-    let bytes = resp.bytes().await?;
-    // wasmtime host (không cần Node.js). Multi-chunk: decrypt + unpack từng
-    // chunk, nối protobuf bytes lại (đúng luồng HistoryCodec mẫu).
-    let host = crate::zproto_host::ZprotoHost::load()?;
-    let session_record = current_v2_session()?;
-    let frames = crate::zproto_host::split_frames(&bytes)?;
-    if frames.is_empty() {
-        anyhow::bail!("gói sync rỗng (không có frame nào)");
-    }
-    let mut parts: Vec<u8> = Vec::new();
-    for chunk in frames {
-        let res = host.decrypt_message(&chunk, &session_record)?;
-        if res.plaintext.is_empty() {
-            anyhow::bail!("giải mã sync trả về rỗng (payload lỗi)");
+        if !resp.status().is_success() {
+            anyhow::bail!("failed to download v2 messages: HTTP {}", resp.status());
         }
-        let remaining = MAX_SYNC_PAYLOAD_DECOMPRESSED_BYTES.saturating_sub(parts.len());
-        let unpacked = try_decompress_sync_payload_with_limit(&res.plaintext, remaining)
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        if parts.len().saturating_add(unpacked.len()) > MAX_SYNC_PAYLOAD_DECOMPRESSED_BYTES {
-            anyhow::bail!(
-                "tổng dung lượng payload sync vượt quá giới hạn ({} bytes)",
-                MAX_SYNC_PAYLOAD_DECOMPRESSED_BYTES
-            );
+
+        Ok::<_, anyhow::Error>(resp.bytes().await?)
+    }.await;
+    network.finish(downloaded.is_ok(), downloaded.as_ref().ok().map(|bytes| bytes.len() as u64));
+    let bytes = downloaded?;
+
+    let decode = Span::begin(Operation::SyncV2Decode, parent);
+    let decoded = (|| {
+        // wasmtime host (không cần Node.js). Multi-chunk: decrypt + unpack từng
+        // chunk, nối protobuf bytes lại (đúng luồng HistoryCodec mẫu).
+        let host = crate::zproto_host::ZprotoHost::load()?;
+        let session_record = current_v2_session()?;
+        let frames = crate::zproto_host::split_frames(&bytes)?;
+        if frames.is_empty() {
+            anyhow::bail!("gói sync rỗng (không có frame nào)");
         }
-        parts.extend_from_slice(&unpacked);
-    }
-    let decrypted_bytes = parts;
-    let decompressed =
-        try_decompress_sync_payload_with_limit(&decrypted_bytes, MAX_SYNC_PAYLOAD_DECOMPRESSED_BYTES)
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut parts: Vec<u8> = Vec::new();
+        for chunk in frames {
+            let res = host.decrypt_message(&chunk, &session_record)?;
+            if res.plaintext.is_empty() {
+                anyhow::bail!("giải mã sync trả về rỗng (payload lỗi)");
+            }
+            let remaining = MAX_SYNC_PAYLOAD_DECOMPRESSED_BYTES.saturating_sub(parts.len());
+            let unpacked = try_decompress_sync_payload_with_limit(&res.plaintext, remaining)
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            if parts.len().saturating_add(unpacked.len()) > MAX_SYNC_PAYLOAD_DECOMPRESSED_BYTES {
+                anyhow::bail!(
+                    "tổng dung lượng payload sync vượt quá giới hạn ({} bytes)",
+                    MAX_SYNC_PAYLOAD_DECOMPRESSED_BYTES
+                );
+            }
+            parts.extend_from_slice(&unpacked);
+        }
+        let decrypted_bytes = parts;
+        let decompressed =
+            try_decompress_sync_payload_with_limit(&decrypted_bytes, MAX_SYNC_PAYLOAD_DECOMPRESSED_BYTES)
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
 
-    let partitions = parse_sync_chunk(&decompressed).ok_or_else(|| {
-        anyhow::anyhow!(
-            "payload sync hỏng ({} bytes sau giải mã, parse thất bại)",
-            decompressed.len()
-        )
-    })?;
-    let db_path = crate::store::db_path_for_account(&uin);
-    let mut store = crate::store::MessageStore::open(&db_path)?;
-    let my_name = s.login.as_ref().map(|l| l.display_name.clone()).unwrap_or_else(|| "Tôi".into());
-    let mut cached_threads = crate::chat::load_threads_cache_for(&uin);
+        parse_sync_chunk(&decompressed).ok_or_else(|| {
+            anyhow::anyhow!(
+                "payload sync hỏng ({} bytes sau giải mã, parse thất bại)",
+                decompressed.len()
+            )
+            })
+    })();
+    decode.finish(decoded.is_ok(), decoded.as_ref().ok().map(|parts| parts.len() as u64));
+    let partitions = decoded?;
 
-    let mut imported = 0;
-    for part in partitions {
-        let (mut thread_id, is_group_hint) = map_sync_v2_partition_id(&part.id);
-        let thread_known = cached_threads.iter().any(|t| t.id == thread_id);
-        if !thread_known && is_group_hint != Some(true) {
-            if let Some(peer_uid) = part.messages.iter().find_map(|m| {
-                let sid = m.sender_id.trim();
-                (!sid.is_empty() && sid != uin && sid.bytes().all(|b| b.is_ascii_digit()))
-                    .then(|| sid.to_string())
-            }) {
-                thread_id = peer_uid;
+    let persist = Span::begin(Operation::SyncV2TransformPersist, parent);
+    let persisted = (|| {
+        let db_path = crate::store::db_path_for_account(&uin);
+        let mut store = crate::store::MessageStore::open(&db_path)?;
+        let my_name = s.login.as_ref().map(|l| l.display_name.clone()).unwrap_or_else(|| "Tôi".into());
+        let mut cached_threads = crate::chat::load_threads_cache_for(&uin);
+
+        let mut imported = 0;
+        let mut had_write_errors = false;
+        for part in partitions {
+            let (mut thread_id, is_group_hint) = map_sync_v2_partition_id(&part.id);
+            let thread_known = cached_threads.iter().any(|t| t.id == thread_id);
+            if !thread_known && is_group_hint != Some(true) {
+                if let Some(peer_uid) = part.messages.iter().find_map(|m| {
+                    let sid = m.sender_id.trim();
+                    (!sid.is_empty() && sid != uin && sid.bytes().all(|b| b.is_ascii_digit()))
+                        .then(|| sid.to_string())
+                }) {
+                    thread_id = peer_uid;
+                }
+            }
+            if !thread_id.is_empty() && !cached_threads.iter().any(|t| t.id == thread_id) {
+                let short: String = thread_id.chars().take(8).collect();
+                cached_threads.push(Thread {
+                    id: thread_id.clone(),
+                    name: format!("Hội thoại {short}"),
+                    is_group: is_group_hint.unwrap_or(false),
+                    ..Default::default()
+                });
+            }
+            let peer_thread_name = cached_threads
+                .iter()
+                .find(|t| t.id == thread_id && !t.is_group)
+                .map(|t| t.name.clone())
+                .unwrap_or_default();
+            let mut decoded_batch: Vec<(crate::store::StoredMessage, u64)> =
+                Vec::with_capacity(part.messages.len());
+            for m in part.messages {
+                let cli_id = m.client_id;
+                let sm = decode_sync_v2_proto_message(
+                    m,
+                    &thread_id,
+                    &uin,
+                    &my_name,
+                    &peer_thread_name,
+                );
+                decoded_batch.push((sm, cli_id));
+            }
+            let cached_ref = cached_threads.iter().find(|t| t.id == thread_id);
+            backfill_sync_v2_partition_quotes(&mut decoded_batch, cached_ref);
+            for (sm, _) in decoded_batch {
+                match store.upsert_message(&sm) {
+                    Ok(true) => imported += 1,
+                    Ok(false) => {}
+                    Err(_) => had_write_errors = true,
+                }
             }
         }
-        if !thread_id.is_empty() && !cached_threads.iter().any(|t| t.id == thread_id) {
-            let short: String = thread_id.chars().take(8).collect();
-            cached_threads.push(Thread {
-                id: thread_id.clone(),
-                name: format!("Hội thoại {short}"),
-                is_group: is_group_hint.unwrap_or(false),
-                ..Default::default()
-            });
-        }
-        let peer_thread_name = cached_threads
-            .iter()
-            .find(|t| t.id == thread_id && !t.is_group)
-            .map(|t| t.name.clone())
-            .unwrap_or_default();
-        let mut decoded_batch: Vec<(crate::store::StoredMessage, u64)> =
-            Vec::with_capacity(part.messages.len());
-        for m in part.messages {
-            let cli_id = m.client_id;
-            let sm = decode_sync_v2_proto_message(
-                m,
-                &thread_id,
-                &uin,
-                &my_name,
-                &peer_thread_name,
-            );
-            decoded_batch.push((sm, cli_id));
-        }
-        let cached_ref = cached_threads.iter().find(|t| t.id == thread_id);
-        backfill_sync_v2_partition_quotes(&mut decoded_batch, cached_ref);
-        for (sm, _) in decoded_batch {
-            if store.upsert_message(&sm).unwrap_or(false) {
-                imported += 1;
-            }
-        }
-    }
 
-    let _ = store.hydrate_threads(&mut cached_threads, 50);
+        Ok::<_, anyhow::Error>((store, cached_threads, imported, had_write_errors))
+    })();
+    persist.finish(persisted.as_ref().is_ok_and(|item| !item.3), persisted.as_ref().ok().map(|item| item.2 as u64));
+    let (store, mut cached_threads, imported, _) = persisted?;
+    let hydrate = Span::begin(Operation::SyncV2Hydrate, parent);
+    let hydrated = store.hydrate_threads(&mut cached_threads, 50);
+    hydrate.finish(hydrated.is_ok(), Some(cached_threads.len() as u64));
     crate::chat::save_threads_cache_for(&uin, &cached_threads);
 
     // Không xoá `SYNC_V2_SESSIONS` ngay tại `is_last == true` vì các gói upload
