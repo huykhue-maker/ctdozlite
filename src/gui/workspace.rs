@@ -465,6 +465,7 @@ impl ZaloGuiApp {
                             Color32::WHITE,
                         );
                     }
+                    paint_control_focus(ui, &nav1_resp, pal);
                     if nav1_resp
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text("Tin nhắn")
@@ -514,6 +515,7 @@ impl ZaloGuiApp {
                             pal.text_secondary
                         },
                     );
+                    paint_control_focus(ui, &nav2_resp, pal);
                     if nav2_resp
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text(format!("Danh bạ ({direct_cnt} bạn bè · {group_cnt} nhóm)"))
@@ -557,6 +559,7 @@ impl ZaloGuiApp {
                             pal.text_secondary
                         },
                     );
+                    paint_control_focus(ui, &nav3_resp, pal);
                     if nav3_resp
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text("Cloud của tôi")
@@ -616,6 +619,7 @@ impl ZaloGuiApp {
                             pal.text_secondary
                         },
                     );
+                    paint_control_focus(ui, &nav4_resp, pal);
                     if nav4_resp
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text("Tường nhà / Nhật ký bạn bè")
@@ -935,7 +939,11 @@ impl ZaloGuiApp {
                                             .id(Id::new("sidebar_search_input"))
                                             .frame(false)
                                             .clip_text(true)
-                                            .hint_text("Tìm hội thoại")
+                                            .hint_text(if edit_rect.width() < 108.0 {
+                                                "Tìm kiếm"
+                                            } else {
+                                                "Tìm hội thoại"
+                                            })
                                             .desired_width(edit_rect.width()),
                                     )
                                     .on_hover_text(
@@ -1532,7 +1540,7 @@ impl ZaloGuiApp {
                                     let btn = egui::Button::new(
                                         RichText::new("Tìm SĐT")
                                             .size(11.5)
-                                            .color(Color32::WHITE)
+                                            .color(pal.primary_fg)
                                             .strong(),
                                     )
                                     .fill(pal.primary)
@@ -2201,7 +2209,7 @@ impl ZaloGuiApp {
                                         egui::Align2::CENTER_CENTER,
                                         badge_txt,
                                         FontId::proportional(10.2),
-                                        Color32::WHITE,
+                                        pal.primary_fg,
                                     );
                                 }
                                 // Separate reaction indicator (Zalo PC style).
@@ -3442,7 +3450,7 @@ impl ZaloGuiApp {
                                                     egui::Button::new(
                                                         RichText::new("Lưu")
                                                             .size(11.0)
-                                                            .color(Color32::WHITE),
+                                                            .color(pal.primary_fg),
                                                     )
                                                     .fill(pal.primary)
                                                     .rounding(Rounding::same(6.0)),
@@ -8660,10 +8668,9 @@ impl ZaloGuiApp {
                                 ui.horizontal(|ui| {
                                     ui.label(
                                         RichText::new(format!(
-                                            "{} {} / {} tệp đính kèm — nhập chú thích rồi nhấn Enter để gửi",
+                                            "{} {} tệp chờ gửi",
                                             lucide::PAPERCLIP,
-                                            self.pending_attachments.len(),
-                                            super::attachments::MAX_PENDING_ATTACHMENTS
+                                            self.pending_attachments.len()
                                         ))
                                         .size(12.0)
                                         .color(pal.primary)
@@ -8830,7 +8837,7 @@ impl ZaloGuiApp {
                         }
                     }
 
-                    // 4. Bottom Message Composer Bar — Zalo PC 2-row style (Toolbar strip + Full-width Input & Send)
+                    // Keep frequently used attachments above the message input and send action.
                     let comp_outer_w = ui.available_width();
                     let composer_frame = egui::Frame::none()
                         .fill(pal.bg_sidebar)
@@ -9516,12 +9523,15 @@ impl ZaloGuiApp {
                                                     if send_resp.secondary_clicked() {
                                                         self.schedule_modal_open = true;
                                                     }
+                                                    send_resp.widget_info(|| {
+                                                        egui::WidgetInfo::labeled(egui::WidgetType::Button, can_send, "Gửi tin nhắn")
+                                                    });
                                                     let (send_bg, send_fg) = if !can_send {
                                                         (pal.bg_hover, pal.text_muted)
                                                     } else if send_resp.hovered() {
-                                                        (pal.primary_hover, Color32::WHITE)
+                                                        (pal.primary_hover, pal.primary_fg)
                                                     } else {
-                                                        (pal.primary, Color32::WHITE)
+                                                        (pal.primary, pal.primary_fg)
                                                     };
                                                     ui.painter().rect_filled(
                                                         send_rect,
@@ -9556,6 +9566,7 @@ impl ZaloGuiApp {
                                                             send_fg,
                                                         );
                                                     }
+                                                    paint_control_focus(ui, &send_resp, pal);
                                                     send_clicked = send_resp
                                                         .on_hover_cursor(if can_send {
                                                             CursorIcon::PointingHand

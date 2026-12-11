@@ -1063,7 +1063,7 @@ impl ZaloGuiApp {
                                             ui.label(
                                                 RichText::new(format!("{unread_cnt} chưa đọc"))
                                                     .size(10.5)
-                                                    .color(Color32::WHITE)
+                                                    .color(pal.primary_fg)
                                                     .strong(),
                                             );
                                         });
@@ -1887,7 +1887,8 @@ impl ZaloGuiApp {
         let win_h = (screen.height() * 0.88)
             .min(screen.height() - 16.0)
             .clamp(260.0, 600.0);
-        let sidebar_w = if win_w < 560.0 { 148.0 } else { 200.0 };
+        let compact_tabs = cfg!(feature = "lite") && win_w < 500.0;
+        let sidebar_w = if compact_tabs { 44.0 } else if win_w < 560.0 { 148.0 } else { 200.0 };
         let content_pad_x = if win_w < 560.0 { 12.0 } else { 24.0 };
         let modal_rect = Rect::from_center_size(screen.center(), Vec2::new(win_w, win_h));
 
@@ -1954,12 +1955,6 @@ impl ZaloGuiApp {
                     .fill(pal.bg_chat_canvas)
                     .stroke(Stroke::new(1.2_f32, pal.border))
                     .rounding(Rounding::same(12.0))
-                    .shadow(egui::epaint::Shadow {
-                        offset: Vec2::new(0.0, 14.0),
-                        blur: 40.0,
-                        spread: 6.0,
-                        color: Color32::from_black_alpha(160),
-                    })
                     .inner_margin(Margin::ZERO),
             )
             .show(ctx, |ui| {
@@ -1994,19 +1989,21 @@ impl ZaloGuiApp {
                             ui.set_height(win_h - 32.0);
                             ui.vertical(|ui| {
                                 ui.add_space(4.0);
-                                ui.label(
-                                    RichText::new("Cài đặt")
-                                        .size(17.5)
-                                        .color(pal.text_primary)
-                                        .strong(),
-                                );
-                                ui.add_space(10.0);
+                                if !compact_tabs {
+                                    ui.label(
+                                        RichText::new("Cài đặt")
+                                            .size(17.5)
+                                            .color(pal.text_primary)
+                                            .strong(),
+                                    );
+                                    ui.add_space(10.0);
+                                }
 
                                 egui::ScrollArea::vertical()
                                     .id_salt("settings_sidebar_tabs_scroll")
                                     .auto_shrink([false, false])
                                     .show(ui, |ui| {
-                                        let tab_w = (sidebar_w - 4.0).max(120.0);
+                                        let tab_w = sidebar_w - 4.0;
                                         let tabs = [
                                             (SettingsTab::General, lucide::SETTINGS, "Cài đặt chung"),
                                             (SettingsTab::Account, lucide::USER, "Tài khoản"),
@@ -2034,6 +2031,9 @@ impl ZaloGuiApp {
                                                 Vec2::new(tab_w, 36.0),
                                                 Sense::click(),
                                             );
+                                            resp.widget_info(|| egui::WidgetInfo::selected(
+                                                egui::WidgetType::SelectableLabel, true, is_active, title
+                                            ));
                                             if is_active || resp.hovered() {
                                                 ui.painter().rect_filled(
                                                     rect,
@@ -2045,7 +2045,9 @@ impl ZaloGuiApp {
                                                     },
                                                 );
                                             }
-                                            let icon_pt = Pos2::new(rect.left() + 14.0, rect.center().y);
+                                            let icon_pt = if compact_tabs { rect.center() } else {
+                                                Pos2::new(rect.left() + 14.0, rect.center().y)
+                                            };
                                             draw_lucide_icon(
                                                 ui.painter(),
                                                 icon_pt,
@@ -2053,21 +2055,21 @@ impl ZaloGuiApp {
                                                 14.5,
                                                 text_col,
                                             );
-                                            let text_pt = Pos2::new(rect.left() + 34.0, rect.center().y);
-                                            ui.painter().text(
-                                                text_pt,
-                                                egui::Align2::LEFT_CENTER,
-                                                title,
-                                                FontId::proportional(13.0),
-                                                if is_active {
-                                                    pal.text_primary
-                                                } else {
-                                                    text_col
-                                                },
-                                            );
+                                            if !compact_tabs {
+                                                let text_pt = Pos2::new(rect.left() + 34.0, rect.center().y);
+                                                ui.painter().text(
+                                                    text_pt,
+                                                    egui::Align2::LEFT_CENTER,
+                                                    title,
+                                                    FontId::proportional(13.0),
+                                                    if is_active { pal.text_primary } else { text_col },
+                                                );
+                                            }
+                                            paint_control_focus(ui, &resp, pal);
 
                                             if resp
                                                 .on_hover_cursor(CursorIcon::PointingHand)
+                                                .on_hover_text(title)
                                                 .clicked()
                                             {
                                                 self.settings_tab = tab;
@@ -2085,6 +2087,7 @@ impl ZaloGuiApp {
                                             Vec2::new(tab_w, 36.0),
                                             Sense::click(),
                                         );
+                                        lo_resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Đăng xuất"));
                                         if lo_resp.hovered() {
                                             ui.painter().rect_filled(
                                                 lo_rect,
@@ -2092,7 +2095,9 @@ impl ZaloGuiApp {
                                                 pal.soft_tint(pal.danger),
                                             );
                                         }
-                                        let lo_icon_pt = Pos2::new(lo_rect.left() + 14.0, lo_rect.center().y);
+                                        let lo_icon_pt = if compact_tabs { lo_rect.center() } else {
+                                            Pos2::new(lo_rect.left() + 14.0, lo_rect.center().y)
+                                        };
                                         draw_lucide_icon(
                                             ui.painter(),
                                             lo_icon_pt,
@@ -2100,14 +2105,17 @@ impl ZaloGuiApp {
                                             14.5,
                                             pal.danger,
                                         );
-                                        let lo_text_pt = Pos2::new(lo_rect.left() + 34.0, lo_rect.center().y);
-                                        ui.painter().text(
-                                            lo_text_pt,
-                                            egui::Align2::LEFT_CENTER,
-                                            "Đăng xuất",
-                                            FontId::proportional(13.0),
-                                            pal.danger,
-                                        );
+                                        if !compact_tabs {
+                                            let lo_text_pt = Pos2::new(lo_rect.left() + 34.0, lo_rect.center().y);
+                                            ui.painter().text(
+                                                lo_text_pt,
+                                                egui::Align2::LEFT_CENTER,
+                                                "Đăng xuất",
+                                                FontId::proportional(13.0),
+                                                pal.danger,
+                                            );
+                                        }
+                                        paint_control_focus(ui, &lo_resp, pal);
                                         if lo_resp
                                             .on_hover_cursor(CursorIcon::PointingHand)
                                             .on_hover_text("Đăng xuất khỏi tài khoản Zalo hiện tại")
@@ -3683,130 +3691,51 @@ impl ZaloGuiApp {
                                                                     } else {
                                                                         pal.border
                                                                     };
+                                                                    let light = ThemePalette::light();
+                                                                    let dark = ThemePalette::dark();
+                                                                    let preview = if is_dark_val { &dark } else { &light };
+                                                                    let painter = ui.painter().with_clip_rect(card_r);
+                                                                    painter.rect_filled(card_r, Rounding::same(8.0), preview.bg_chat_canvas);
                                                                     if mode_key == "system" {
-                                                                        let left_half =
-                                                                            Rect::from_min_max(
-                                                                                card_r.min,
-                                                                                Pos2::new(
-                                                                                    card_r.center().x,
-                                                                                    card_r.max.y,
-                                                                                ),
-                                                                            );
-                                                                        let right_half =
-                                                                            Rect::from_min_max(
-                                                                                Pos2::new(
-                                                                                    card_r.center().x,
-                                                                                    card_r.min.y,
-                                                                                ),
-                                                                                card_r.max,
-                                                                            );
-                                                                        ui.painter().rect_filled(
-                                                                            left_half,
-                                                                            Rounding {
-                                                                                nw: 8.0,
-                                                                                sw: 8.0,
-                                                                                ne: 0.0,
-                                                                                se: 0.0,
-                                                                            },
-                                                                            Color32::from_rgb(
-                                                                                229, 241, 255,
-                                                                            ),
+                                                                        let left_half = Rect::from_min_max(
+                                                                            card_r.min,
+                                                                            Pos2::new(card_r.center().x, card_r.bottom()),
                                                                         );
-                                                                        ui.painter().rect_filled(
-                                                                            right_half,
-                                                                            Rounding {
-                                                                                nw: 0.0,
-                                                                                sw: 0.0,
-                                                                                ne: 8.0,
-                                                                                se: 8.0,
-                                                                            },
-                                                                            Color32::from_rgb(
-                                                                                29, 32, 37,
-                                                                            ),
-                                                                        );
-                                                                    } else {
-                                                                        ui.painter().rect_filled(
-                                                                            card_r,
-                                                                            Rounding::same(8.0),
-                                                                            if is_dark_val {
-                                                                                Color32::from_rgb(
-                                                                                    29, 32, 37,
-                                                                                )
-                                                                            } else {
-                                                                                Color32::from_rgb(
-                                                                                    255, 255, 255,
-                                                                                )
-                                                                            },
-                                                                        );
+                                                                        painter.rect_filled(left_half, Rounding::same(8.0), light.bg_chat_canvas);
                                                                     }
-                                                                    ui.painter().rect_stroke(
+                                                                    painter.circle_filled(
+                                                                        card_r.min + Vec2::new(16.0, 22.0),
+                                                                        5.0,
+                                                                        if mode_key == "system" { light.primary } else { preview.primary },
+                                                                    );
+                                                                    painter.rect_filled(
+                                                                        Rect::from_min_size(
+                                                                            card_r.min + Vec2::new(26.0, 15.0),
+                                                                            Vec2::new((col_w - 37.0).min(62.0), 19.0),
+                                                                        ),
+                                                                        Rounding::same(4.0),
+                                                                        preview.bubble_in_bg,
+                                                                    );
+                                                                    painter.rect_filled(
+                                                                        Rect::from_min_size(
+                                                                            card_r.right_bottom() - Vec2::new(54.0, 27.0),
+                                                                            Vec2::new(43.0, 16.0),
+                                                                        ),
+                                                                        Rounding::same(4.0),
+                                                                        preview.primary,
+                                                                    );
+                                                                    painter.rect_stroke(
                                                                         card_r,
                                                                         Rounding::same(8.0),
-                                                                        Stroke::new(
-                                                                            if selected {
-                                                                                2.0_f32
-                                                                            } else {
-                                                                                1.0_f32
-                                                                            },
-                                                                            stroke_col,
-                                                                        ),
+                                                                        Stroke::new(if selected { 2.0 } else { 1.0 }, stroke_col),
                                                                     );
-                                                                    ui.painter().circle_filled(
-                                                                        Pos2::new(
-                                                                            card_r.left() + 18.0,
-                                                                            card_r.top() + 22.0,
-                                                                        ),
-                                                                        5.5,
-                                                                        Color32::from_rgb(
-                                                                            0, 104, 255,
-                                                                        ),
-                                                                    );
-                                                                    let mock_in = Rect::from_min_size(
-                                                                        Pos2::new(
-                                                                            card_r.left() + 30.0,
-                                                                            card_r.top() + 15.0,
-                                                                        ),
-                                                                        Vec2::new(62.0, 22.0),
-                                                                    );
-                                                                    ui.painter().rect_filled(
-                                                                        mock_in,
-                                                                        Rounding::same(4.0),
-                                                                        if is_dark_val
-                                                                            && mode_key != "light"
-                                                                        {
-                                                                            Color32::from_rgb(
-                                                                                40, 45, 51,
-                                                                            )
-                                                                        } else {
-                                                                            Color32::WHITE
-                                                                        },
-                                                                    );
-                                                                    let mock_out =
-                                                                        Rect::from_min_size(
-                                                                            Pos2::new(
-                                                                                card_r.right() - 56.0,
-                                                                                card_r.bottom() - 28.0,
-                                                                            ),
-                                                                            Vec2::new(44.0, 18.0),
-                                                                        );
-                                                                    ui.painter().rect_filled(
-                                                                        mock_out,
-                                                                        Rounding::same(4.0),
-                                                                        Color32::from_rgb(
-                                                                            0, 104, 255,
-                                                                        ),
-                                                                    );
-
+                                                                    c_resp.widget_info(|| egui::WidgetInfo::selected(
+                                                                        egui::WidgetType::SelectableLabel, true, selected, label
+                                                                    ));
+                                                                    paint_control_focus(ui, &c_resp, pal);
                                                                     ui.add_space(6.0);
-                                                                    let r_clicked =
-                                                                        ui.radio(selected, label).clicked();
-                                                                    if c_resp
-                                                                        .on_hover_cursor(
-                                                                            CursorIcon::PointingHand,
-                                                                        )
-                                                                        .clicked()
-                                                                        || r_clicked
-                                                                    {
+                                                                    ui.label(label);
+                                                                    if c_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                                                                         self.settings.theme_mode =
                                                                             mode_key.into();
                                                                         self.dark_mode =
@@ -3831,13 +3760,24 @@ impl ZaloGuiApp {
                                                 let mut font_changed = false;
                                                 let mut scale_changed = false;
 
-                                                ui.horizontal(|ui| {
+                                                let stacked_font = card_w < 370.0;
+                                                let font_layout = if stacked_font {
+                                                    Layout::top_down(Align::Min)
+                                                } else {
+                                                    Layout::left_to_right(Align::Center)
+                                                };
+                                                ui.with_layout(font_layout, |ui| {
                                                     ui.vertical(|ui| {
-                                                        ui.set_max_width((card_w - 206.0).max(140.0));
+                                                        ui.set_max_width(if stacked_font { card_w } else { card_w - 206.0 });
                                                         ui.label(RichText::new("Phông chữ hiển thị").color(pal.text_primary).size(13.2).strong());
                                                         ui.label(RichText::new("Tối ưu hóa hiển thị đầy đủ ký tự tiếng Việt").color(pal.text_secondary).size(11.5));
                                                     });
-                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                    let combo_layout = if stacked_font {
+                                                        Layout::left_to_right(Align::Center)
+                                                    } else {
+                                                        Layout::right_to_left(Align::Center)
+                                                    };
+                                                    ui.with_layout(combo_layout, |ui| {
                                                         let current_label = match self.settings.font_family.as_str() {
                                                             "segoe_ui" | "segoe" => "Segoe UI",
                                                             "arial" => "Arial",
@@ -7275,11 +7215,11 @@ impl ZaloGuiApp {
             520.0
         };
         let win_title = if call.is_group {
-            format!("Họp nhóm Zavi — {}", call.partner_name)
+            format!("Cuộc gọi nhóm — {}", call.partner_name)
         } else if call.is_video {
-            format!("Zalo Video Call — {}", call.partner_name)
+            format!("Cuộc gọi video — {}", call.partner_name)
         } else {
-            format!("Zalo Voice Call — {}", call.partner_name)
+            format!("Cuộc gọi thoại — {}", call.partner_name)
         };
 
         let call_ava = self
@@ -7471,24 +7411,18 @@ impl ZaloGuiApp {
                             Vec2::new(ref_w, item_h),
                         );
 
-                        let pill_col = if has_err {
-                            pal.danger.linear_multiply(0.18)
-                        } else {
-                            pal.accent_online.linear_multiply(0.16)
-                        };
+                        let pill_col = if has_err { pal.soft_tint(pal.danger) } else { pal.bg_selected };
                         let pill_fg = if has_err {
                             pal.danger_text
-                        } else if pal.is_dark {
-                            Color32::from_rgb(110, 231, 183)
                         } else {
-                            Color32::from_rgb(4, 120, 87)
+                            pal.text_primary
                         };
                         let badge_txt = if call.is_group {
-                            format!("{} Họp Zavi", lucide::VIDEO)
+                            format!("{} Gọi nhóm", lucide::VIDEO)
                         } else if call.is_video {
-                            format!("{} Zalo Video · ZRTP", lucide::VIDEO)
+                            format!("{} Gọi video", lucide::VIDEO)
                         } else {
-                            format!("{} Zalo Voice · ZRTP", lucide::SHIELD_CHECK)
+                            format!("{} Gọi thoại", lucide::PHONE)
                         };
                         ui.painter()
                             .rect_filled(badge_rect, Rounding::same(8.0), pill_col);
@@ -7711,7 +7645,7 @@ impl ZaloGuiApp {
             } else if call.is_incoming_ringing {
                 132.0
             } else {
-                138.0
+                158.0
             };
             egui::TopBottomPanel::bottom("call_vp_bottom_panel")
                 .resizable(false)
@@ -8161,6 +8095,8 @@ impl ZaloGuiApp {
 
                                     let (mic_r, mic_resp) =
                                         ui.allocate_exact_size(Vec2::splat(48.0), Sense::click());
+                                    let mic_label = if call.mic_muted { "Bật micrô" } else { "Tắt micrô" };
+                                    mic_resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, mic_label));
                                     let mic_bg = if call.mic_muted {
                                         pal.warning.linear_multiply(0.28)
                                     } else if mic_resp.hovered() {
@@ -8196,13 +8132,10 @@ impl ZaloGuiApp {
                                             Color32::WHITE
                                         },
                                     );
+                                    paint_control_focus(ui, &mic_resp, pal);
                                     if mic_resp
                                         .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text(if call.mic_muted {
-                                            "Bật Mic"
-                                        } else {
-                                            "Tắt Mic"
-                                        })
+                                        .on_hover_text(mic_label)
                                         .clicked()
                                     {
                                         call.mic_muted = !call.mic_muted;
@@ -8217,6 +8150,9 @@ impl ZaloGuiApp {
                                     // 2) Prominent Circular Red Hangup Button (dead-center of window)
                                     let (end_r, end_resp) =
                                         ui.allocate_exact_size(Vec2::splat(56.0), Sense::click());
+                                    end_resp.widget_info(|| egui::WidgetInfo::labeled(
+                                        egui::WidgetType::Button, true, "Kết thúc cuộc gọi"
+                                    ));
                                     ui.painter().circle_filled(
                                         end_r.center(),
                                         27.0,
@@ -8233,6 +8169,7 @@ impl ZaloGuiApp {
                                         21.0,
                                         Color32::WHITE,
                                     );
+                                    paint_control_focus(ui, &end_resp, pal);
                                     if end_resp
                                         .on_hover_cursor(CursorIcon::PointingHand)
                                         .on_hover_text("Kết thúc cuộc gọi")
@@ -8243,6 +8180,8 @@ impl ZaloGuiApp {
 
                                     let (cam_r, cam_resp) =
                                         ui.allocate_exact_size(Vec2::splat(48.0), Sense::click());
+                                    let cam_label = if call.cam_enabled { "Tắt camera" } else { "Bật camera" };
+                                    cam_resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, cam_label));
                                     let cam_bg = if call.cam_enabled {
                                         pal.primary.linear_multiply(0.32)
                                     } else if cam_resp.hovered() {
@@ -8274,13 +8213,10 @@ impl ZaloGuiApp {
                                         18.5,
                                         Color32::WHITE,
                                     );
+                                    paint_control_focus(ui, &cam_resp, pal);
                                     if cam_resp
                                         .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text(if call.cam_enabled {
-                                            "Tắt Camera"
-                                        } else {
-                                            "Bật Camera"
-                                        })
+                                        .on_hover_text(cam_label)
                                         .clicked()
                                     {
                                         let prev_cam = call.cam_enabled;
@@ -11027,7 +10963,7 @@ impl ZaloGuiApp {
             let [tw, th] = tex.size();
             let tw_f = (tw.max(1)) as f32;
             let th_f = (th.max(1)) as f32;
-            let fit_scale = (max_stage_w / tw_f).min(max_stage_h / th_f).min(1.5);
+            let fit_scale = (max_stage_w / tw_f).min(max_stage_h / th_f).min(1.0);
             (tw_f * fit_scale, th_f * fit_scale, Some((tw, th)))
         } else {
             (340.0_f32.min(max_stage_w), 220.0_f32.min(max_stage_h), None)
@@ -11204,25 +11140,6 @@ impl ZaloGuiApp {
                     }
                 }
 
-                // Floating close button (top-right of the stage), always visible.
-                let close_r = Rect::from_center_size(
-                    Pos2::new(bg_rect.right() - 30.0, bg_rect.top() + 30.0),
-                    Vec2::splat(36.0),
-                );
-                let close_resp = ui
-                    .interact(close_r, Id::new("img_viewer_float_close"), Sense::click())
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text("Đóng (Esc)");
-                painter.circle_filled(
-                    close_r.center(),
-                    18.0,
-                    Color32::from_black_alpha(if close_resp.hovered() { 200 } else { 130 }),
-                );
-                draw_lucide_icon(&painter, close_r.center(), lucide::X, 16.0, Color32::WHITE);
-                if close_resp.clicked() {
-                    should_close = true;
-                }
-
                 if gallery_len > 1 {
                     // Counter pill (top centre).
                     let counter = format!("{} / {}", viewer.gallery_index + 1, gallery_len);
@@ -11374,8 +11291,9 @@ impl ZaloGuiApp {
                             ui.add_space(4.0);
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 1.0;
+                                let compact_toolbar = toolbar_rect.width() < 560.0;
                                 ui.label(
-                                    RichText::new(truncate_chars(clean_title, 44))
+                                    RichText::new(truncate_chars(clean_title, if compact_toolbar { 21 } else { 44 }))
                                         .size(13.0)
                                         .color(pal.text_primary)
                                         .strong(),
@@ -11392,7 +11310,13 @@ impl ZaloGuiApp {
                                         viewer.sender, viewer.time
                                     )
                                 };
-                                ui.label(RichText::new(sub).size(11.0).color(pal.text_muted));
+                                let visible = if compact_toolbar {
+                                    truncate_chars(&viewer.sender, 22)
+                                } else {
+                                    sub.clone()
+                                };
+                                ui.label(RichText::new(visible).size(11.0).color(pal.text_muted))
+                                    .on_hover_text(sub);
                             });
 
                             // Right: Unified Zoom + Actions + Close
@@ -11514,7 +11438,11 @@ impl ZaloGuiApp {
                                     viewer.zoom = (viewer.zoom + 0.25).min(8.0);
                                 }
 
-                                let zoom_pct = format!("{:.0}%", viewer.zoom * 100.0);
+                                let zoom_pct = if (viewer.zoom - 1.0).abs() < 0.01 {
+                                    "Vừa khung".to_owned()
+                                } else {
+                                    format!("{:.0}%", viewer.zoom * 100.0)
+                                };
                                 let zreset_btn = egui::Button::new(
                                     RichText::new(zoom_pct)
                                         .size(11.8)
@@ -11528,7 +11456,7 @@ impl ZaloGuiApp {
                                 if ui
                                     .add(zreset_btn)
                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text("Đặt lại 100% (hoặc nhấp đúp vào ảnh)")
+                                    .on_hover_text("Đặt ảnh vừa khung (hoặc nhấp đúp vào ảnh)")
                                     .clicked()
                                 {
                                     viewer.zoom = 1.0;

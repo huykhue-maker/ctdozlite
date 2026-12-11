@@ -56,6 +56,17 @@ pub(crate) fn contrast_ratio(c1: Color32, c2: Color32) -> f32 {
     (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
 }
 
+/// Show keyboard focus for controls painted directly instead of using a stock button.
+pub(super) fn paint_control_focus(ui: &egui::Ui, response: &egui::Response, pal: &ThemePalette) {
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            response.rect.shrink(1.0),
+            Rounding::same(8.0),
+            Stroke::new(1.5, pal.primary),
+        );
+    }
+}
+
 impl ThemePalette {
     pub(super) fn soft_tint(&self, accent: Color32) -> Color32 {
         accent.gamma_multiply(if self.is_dark { 0.14 } else { 0.08 })

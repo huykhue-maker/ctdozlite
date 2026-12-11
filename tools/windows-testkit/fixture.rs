@@ -526,7 +526,42 @@ fn run() -> Result<()> {
 }
 
 fn main() {
-    if run().is_err() {
+    let result = if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--preview-ui")) {
+        run_preview()
+    } else {
+        run()
+    };
+    if let Err(error) = result {
+        eprintln!("{error:#}");
         std::process::exit(1);
     }
+}
+
+fn run_preview() -> Result<()> {
+    let mut args = std::env::args().skip(2);
+    let directory = std::path::PathBuf::from(args.next().context("preview directory missing")?);
+    ensure!(directory.is_absolute(), "preview directory must be absolute");
+    // A new directory prevents the preview from opening any saved profile.
+    std::fs::create_dir(&directory)?;
+    std::env::set_current_dir(directory)?;
+    let scene = args.next().context("preview scene missing")?;
+    let dark = match args.next().as_deref() {
+        Some("dark") => true,
+        Some("light") => false,
+        _ => bail!("expected light or dark"),
+    };
+    let width = args.next().as_deref().unwrap_or("1080").parse::<u32>()?;
+    let height = args.next().as_deref().unwrap_or("700").parse::<u32>()?;
+    ensure!(args.next().is_none(), "unexpected preview arguments");
+    ensure!((480..=1600).contains(&width) && (360..=1200).contains(&height), "invalid preview size");
+    let title = "Nhevio — Xem trước";
+    let viewport = egui::ViewportBuilder::default()
+        .with_decorations(false)
+        .with_inner_size([width as f32, height as f32]);
+    eframe::run_native(
+        title,
+        eframe::NativeOptions { viewport, ..Default::default() },
+        Box::new(move |cc| Ok(Box::new(zalo_rust::gui::testkit_fixture::preview(cc, &scene, dark)?))),
+    )
+    .map_err(|error| anyhow::anyhow!("preview failed: {error}"))
 }

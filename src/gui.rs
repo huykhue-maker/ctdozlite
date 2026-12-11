@@ -2579,9 +2579,19 @@ fn thread_texts(threads: &[Thread]) -> impl Iterator<Item = &str> {
 impl ZaloGuiApp {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
+        session: Session,
+        dev_mode: bool,
+        initial_threads: Vec<Thread>,
+    ) -> Self {
+        Self::initialize(cc, session, dev_mode, initial_threads, true)
+    }
+
+    fn initialize(
+        cc: &eframe::CreationContext<'_>,
         mut session: Session,
         dev_mode: bool,
         initial_threads: Vec<Thread>,
+        connect: bool,
     ) -> Self {
         let mut loaded_settings = AppSettings::load();
         #[cfg(feature = "lite")]
@@ -3000,6 +3010,10 @@ impl ZaloGuiApp {
         };
         let mut app = app;
         let _ = app.reload_custom_sticker_packs();
+        if !connect {
+            ensure_cjk_font(&cc.egui_ctx, thread_texts(&app.threads));
+            return app;
+        }
 
         // Clean up any leftover `.old` executable from a previous in-place self-update
         if let Ok(exe_path) = std::env::current_exe() {
@@ -7670,7 +7684,130 @@ pub fn listen_for_testkit_control(ctx: egui::Context) {
 /// Offline harness entry points that reuse the production chat text renderer.
 #[cfg(feature = "testkit-fixtures")]
 pub mod testkit_fixture {
+    use super::{ActiveCallOverlay, ChatMessage, ImageViewerModal, SettingsTab, Thread, ZaloGuiApp};
     use eframe::egui;
+
+    /// Render production widgets in an isolated preview, without starting the session worker.
+    pub fn preview(
+        cc: &eframe::CreationContext<'_>,
+        scene: &str,
+        dark: bool,
+    ) -> anyhow::Result<ZaloGuiApp> {
+        let names = ["Hương Trần", "Nhóm thiết kế", "Bảo Nguyễn", "Nhóm cuối tuần"];
+        let sample = [
+            "Chào bạn! Mình gửi lại bản phác thảo để cùng xem chiều nay nhé.",
+            "Được nhé. Mình sẽ xem trên cả cửa sổ lớn và cửa sổ nhỏ.",
+            "Nhớ kiểm tra dấu tiếng Việt, chế độ tối và phím tắt nữa.",
+            "Mình đã ghi lại. Hẹn bạn lúc 16 giờ!",
+        ];
+        let now = crate::login::unix_now() as i64 * 1000;
+        let threads: Vec<_> = names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| Thread {
+                id: format!("900{:09}", index + 1),
+                name: (*name).into(),
+                is_group: name.starts_with("Nhóm"),
+                messages: sample
+                    .iter()
+                    .enumerate()
+                    .map(|(row, text)| ChatMessage {
+                        id: format!("preview-{index}-{row}"),
+                        sender: if row % 2 == 0 { (*name).into() } else { "Bạn".into() },
+                        text: (*text).into(),
+                        time: format!("15:{:02}", 48 + row),
+                        ts: now - (sample.len() - row) as i64 * 60_000,
+                        is_outgoing: row % 2 != 0,
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+            .collect();
+        let first_thread = threads[0].id.clone();
+        let mut app = ZaloGuiApp::initialize(
+            cc,
+            crate::session::Session::new(false, false, false)?,
+            false,
+            threads,
+            false,
+        );
+        app.is_logged_in = true;
+        app.user_name = "Minh An".into();
+        app.selected_thread_index = 0;
+        app.user_online_map.insert(first_thread.clone(), (true, "Đang trực tuyến".into()));
+        app.unread_counts.insert(app.threads[1].id.clone(), 2);
+        app.settings.theme_mode = if dark { "dark" } else { "light" }.into();
+        app.dark_mode = dark;
+        app.theme_dirty = true;
+        app.settings.animations_enabled = false;
+        app.settings.enable_notifications = false;
+        match scene {
+            "chat" => {}
+            "toast" => app.show_toast("Đã lưu cài đặt."),
+            "attachment" => {
+                app.input_message = "Mình gửi bản ghi chú cho buổi trao đổi.".into();
+                app.pending_attachments.push(super::attachments::PendingAttachment {
+                    path: "Ghi chú dự án.pdf".into(),
+                    dims: None,
+                    thumb: None,
+                });
+            }
+            "settings" => {
+                app.settings_modal_open = true;
+                app.settings_tab = SettingsTab::Appearance;
+            }
+            "call" => {
+                app.active_call = Some(ActiveCallOverlay::new(
+                    first_thread,
+                    names[0].into(),
+                    false,
+                    false,
+                    "Đang kết nối".into(),
+                    false,
+                    false,
+                ));
+            }
+            "image" => {
+                let tex_key = "preview-photo".to_owned();
+                let colors = [
+                    egui::Color32::from_rgb(19, 54, 68),
+                    egui::Color32::from_rgb(85, 170, 163),
+                    egui::Color32::from_rgb(244, 210, 158),
+                ];
+                let size = [640, 360];
+                let mut pixels = Vec::with_capacity(size[0] * size[1]);
+                for y in 0..size[1] {
+                    for x in 0..size[0] {
+                        let band = (y / 90 + usize::from(x > 320)).min(colors.len() - 1);
+                        pixels.push(colors[band]);
+                    }
+                }
+                app.sticker_textures.insert(
+                    tex_key.clone(),
+                    cc.egui_ctx.load_texture(
+                        &tex_key,
+                        egui::ColorImage { size, pixels },
+                        egui::TextureOptions::LINEAR,
+                    ),
+                );
+                app.image_viewer = Some(ImageViewerModal {
+                    tex_key,
+                    hd_tex_key: None,
+                    full_url: String::new(),
+                    title: "Bảng màu dự án".into(),
+                    sender: names[0].into(),
+                    time: "15:48".into(),
+                    zoom: 1.0,
+                    pan: egui::Vec2::ZERO,
+                    gallery: Vec::new(),
+                    gallery_index: 0,
+                });
+            }
+            _ => anyhow::bail!("unknown preview scene"),
+        }
+        Ok(app)
+    }
 
     pub fn configure_context(ctx: &egui::Context) {
         super::theme::setup_custom_fonts(ctx);
@@ -7724,6 +7861,11 @@ pub mod testkit_fixture {
             let visuals = &style.visuals;
             let foreground = palette(visuals.dark_mode).text_primary;
             assert!(super::theme::contrast_ratio(foreground, visuals.panel_fill) >= 4.5);
+            if cfg!(feature = "lite") {
+                let controls = palette(visuals.dark_mode);
+                assert!(super::theme::contrast_ratio(controls.primary_fg, controls.primary) >= 4.5);
+                assert!(super::theme::contrast_ratio(controls.primary_fg, controls.primary_hover) >= 4.5);
+            }
         }
     }
 }

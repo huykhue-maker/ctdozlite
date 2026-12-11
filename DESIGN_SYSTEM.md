@@ -7,3 +7,7 @@ Typographic mặc định dùng Be Vietnam Pro đi kèm và font fallback Unicod
 - Bề mặt sáng dùng trắng pha xanh và chữ xanh than. Bề mặt tối dùng xanh than, tên cuộc trò chuyện sáng và điểm nhấn bạc hà. Màu nút và chữ trên nút được tách riêng.
 - QR và số điện thoại dùng điều khiển chọn tab của egui. Bố cục hai cột xuất hiện từ 760 DIP. Ở cửa sổ hẹp, logo và form xếp dọc trong vùng cuộn.
 - Dùng palette cho sidebar, tìm kiếm, bong bóng, khung soạn tin, menu, popup cuộc gọi và Settings. Hội thoại có tiêu đề rõ và màn hình trống chỉ hướng dẫn bước tiếp theo.
+
+RC.3 kiểm tra giao diện hội thoại, tệp đính kèm, xem ảnh, cuộc gọi, Cài đặt và thông báo trong ứng dụng bằng widget production ở chế độ xem trước. Dải Cài đặt hẹp giữ nhãn trợ năng và tooltip khi dùng icon. Nút gửi, badge chưa đọc và phóng ảnh sử dụng màu chữ của palette. Viền focus hỗ trợ điều hướng trên các nút được vẽ riêng.
+
+Để tạo lại fixture, build `TestKitFixture` với `--no-default-features --features lite,testkit-fixtures`. Chạy `TestKitFixture --preview-ui <thư-mục-mới-tuyệt-đối> <chat|attachment|image|call|settings|toast> <dark|light> [rộng] [cao]`. Fixture tạo thư mục mới và không khởi động worker phiên. Kiểm thử widget cuộc gọi không cần thiết bị nghe gọi. Thử toast và cơ chế thông báo desktop Windows trong các lượt riêng.

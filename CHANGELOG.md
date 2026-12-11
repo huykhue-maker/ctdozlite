@@ -1,5 +1,11 @@
 # Changelog
 
+## Nhevio 0.1.7-rc.3
+
+- Sửa độ tương phản của nút gửi và badge thông báo. Bố cục hẹp có tiêu đề tệp đính kèm ngắn và dải icon trong Cài đặt.
+- Trình xem ảnh dùng một nút đóng và mở ảnh vừa khung. Cửa sổ gọi dùng tiêu đề tiếng Việt, nhãn điều khiển và vùng đủ chỗ cho thanh độ nhạy micrô.
+- TestKitFixture có chế độ xem trước các widget production bằng hồ sơ tổng hợp, không khởi động worker kết nối.
+
 ## Nhevio 0.1.7-rc.2
 
 - SQLite phục hồi giao dịch snapshot lỗi và TestKit lọc peak RAM theo độ phủ tiến trình.
