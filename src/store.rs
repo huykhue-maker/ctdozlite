@@ -3361,15 +3361,35 @@ fn persist_threads_in_transaction(
     threads: &[Thread],
     with_user_state: bool,
 ) -> Result<usize> {
+    use crate::lifecycle_diagnostics::{Operation, Span};
+    let snapshot = Span::begin(Operation::HistorySnapshot, None);
+    let result = persist_threads_transaction(store, threads, with_user_state, snapshot.id());
+    snapshot.finish(result.is_ok(), result.as_ref().ok().map(|&count| count as u64));
+    result
+}
+
+fn persist_threads_transaction(
+    store: &mut MessageStore,
+    threads: &[Thread],
+    with_user_state: bool,
+    parent: Option<u64>,
+) -> Result<usize> {
+    use crate::lifecycle_diagnostics::{Operation, Span};
     // One transaction for the whole snapshot: in autocommit every row was its own fsync.
     store.conn.execute_batch("BEGIN")?;
     let result: Result<usize> = persist_threads_inner(store, threads, with_user_state).and_then(|count| {
-        store.conn.execute_batch("COMMIT")?;
+        let span = Span::begin(Operation::SqliteCommit, parent);
+        let commit = store.conn.execute_batch("COMMIT");
+        span.finish(commit.is_ok(), None);
+        commit?;
         Ok(count)
     });
     if result.is_err() && !store.conn.is_autocommit() {
         // SQLite can leave a transaction open after a failed COMMIT (for example, SQLITE_BUSY).
-        if let Err(rollback) = store.conn.execute_batch("ROLLBACK") {
+        let span = Span::begin(Operation::SqliteRollback, parent);
+        let rollback = store.conn.execute_batch("ROLLBACK");
+        span.finish(rollback.is_ok(), None);
+        if let Err(rollback) = rollback {
             return result
                 .map_err(|error| error.context(format!("SQLite rollback failed: {rollback}")));
         }

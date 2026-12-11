@@ -3638,6 +3638,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::RequestQr => {
+                            crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::LoginBegin);
                             if let Some(rem) = qr_cooldown_remaining_secs() {
                                 let _ = gui_tx.send(GuiEvent::LoginFailed(format!(
                                     "Zalo đang giới hạn tạo mã QR — vui lòng đợi {rem} giây rồi thử lại (18012)"
@@ -7094,6 +7095,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::LoginPassword { phone, pass } => {
+                            crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::LoginBegin);
                             let session_clone = session.clone();
                             let poll_clone = poll_state.clone();
                             let gui_tx_clone = gui_tx.clone();
@@ -7477,6 +7479,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 let s = session_clone.lock().await.clone();
                                 let gui_tx_prog = gui_tx_clone.clone();
                                 let ctx_prog = ctx_clone.clone();
+                                let span = crate::lifecycle_diagnostics::Span::begin(
+                                    crate::lifecycle_diagnostics::Operation::PhoneSync, None);
                                 let res = crate::history_sync::sync_phone_messages_with_report(
                                     &s,
                                     &poll_clone,
@@ -7491,6 +7495,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     },
                                 )
                                 .await;
+                                span.finish(res.is_ok(), res.as_ref().ok().map(|report| report.added as u64));
                                 let cancelled = crate::history_sync::PHONE_SYNC_CANCEL
                                     .load(Ordering::Relaxed);
                                 // Read while PHONE_SYNC_RUNNING is still set: a new run clears

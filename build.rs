@@ -6,6 +6,7 @@
 mod branding;
 
 fn main() {
+    runtime_build_metadata();
     println!("cargo:rerun-if-changed=src/assets/nhevio/app.ico");
     println!("cargo:rerun-if-changed=src/branding.rs");
     println!("cargo:rerun-if-changed=src/assets/app_icon.ico");
@@ -19,6 +20,75 @@ fn main() {
     }
 }
 
+fn runtime_build_metadata() {
+    use std::process::Command;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    fn output(program: &str, args: &[&str]) -> Option<String> {
+        let result = Command::new(program).args(args).output().ok()?;
+        result.status.success().then_some(())?;
+        Some(String::from_utf8(result.stdout).ok()?.trim().to_owned())
+    }
+    for key in ["SOURCE_DATE_EPOCH", "GITHUB_REF_NAME", "GITHUB_SHA"] {
+        println!("cargo:rerun-if-env-changed={key}");
+    }
+    if let Some(path) = output("git", &["rev-parse", "--git-path", "HEAD"]) {
+        println!("cargo:rerun-if-changed={path}");
+    }
+    if let Some(reference) = output("git", &["symbolic-ref", "-q", "HEAD"]) {
+        if let Some(path) = output("git", &["rev-parse", "--git-path", &reference]) {
+            println!("cargo:rerun-if-changed={path}");
+        }
+    }
+    let sha = output("git", &["rev-parse", "HEAD"])
+        .filter(|sha| sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()));
+    let branch = if sha
+        .as_deref()
+        .is_some_and(|head| std::env::var("GITHUB_SHA").as_deref() == Ok(head))
+    {
+        std::env::var("GITHUB_REF_NAME").ok()
+    } else {
+        output("git", &["symbolic-ref", "--short", "-q", "HEAD"])
+    }
+    .filter(|branch| {
+        branch
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
+    });
+    let mut features: Vec<_> = std::env::vars()
+        .filter_map(|(key, _)| {
+            key.strip_prefix("CARGO_FEATURE_")
+                .map(|f| f.to_ascii_lowercase().replace('_', "-"))
+        })
+        .collect();
+    features.sort();
+    let timestamp = std::env::var("SOURCE_DATE_EPOCH")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .or_else(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()
+                .map(|time| time.as_secs())
+        });
+    let rustc = std::env::var("RUSTC")
+        .ok()
+        .and_then(|rustc| output(&rustc, &["--version"]));
+    for (key, value) in [
+        ("NHEVIO_BUILD_SHA", sha),
+        ("NHEVIO_BUILD_BRANCH", branch),
+        ("NHEVIO_BUILD_UNIX", timestamp.map(|n| n.to_string())),
+        ("NHEVIO_BUILD_TARGET", std::env::var("TARGET").ok()),
+        ("NHEVIO_BUILD_PROFILE", std::env::var("PROFILE").ok()),
+        ("NHEVIO_BUILD_FEATURES", Some(features.join(", "))),
+        ("NHEVIO_BUILD_RUST", rustc),
+    ] {
+        println!(
+            "cargo:rustc-env={key}={}",
+            value.unwrap_or_else(|| "unavailable".into())
+        );
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn embed_windows_icon() -> Result<(), Box<dyn std::error::Error>> {
     use std::path::PathBuf;
@@ -29,7 +99,10 @@ fn embed_windows_icon() -> Result<(), Box<dyn std::error::Error>> {
         "src/assets/app_icon.ico"
     };
     let ico = std::fs::read(icon_path)?;
-    if ico.len() < 6 || u16::from_le_bytes([ico[0], ico[1]]) != 0 || u16::from_le_bytes([ico[2], ico[3]]) != 1 {
+    if ico.len() < 6
+        || u16::from_le_bytes([ico[0], ico[1]]) != 0
+        || u16::from_le_bytes([ico[2], ico[3]]) != 1
+    {
         return Err("Invalid ICO header".into());
     }
     let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
@@ -115,7 +188,13 @@ fn embed_windows_icon() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(target_os = "windows")]
-fn write_res_header(buf: &mut Vec<u8>, data_size: u32, res_type: u16, res_name: u16, mem_flags: u16) {
+fn write_res_header(
+    buf: &mut Vec<u8>,
+    data_size: u32,
+    res_type: u16,
+    res_name: u16,
+    mem_flags: u16,
+) {
     buf.extend_from_slice(&data_size.to_le_bytes());
     buf.extend_from_slice(&32u32.to_le_bytes()); // HeaderSize = 32
     buf.extend_from_slice(&0xFFFFu16.to_le_bytes());
@@ -203,15 +282,26 @@ fn build_vs_version_info(pkg_ver: &str) -> Vec<u8> {
     fixed.extend_from_slice(&0x00000000u32.to_le_bytes()); // dwFileDateLS
 
     let ver_quad = format!("{major}.{minor}.{patch}.{build}");
-    let filename = if cfg!(feature = "lite") { "Nhevio.exe" } else { "ctdozlite.exe" };
-    let developer = if cfg!(feature = "lite") { "Nguyễn Huy Khuê" } else { "ctdoteam1110" };
+    let filename = if cfg!(feature = "lite") {
+        "Nhevio.exe"
+    } else {
+        "ctdozlite.exe"
+    };
+    let developer = if cfg!(feature = "lite") {
+        "Nguyễn Huy Khuê"
+    } else {
+        "ctdoteam1110"
+    };
     let description = format!("{} · Windows Native Messaging Client", branding::NAME);
     let string_pairs = [
         ("CompanyName", developer),
         ("FileDescription", description.as_str()),
         ("FileVersion", ver_quad.as_str()),
         ("InternalName", filename),
-        ("LegalCopyright", "Copyright (c) 2026 ctdoteam1110 (MIT OR Apache-2.0)"),
+        (
+            "LegalCopyright",
+            "Copyright (c) 2026 ctdoteam1110 (MIT OR Apache-2.0)",
+        ),
         ("OriginalFilename", filename),
         ("ProductName", branding::NAME),
         ("ProductVersion", pkg_ver),

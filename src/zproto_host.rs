@@ -852,7 +852,10 @@ impl ZprotoHost {
             match cache.as_ref() {
                 Some((cached_digest, module)) if *cached_digest == digest => module.clone(),
                 _ => {
-                    let module = Module::new(&ENGINE, bytes)?;
+                    let span = crate::lifecycle_diagnostics::Span::begin(crate::lifecycle_diagnostics::Operation::WasmCompile, None);
+                    let module = Module::new(&ENGINE, bytes);
+                    span.finish(module.is_ok(), Some(bytes.len() as u64));
+                    let module = module?;
                     *cache = Some((digest, module.clone()));
                     module
                 }
@@ -861,7 +864,10 @@ impl ZprotoHost {
         let mut linker = Linker::<HostState>::new(&ENGINE);
         add_imports(&mut linker)?;
         let mut store = Store::new(&ENGINE, HostState::new());
-        let instance = linker.instantiate(&mut store, &module)?;
+        let span = crate::lifecycle_diagnostics::Span::begin(crate::lifecycle_diagnostics::Operation::WasmInstantiate, None);
+        let instance = linker.instantiate(&mut store, &module);
+        span.finish(instance.is_ok(), None);
+        let instance = instance?;
         let memory = instance
             .get_memory(&mut store, "memory")
             .ok_or_else(|| anyhow!("wasm has no memory export"))?;
@@ -876,7 +882,12 @@ impl ZprotoHost {
     fn with<T>(&self, f: impl FnOnce(&mut Store<HostState>, &Instance, Memory, &Func, &Func) -> Result<T>) -> Result<T> {
         let mut inner = self.inner.lock().map_err(|_| anyhow!("zproto host lock poisoned"))?;
         let Inner { store, instance, memory, malloc, free } = &mut *inner;
-        f(store, instance, *memory, malloc, free)
+        let started = crate::lifecycle_diagnostics::enabled().then(std::time::Instant::now);
+        let result = f(store, instance, *memory, malloc, free);
+        if let Some(started) = started {
+            crate::lifecycle_diagnostics::wasm_execution(started.elapsed(), result.is_ok());
+        }
+        result
     }
 
     /// Copy bytes into WASM memory, return `(ptr, len)` (glue's `I()`).

@@ -3032,11 +3032,14 @@ pub fn crop_testkit_video_frame(rgba: &[u8], width: usize, height: usize) -> (us
 
 /// Stop streaming codec children and wait briefly after the GUI event loop has exited.
 pub fn finish_codec_shutdown() {
+    let span = crate::lifecycle_diagnostics::Span::begin(crate::lifecycle_diagnostics::Operation::MediaCleanup, None);
     crate::codec_process::request_shutdown();
     let deadline = std::time::Instant::now() + Duration::from_millis(600);
     while !crate::codec_process::is_idle() && std::time::Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
     }
+    let remaining = crate::codec_process::live_count();
+    span.finish(remaining == 0, Some(remaining as u64));
 }
 
 fn run_h264_ffmpeg_decoder(

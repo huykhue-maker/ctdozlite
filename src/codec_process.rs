@@ -23,7 +23,11 @@ pub(crate) fn is_shutting_down() -> bool {
 }
 
 pub(crate) fn is_idle() -> bool {
-    LIVE.load(Ordering::Acquire) == 0
+    live_count() == 0
+}
+
+pub(crate) fn live_count() -> usize {
+    LIVE.load(Ordering::Acquire)
 }
 
 pub(crate) struct CodecProcess {

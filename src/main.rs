@@ -116,10 +116,6 @@ fn main() -> Result<()> {
                     == Some(std::ffi::OsStr::new(".temporary-profile"))
         })
         && data_path.file_name() == Some(std::ffi::OsStr::new(".temporary-profile"));
-    if args.iter().any(|arg| arg == "--diagnostics") {
-        zalo_rust::lifecycle_diagnostics::enable();
-        zalo_rust::lifecycle_diagnostics::record(zalo_rust::lifecycle_diagnostics::Event::Startup);
-    }
     if args.iter().any(|a| a == "--print-data-dir") {
         println!("{}", data_path.display());
         return Ok(());
@@ -141,6 +137,10 @@ fn main() -> Result<()> {
             format!("[{ts}] PANIC: {info}\n{backtrace}\n")
         };
         eprint!("{msg}");
+        if cfg!(feature = "lite") {
+            zalo_rust::lifecycle_diagnostics::record(zalo_rust::lifecycle_diagnostics::Event::PanicObserved);
+            return;
+        }
         if let Ok(mut f) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -149,11 +149,11 @@ fn main() -> Result<()> {
             let _ = f.write_all(msg.as_bytes());
         }
     }));
-    let dev_mode = args
+    let dev_mode = cfg!(feature = "full") && args
         .iter()
         .any(|a| a == "--dev" || a == "-v" || a == "--verbose");
-    let dump = args.iter().any(|a| a == "-d" || a == "--dump");
-    let dump_raw = args.iter().any(|a| a == "--dump-raw");
+    let dump = cfg!(feature = "full") && args.iter().any(|a| a == "-d" || a == "--dump");
+    let dump_raw = cfg!(feature = "full") && args.iter().any(|a| a == "--dump-raw");
     let force_tui = args.iter().any(|a| a == "--tui");
     let force_gui = args.iter().any(|a| a == "--gui");
     let force_qr = args.iter().any(|a| a == "--qr");
@@ -291,6 +291,9 @@ fn main() -> Result<()> {
             // Fail open: a broken lock file must not keep the app from starting.
             Err(err) => logger::log_error("main::single_instance", &err.to_string()),
         }
+    }
+    if cfg!(feature = "lite") && launches_gui && instance_guard.is_some() && !args.iter().any(|arg| arg == "--no-runtime-log") {
+        zalo_rust::lifecycle_diagnostics::start(&data_path);
     }
 
     if force_logout {
@@ -480,7 +483,7 @@ fn main() -> Result<()> {
             }),
         )
         .map_err(|e| anyhow::anyhow!("Không thể khởi chạy GUI: {e}"));
-        if let Err(ref e) = res {
+        if let Some(e) = res.as_ref().err().filter(|_| cfg!(feature = "full")) {
             use std::io::Write;
             let ts = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -494,7 +497,9 @@ fn main() -> Result<()> {
                 let _ = writeln!(f, "[{ts}] EFRAME_EXIT_ERR: {e}");
             }
         }
+        zalo_rust::lifecycle_diagnostics::record(zalo_rust::lifecycle_diagnostics::Event::ShutdownBegin);
         media::finish_codec_shutdown();
+        zalo_rust::lifecycle_diagnostics::finish(res.is_ok());
         return res;
     }
 

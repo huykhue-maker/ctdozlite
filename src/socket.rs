@@ -81,7 +81,9 @@ impl ActiveConnGuard {
         if let Some(owner) = &self.0 {
             if let Ok(slot) = WS_OUTBOUND_TX.lock() {
                 if slot.as_ref().is_some_and(|tx| tx.same_channel(owner)) {
-                    WS_ACTIVE_AUTHED.store(true, std::sync::atomic::Ordering::Relaxed);
+                    if !WS_ACTIVE_AUTHED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::NetworkReconnected);
+                    }
                 }
             }
         }
@@ -94,7 +96,9 @@ impl Drop for ActiveConnGuard {
             if let Ok(mut slot) = WS_OUTBOUND_TX.lock() {
                 if slot.as_ref().is_some_and(|tx| tx.same_channel(owner)) {
                     *slot = None;
-                    WS_ACTIVE_AUTHED.store(false, std::sync::atomic::Ordering::Relaxed);
+                    if WS_ACTIVE_AUTHED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                        crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::NetworkDisconnected);
+                    }
                 }
             }
         }
@@ -549,10 +553,8 @@ fn spawn_with_role(sess: Session, role: SocketRole) -> mpsc::UnboundedReceiver<W
                     }
                 }
             }
-            if role == SocketRole::Active && crate::lifecycle_diagnostics::enabled() {
-                tokio::task::spawn_blocking(|| {
-                    crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::ReconnectScheduled);
-                });
+            if role == SocketRole::Active {
+                crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::ReconnectScheduled);
             }
             // `3002 NOT_FOUND_WORKER` means this shard does not host the session; rotate.
             endpoint_idx = endpoint_idx.wrapping_add(1);

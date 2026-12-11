@@ -552,11 +552,7 @@ where
     let mut warnings = Vec::new();
 
     if send_phone_prompt {
-        if crate::lifecycle_diagnostics::enabled() {
-            tokio::task::spawn_blocking(|| {
-                crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::SyncRequested);
-            });
-        }
+        crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::SyncRequested);
         set_last_mobile_sync_status(None);
         set_last_phone_sync_error(None);
         reset_sync_v2_imported_count();
@@ -601,11 +597,7 @@ where
 
         let mut v1_request = None;
         if !v2_got_response {
-            if crate::lifecycle_diagnostics::enabled() {
-                tokio::task::spawn_blocking(|| {
-                    crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::SyncFallback);
-                });
-            }
+            crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::SyncFallback);
             if let Some(sid) = v2_sync_id.take() {
                 crate::socket::send_sync_ack_delete(&sid, crate::socket::SYNC_DISPOSE_OUTDATED);
                 remove_sync_v2_session(&sid);

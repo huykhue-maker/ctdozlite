@@ -1,32 +1,107 @@
-use zalo_rust::lifecycle_diagnostics::{append, Event};
+use std::io::Write;
+use zalo_rust::lifecycle_diagnostics::{Event, LogFile};
 
-#[test]
-fn local_record_contains_only_lifecycle_and_numeric_counters() {
-    let directory = tempfile::tempdir().unwrap();
-    append(directory.path(), Event::ReconnectScheduled).unwrap();
-    let body = std::fs::read_to_string(directory.path().join("diagnostics.ndjson")).unwrap();
-    let value: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(value["event"], "reconnect_scheduled");
-    assert_eq!(value.as_object().unwrap().len(), 3);
-    let counters = value["counters"].as_object().unwrap();
-    assert_eq!(counters.len(), 4);
-    for (name, value) in counters {
-        assert!(matches!(
-            name.as_str(),
-            "private_bytes" | "working_set_bytes" | "handle_count" | "cpu_100ns"
-        ));
-        assert!(value.is_null() || value.is_u64());
-    }
+const PATH: &str = "logs/NHEVIO_RUNTIME.md";
+const LIMIT: u64 = 16 * 1024;
+
+fn records(body: &str) -> Vec<serde_json::Value> {
+    body.lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
 }
 
 #[test]
-fn a_full_log_is_not_extended() {
+fn creates_self_describing_log_and_appends_typed_rows() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("diagnostics.ndjson");
-    let bytes = vec![b'x'; 128 * 1024];
-    std::fs::write(&path, &bytes).unwrap();
-    append(directory.path(), Event::Startup).unwrap();
-    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    let mut log = LogFile::new(directory.path(), LIMIT);
+    log.event(1, Event::StartupBegin).unwrap();
+    log.event(1, Event::ReconnectScheduled).unwrap();
+    let body = std::fs::read_to_string(directory.path().join(PATH)).unwrap();
+    assert!(body.starts_with("# Nhevio Runtime Log"));
+    assert!(body.contains("Instructions for AI-assisted maintenance"));
+    assert!(body.contains(env!("NHEVIO_BUILD_SHA")));
+    assert!(
+        body.contains(&format!(
+            "/blob/{}/RUNTIME_LOG_SPEC.md",
+            env!("NHEVIO_BUILD_SHA")
+        )) || env!("NHEVIO_BUILD_SHA") == "unavailable"
+    );
+    let rows = records(&body);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1]["event"], "RECONNECT_SCHEDULED");
+    assert_eq!(rows[1]["build_commit"], env!("NHEVIO_BUILD_SHA"));
+    assert_eq!(rows[1]["product_version"], zalo_rust::branding::VERSION);
+    assert_eq!(rows[1]["session_id"], "0000000000000001");
+    assert!(rows[1]["data"].is_null());
+    assert_eq!(rows[1].as_object().unwrap().len(), 7);
+}
+
+#[test]
+fn capped_log_stops_growing_and_recreates_after_deletion() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join(PATH);
+    let mut log = LogFile::new(directory.path(), LIMIT);
+    log.event(1, Event::StartupBegin).unwrap();
+    for _ in 0..100 {
+        log.event(1, Event::Resume).unwrap();
+    }
+    let before = std::fs::read_to_string(&path).unwrap();
+    assert!(before.len() as u64 <= LIMIT);
+    assert_eq!(before.matches("LOG_LIMIT_REACHED").count(), 1);
+    LogFile::new(directory.path(), LIMIT)
+        .event(2, Event::StartupBegin)
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    std::fs::remove_file(&path).unwrap();
+    log.event(1, Event::Resume).unwrap();
+    let body = std::fs::read_to_string(path).unwrap();
+    assert!(body.contains("LOG_RECREATED"));
+    assert!(body.contains("RESUME"));
+    assert!(body.starts_with("# Nhevio Runtime Log"));
+}
+
+#[test]
+fn recovery_ignores_torn_row_and_separates_builds() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join(PATH);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, b"{\"event\":\"STARTUP_BEGIN\",\"session_id\":\"ffffffffffffffff\",\"build_commit\":\"old\"}\n{\"event\":\"SHUTDOWN_COMPLETE\"}").unwrap();
+    let mut log = LogFile::new(directory.path(), LIMIT);
+    assert!(log.take_previous_unclean(2).unwrap());
+    assert!(!log.take_previous_unclean(2).unwrap());
+    log.event(2, Event::StartupBegin).unwrap();
+    log.event(2, Event::ShutdownComplete).unwrap();
+    let body = std::fs::read_to_string(&path).unwrap();
+    assert!(body.contains("### Build changed"));
+    assert_eq!(records(&body).last().unwrap()["event"], "SHUTDOWN_COMPLETE");
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(b"{torn")
+        .unwrap();
+    assert!(
+        !LogFile::new(directory.path(), LIMIT)
+            .take_previous_unclean(3)
+            .unwrap()
+    );
+}
+
+#[test]
+fn refuses_directory_collision_and_recovers_when_fixed() {
+    let directory = tempfile::tempdir().unwrap();
+    let blocked = directory.path().join("logs");
+    std::fs::write(&blocked, b"synthetic secret").unwrap();
+    let mut log = LogFile::new(directory.path(), LIMIT);
+    assert!(log.event(1, Event::StartupBegin).is_err());
+    assert_eq!(std::fs::read(&blocked).unwrap(), b"synthetic secret");
+    std::fs::remove_file(blocked).unwrap();
+    log.event(1, Event::Resume).unwrap();
+    assert!(
+        !std::fs::read_to_string(directory.path().join(PATH))
+            .unwrap()
+            .contains("synthetic secret")
+    );
 }
 
 #[cfg(feature = "lite")]

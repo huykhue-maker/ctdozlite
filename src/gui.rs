@@ -2400,6 +2400,9 @@ pub struct ZaloGuiApp {
     windows_quit_ready: bool,
     settings_modal_open: bool,
     settings_focus_initialized: bool,
+    runtime_first_frame: bool,
+    runtime_ready: bool,
+    runtime_minimized: bool,
     backup_file: Option<std::path::PathBuf>,
     backup_key: zeroize::Zeroizing<String>,
     backup_operation: Option<std::sync::Arc<BackupOperation>>,
@@ -2897,6 +2900,9 @@ impl ZaloGuiApp {
             windows_quit_ready: false,
             settings_modal_open: false,
             settings_focus_initialized: false,
+            runtime_first_frame: true,
+            runtime_ready: false,
+            runtime_minimized: false,
             backup_file: None,
             backup_key: zeroize::Zeroizing::new(String::new()),
             backup_operation: None,
@@ -4641,6 +4647,7 @@ impl ZaloGuiApp {
 
     /// Uploads a decoded image to GPU memory and protects it in `last_frame_textures` until rendered.
     fn upload_decoded_texture(&mut self, ctx: &egui::Context, key: String, image: egui::ColorImage) {
+        let started = crate::lifecycle_diagnostics::enabled().then(std::time::Instant::now);
         let options = if is_call_texture_key(&key) {
             TextureOptions::LINEAR
         } else {
@@ -4658,6 +4665,9 @@ impl ZaloGuiApp {
                     texture.set_partial([0, 0], image, options);
                     self.texture_lru.touch(&key);
                     mark_texture_used(&key);
+                    if let Some(started) = started {
+                        crate::lifecycle_diagnostics::texture_upload(started.elapsed(), bytes);
+                    }
                     return;
                 }
             }
@@ -4673,6 +4683,9 @@ impl ZaloGuiApp {
             bytes,
             self.active_call.is_some(),
         );
+        if let Some(started) = started {
+            crate::lifecycle_diagnostics::texture_upload(started.elapsed(), bytes);
+        }
     }
 
     /// Uploads at most `MAX_TEXTURE_UPLOADS_PER_FRAME` pending textures and schedules another frame if more wait.
@@ -4707,13 +4720,18 @@ impl ZaloGuiApp {
             |last_fail| last_fail.elapsed(),
         );
         let drain_started = std::time::Instant::now();
+        let mut handled = 0;
         for _ in 0..64 {
             if drain_started.elapsed() >= Duration::from_millis(4) {
                 break;
             }
             let Ok(event) = self.event_rx.try_recv() else {
+                if handled > 0 {
+                    crate::lifecycle_diagnostics::gui_drain(drain_started.elapsed(), handled, false);
+                }
                 return;
             };
+            handled += 1;
             #[cfg(windows)]
             if self.windows_quit_deadline_secs.is_some()
                 && !matches!(
@@ -4819,6 +4837,7 @@ impl ZaloGuiApp {
                         format!("Đã quét bởi {name} — Vui lòng bấm 'Đăng nhập' trên điện thoại…");
                 }
                 GuiEvent::LoginSuccess { name, uin, avatar } => {
+                    crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::LoginComplete);
                     // Đổi acc: flush note pending của acc cũ TRƯỚC khi đổi identity,
                     // rồi clear cache workspace để acc mới không thấy/đè state cũ.
                     if self.user_uin != uin {
@@ -4902,6 +4921,7 @@ impl ZaloGuiApp {
                     }
                 }
                 GuiEvent::LoginFailed(err) => {
+                    crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::LoginFailed);
                     self.login_in_progress = false;
                     self.login_status_msg = format!("Lỗi đăng nhập: {err}");
                     self.qr_status = format!("⚠️ {err}");
@@ -7495,6 +7515,7 @@ impl ZaloGuiApp {
                     self.script_logs_cache.insert(thread_id, logs);
                 }
                 GuiEvent::SystemWakeDetected { .. } => {
+                    crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::Resume);
                     if self.app_lock_config.lock_on_sleep {
                         self.try_trigger_lock(ctx);
                     }
@@ -7536,6 +7557,8 @@ impl ZaloGuiApp {
                 }
             }
         }
+        crate::lifecycle_diagnostics::gui_drain(drain_started.elapsed(), handled,
+            handled >= 64 || drain_started.elapsed() >= Duration::from_millis(4));
         // Events stay in FIFO order and keep their worker wakeup; schedule another frame for the backlog.
         ctx.request_repaint();
     }
@@ -7629,15 +7652,38 @@ impl eframe::App for ZaloGuiApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        use crate::lifecycle_diagnostics as log;
+        let started = log::enabled().then(std::time::Instant::now);
+        if started.is_some() {
+            if self.runtime_first_frame {
+                self.runtime_first_frame = false;
+                log::record(log::Event::FirstWindowVisible);
+            }
+            let minimized = ctx.input(|input| input.viewport().minimized == Some(true));
+            if minimized != self.runtime_minimized {
+                self.runtime_minimized = minimized;
+                log::record(if minimized { log::Event::WindowMinimized } else { log::Event::WindowRestored });
+            }
+            log::set_idle(minimized || self.is_parked_in_windows_tray() || !ctx.input(|i| i.focused));
+            #[cfg(feature = "lite")]
+            log::set_profile(self.settings.performance_profile);
+        }
         self.update_frame(ctx, frame);
         if !ctx.will_discard() && !self.is_parked_in_windows_tray() {
             self.color_emoji.paint(ctx);
+        }
+        if let Some(started) = started {
+            log::gui_update(started.elapsed());
+            if !self.runtime_ready && !ctx.will_discard() {
+                self.runtime_ready = true;
+                log::record(log::Event::ApplicationReady);
+            }
         }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.reset_backup_ui();
-        if !self.allow_quit {
+        if !self.allow_quit && cfg!(feature = "full") {
             use std::io::Write;
             let ts = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -9748,6 +9794,7 @@ impl ZaloGuiApp {
     #[cfg(windows)]
     fn restore_windows_tray(&mut self, ctx: &egui::Context) {
         if let Some(tray) = self.windows_tray.take() {
+            crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::TrayExit);
             tray.restore_window();
             if self.app_locked {
                 self.app_lock_ui.focus_requested = true;
@@ -9815,6 +9862,8 @@ impl ZaloGuiApp {
                     let hwnd = self.resolve_windows_hwnd();
                     match windows_tray::Tray::new(ctx, hwnd) {
                         Ok(tray) => {
+                            crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::TrayEnter);
+                            crate::lifecycle_diagnostics::set_idle(true);
                             self.windows_tray = Some(tray);
                             #[cfg(feature = "lite")]
                             {
