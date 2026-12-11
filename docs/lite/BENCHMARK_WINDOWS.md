@@ -42,3 +42,5 @@ Dùng cùng độ dài và kịch bản thoại/video, có thiết bị thật v
 Cây tiến trình gắn PID và thời điểm tạo để giảm nhầm PID tái sử dụng. Script tiếp tục đo con đã quan sát khi cha thoát. Helper khởi động ngoài cây hoặc tiến trình đã bị reparent trước khi được thấy có thể không gán được. Dùng điều kiện như nhau giữa các lượt và ghi chú thiếu coverage. Không dùng sụt Working Set tức thời để kết luận giảm private memory.
 
 Mỗi lượt tạo thư mục riêng dưới `benchmark-results`, gồm `samples.csv` và `summary.json`, timestamp UTC. Script xuất metric/nhãn, không xuất đường dẫn EXE, command line, PID, tên tài khoản, session hay nội dung chat. Chỉ chia sẻ hai file này sau khi xem nhãn. Ghi riêng checksum build, kịch bản, nguồn điện và driver nếu cần đối chiếu. [Script benchmark](../../scripts/benchmark-windows.ps1)
+
+Đã smoke trên Windows PowerShell 5.1 với cây tiến trình tổng hợp và bộ đếm disk thật của runner. Kịch bản startup có cửa sổ, marker cuộc gọi và so sánh giữa ba client chờ thử trên ASUS. [Kết quả smoke](https://github.com/huykhue-maker/ctdozlite/actions/runs/48749377506)
