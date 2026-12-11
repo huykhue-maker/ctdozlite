@@ -3363,11 +3363,18 @@ fn persist_threads_in_transaction(
 ) -> Result<usize> {
     // One transaction for the whole snapshot: in autocommit every row was its own fsync.
     store.conn.execute_batch("BEGIN")?;
-    let res = persist_threads_inner(store, threads, with_user_state);
-    store
-        .conn
-        .execute_batch(if res.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
-    res
+    let result: Result<usize> = persist_threads_inner(store, threads, with_user_state).and_then(|count| {
+        store.conn.execute_batch("COMMIT")?;
+        Ok(count)
+    });
+    if result.is_err() && !store.conn.is_autocommit() {
+        // SQLite can leave a transaction open after a failed COMMIT (for example, SQLITE_BUSY).
+        if let Err(rollback) = store.conn.execute_batch("ROLLBACK") {
+            return result
+                .map_err(|error| error.context(format!("SQLite rollback failed: {rollback}")));
+        }
+    }
+    result
 }
 fn persist_threads_inner(
     store: &mut MessageStore,
