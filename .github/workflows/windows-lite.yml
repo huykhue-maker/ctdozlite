@@ -3,8 +3,17 @@ name: Zalo Lite Windows x64
 on:
   push:
     branches: [lite/implementation]
-    paths-ignore: [docs/lite/**]
+    paths-ignore:
+      - 'docs/lite/**'
+      - AGENTS.md
+      - PROJECT_SPEC.md
+      - HANDOVER.md
   workflow_dispatch:
+    inputs:
+      measure_profiles:
+        description: Compare release profiles
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -58,7 +67,7 @@ jobs:
         with:
           key: lite-windows-msvc-1.100.1
 
-      - name: Build and test locked upstream
+      - name: Build and test locked Lite
         id: compile
         shell: pwsh
         run: |
@@ -107,13 +116,14 @@ jobs:
           $test = Invoke-Logged test cargo @('test', '--locked', '--no-fail-fast', '--target', $env:MSVC_TARGET, '--no-default-features', '--features', 'lite')
           $reports = Select-String -Path baseline-logs/test.txt -Pattern '^test result: .*'
           if ($reports) { $reports.Line | Set-Content baseline-logs/test-suites.txt }
-          if ($build -ne 0 -or $test -ne 0 -or $checks.Where({ $_ -ne 0 }).Count -ne 0 -or !$reports) {
+          if ($build -ne 0 -or $test -ne 0 -or $checks.Where({ $_ -ne 0 }).Count -ne 0 -or
+              !($reports.Line -match ' [1-9][0-9]* passed;')) {
             throw 'One or more Windows verification commands failed. See steps.tsv.'
           }
 
       - name: Inspect PE and package Windows portable
         id: package
-        if: ${{ !cancelled() && steps.compile.outputs.built == 'true' }}
+        if: steps.compile.outputs.built == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -231,7 +241,7 @@ jobs:
           'packaged=true' >> $env:GITHUB_OUTPUT
 
       - name: Verify FFmpeg video runtime on synthetic media
-        if: ${{ !cancelled() && steps.package.outputs.packaged == 'true' }}
+        if: steps.package.outputs.packaged == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -268,7 +278,7 @@ jobs:
           } | ConvertTo-Json | Set-Content baseline-logs/ffmpeg-runtime.json
 
       - name: Upload Windows build and checksums
-        if: ${{ !cancelled() && steps.package.outputs.packaged == 'true' }}
+        if: steps.package.outputs.packaged == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: zalo-lite-windows-x64-portable
@@ -316,6 +326,10 @@ jobs:
                 Select-Object -First 8 | ForEach-Object { Write-Output ('::warning title={0}::{1}' -f $name, $_.Line) }
             }
           }
+          if (Test-Path baseline-logs/test.txt) {
+            Select-String -Path baseline-logs/test.txt -Pattern '^test .+ \.\.\. FAILED$' |
+              ForEach-Object { Write-Output ('::warning title=Failed test::{0}' -f $_.Line) }
+          }
 
       - name: Upload Windows baseline logs
         if: always()
@@ -327,7 +341,7 @@ jobs:
           retention-days: 7
 
   release-profile:
-    if: github.ref == 'refs/heads/lite/implementation'
+    if: github.ref == 'refs/heads/lite/implementation' && inputs.measure_profiles
     name: Lite size (${{ matrix.profile }})
     runs-on: windows-2025
     timeout-minutes: 60
