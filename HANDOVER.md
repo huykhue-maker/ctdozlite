@@ -7,8 +7,8 @@
 | `main` tại `57dea0efd3f2bb57c76c3e30a7179f9b5eb13ed7` | Upstream cố định của lần tiếp quản. |
 | `lite/windows-baseline` tại `7914f34` | Baseline Windows Full và collector PowerShell 5.1. [Build và 427 test Windows](https://github.com/huykhue-maker/ctdozlite/actions/runs/48746723820) · [Smoke collector](https://github.com/huykhue-maker/ctdozlite/actions/runs/48749377506) |
 | `lite/implementation` tại `c145986` | Đầu nhánh tiếp quản với 13 commit sau `main`. CI build PE AMD64, tạo ZIP và kiểm tra FFmpeg bằng video tổng hợp. 371 test đạt và hai test lỗi. [Lượt CI cũ](https://github.com/huykhue-maker/ctdozlite/actions/runs/48754210009) |
-| `6783192` và `c3b97d3` | Khôi phục chẩn đoán lỗi cú pháp lưu trữ, kiểm tra nút tài liệu theo edition và yêu cầu test thành công để xuất bản artifact. [Lượt CI Windows Lite](https://github.com/huykhue-maker/ctdozlite/actions/runs/48758404353) |
-| `5a7ba6c` | Vá RSA trong đường Sync V1 và thêm fixture offline. Đây là commit build portable tiếp quản. [Lượt CI Windows Lite có bản vá RSA](https://github.com/huykhue-maker/ctdozlite/actions/runs/48759823455) |
+| `6783192` và `c3b97d3` | Khôi phục chẩn đoán lỗi cú pháp lưu trữ, kiểm tra nút tài liệu theo edition và yêu cầu test thành công để xuất bản artifact. Windows đạt 374 test. [Lượt CI Windows Lite](https://github.com/huykhue-maker/ctdozlite/actions/runs/48758404353) |
+| `5a7ba6c` | Vá RSA trong đường Sync V1 và thêm fixture offline. Windows MSVC x64 đạt 375 test, kiểm tra PE AMD64, `--version` và fixture H.264. Linux đạt 356 test Lite và 416 test Full. [CI cuối](https://github.com/huykhue-maker/ctdozlite/actions/runs/48759823455) |
 
 ## Phase 3
 
@@ -24,8 +24,11 @@
 | --- | ---: | ---: |
 | Baseline upstream | 76.577.280 B | 34.366.400 B |
 | Lite tại `c145986` | 55.171.584 B | 26.076.280 B |
+| Lite tại `5a7ba6c` | 55.239.168 B | 26.164.479 B |
 
-Lượt cũ giảm khoảng 28% dung lượng EXE và 24% dung lượng ZIP. Các profile thử nghiệm cho EXE lần lượt là opt-level s 45.869.568 B, fat LTO 52.928.512 B và thin LTO 55.773.696 B. Giữ release mặc định cho đến khi đo độ trễ và tài nguyên trên ASUS. Chỉ chạy lại ma trận qua `measure_profiles` khi cần so sánh.
+Gói Windows Lite hiện tại giảm khoảng 28% dung lượng EXE và 24% dung lượng ZIP so với baseline. File `zalo-lite-0.1.7-beta-windows-x64-portable.zip` bên trong artifact có SHA-256 `f5211a3fefa720e85037a9b9c78d0668023d63a697ea31704e8ed839dae174a2`. EXE thử nghiệm chưa ký số và artifact hết hạn ngày 18/12/2026. [Tải portable x64](https://github.com/huykhue-maker/ctdozlite/actions/runs/48759823455/artifacts/16509673626)
+
+Các profile thử nghiệm cho EXE lần lượt là opt-level s 45.869.568 B, fat LTO 52.928.512 B và thin LTO 55.773.696 B. Giữ release mặc định cho đến khi đo độ trễ và tài nguyên trên ASUS. Chỉ chạy lại ma trận qua `measure_profiles` khi cần so sánh.
 
 - Trên ASUS, kiểm tra chat cá nhân và nhóm, ảnh/tệp, tray/notify, Sleep/Wake và vòng đời tiến trình thoại/video với dữ liệu được phép dùng. FFmpeg cài app-local theo hướng dẫn và checksum đã ghim.
 - Chạy collector để so cùng kịch bản, đặc biệt idle/tray, cuộc gọi và sau cuộc gọi. Chưa có số đo RAM, CPU hoặc pin trên laptop. [Hướng dẫn benchmark](docs/lite/BENCHMARK_WINDOWS.md)
