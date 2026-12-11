@@ -6,6 +6,8 @@ Bản thử nghiệm dựa trên ctdozlite v0.1.7-beta, ứng dụng độc lậ
 2. Giải nén vào thư mục người dùng có quyền ghi. Giữ các DLL app-local cùng thư mục với `ctdozlite.exe`. Windows 11 cung cấp thư viện hệ điều hành và Universal CRT. Mở EXE bằng quyền người dùng thường. Artifact được dùng cho smoke test và benchmark có kiểm soát. Xem kết quả test và audit trước khi dùng tài khoản thật.
 3. Muốn kiểm tra video, lấy FFmpeg từ nhà cung cấp đã ghim bên dưới. Upstream tìm `ffmpeg.exe` cạnh EXE hoặc trong thư mục con `bin`. Cài đặt cục bộ sau đây lấy FFmpeg trực tiếp từ nhà cung cấp vì quyền phân phối lại chính xác binary GPL và mã nguồn tương ứng vẫn cần xác minh.
 
+Sync V2 tìm module Wasm từ bản Zalo PC được cài trên máy. Có thể cung cấp bản sao cục bộ đáng tin trong thư mục con `zproto` của hồ sơ dữ liệu hoặc đặt `CTDOZLITE_ZPROTO_WASM` tới đường dẫn tệp. ZIP portable chỉ chứa runtime Wasmtime, mã ứng dụng và các tệp đi kèm.
+
 Chạy đoạn dưới trong thư mục đã giải nén portable. Đoạn này sẽ dừng nếu đã có `ffmpeg.exe`.
 
 ```powershell
@@ -39,3 +41,13 @@ try {
 4. Đo startup, idle/tray, gọi và sau gọi bằng `scripts/benchmark-windows.ps1` của gói bàn giao. Dùng nhãn `lite` và cùng thông số với lượt upstream. Chia sẻ chỉ `samples.csv` và `summary.json` sau khi xem lại. [Hướng dẫn benchmark](BENCHMARK_WINDOWS.md)
 
 Gói ZIP giữ EXE nguyên trạng sau link. Windows lấy video runtime app-local sau khi thực hiện bước FFmpeg trên. Các bản so sánh Thin LTO, Full LTO và opt-level s chỉ dùng báo cáo dung lượng. Kết quả CI là smoke kỹ thuật, chưa có số đo trên ASUS.
+
+## Thiết lập để build từ mã nguồn
+
+Mở PowerShell x64 với Rustup, CMake, Visual Studio Build Tools (Desktop development with C++ và Windows SDK) trong môi trường Windows. Cần Python trên `PATH` khi chạy bộ test. Từ thư mục gốc checkout `lite/implementation`, chạy [script thiết lập](setup-windows.ps1).
+
+```powershell
+.\docs\lite\setup-windows.ps1 -Build -Test
+```
+
+Script tải toolchain đã ghim và các dependency trong lockfile. Có thể bỏ hai cờ nếu chỉ thiết lập. EXE release nằm ở `target\x86_64-pc-windows-msvc\release\ctdozlite.exe`. Workflow **Zalo Lite Windows x64** kiểm tra PE và tạo ZIP với các DLL app-local, license và checksum. Có thể bật `measure_profiles` khi chạy workflow thủ công để đo lại ba cấu hình release.

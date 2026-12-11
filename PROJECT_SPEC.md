@@ -1,0 +1,21 @@
+# Zalo Lite cho Windows 11 x64
+
+Zalo Lite là bản rút gọn của ctdozlite do cộng đồng phát triển. Nhánh làm việc là `lite/implementation` trong fork `huykhue-maker/ctdozlite`. Máy mục tiêu là ASUS Vivobook S16 với Intel Core Ultra 5 125H, RAM 16 GB, SSD 512 GB và Windows 11 Home.
+
+## Phạm vi
+
+- Giữ GUI, phiên đăng nhập QR, nhắn tin cá nhân và nhóm, đồng bộ lịch sử, gửi nhận ảnh và tệp, gọi thoại và video 1:1, thông báo và khay hệ thống.
+- Bản Lite biên dịch với `--no-default-features --features lite`. Sync V2 tiếp tục dùng Wasmtime và Cranelift. Giữ Sync V2 cho đến khi có bằng chứng đầy đủ về độ tin cậy của Sync V1 trên dữ liệu được phép dùng.
+- TUI, REST/MCP, tác nhân và tích hợp tự động hóa, lịch gửi, xem trước tài liệu trong app và trình cập nhật tự động thuộc Full. Lite giữ thao tác mở và lưu tệp.
+- Ưu tiên bảo vệ phiên, RAM thấp, CPU thấp và pin. Giữ nguyên các hành vi giao thức đã xác minh. Chỉ bật tính năng bổ sung khi nó phục vụ trực tiếp phạm vi trên.
+
+## Tiêu chí kiểm chứng
+
+| Hạng mục | Bằng chứng cần có |
+| --- | --- |
+| Build | Release MSVC AMD64 từ lockfile, đầy đủ license và checksum trong ZIP portable. |
+| Bảo mật | Test dữ liệu phiên riêng biệt, tên tệp tải xuống an toàn, ranh giới Full/Lite và rà soát dependency theo đúng target. |
+| Chức năng | Kiểm tra fixture và smoke CI. Xác nhận GUI, âm thanh, camera, thông báo và các luồng giữ lại theo [hướng dẫn Windows](docs/lite/RUN_LITE_WINDOWS.md). |
+| Tài nguyên | Đo startup, idle/tray, cuộc gọi và sau cuộc gọi. So Working Set, Private Bytes, CPU, Disk I/O và tiến trình con trên cùng máy và điều kiện. [Quy trình đo](docs/lite/BENCHMARK_WINDOWS.md) |
+
+Dung lượng EXE/ZIP là số đo phân phối. Dùng collector trên ASUS để xác nhận lợi ích RAM, CPU và pin. Mọi CI và smoke của dự án dùng fixture hoặc hồ sơ tạm. Không dùng tài khoản Zalo thật, không commit dữ liệu phiên, nội dung chat, ảnh QR hoặc capture thô. Giữ `main` riêng và push các mốc trên `lite/implementation`.

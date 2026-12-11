@@ -6,8 +6,9 @@ Operating guide for AI agents and humans working in this repository.
 
 `ctdozlite` (`zalo-rust`) is a native Zalo desktop client written in Rust: `egui` GUI, `ratatui` TUI, a Tokio worker for network I/O, and a local SQLite message store. No Node.js, no Electron, no Chromium.
 
-- Repository: <https://github.com/ctdoteam1110/ctdozlite>
-- Rust 1.75+ / edition 2021
+- Working fork: <https://github.com/huykhue-maker/ctdozlite>
+- Upstream: <https://github.com/ctdoteam1110/ctdozlite>
+- Rust 1.100.1 for Windows Lite CI / edition 2021
 - Product docs are Vietnamese (`docs/`, `README.md`); engineering standards are English (`docs/standards/`)
 
 ## Commands
@@ -15,7 +16,7 @@ Operating guide for AI agents and humans working in this repository.
 | Task | Command |
 | :--- | :--- |
 | Build (debug) | `cargo build --locked` |
-| Build (release binary) | `cargo build --release --locked --bin zalo-rust` |
+| Build (release binary) | `cargo build --release --locked --bin ctdozlite` |
 | Test | `cargo test --locked` |
 | Format | `cargo fmt --all` |
 | Lint | `cargo clippy --all-targets -- -D warnings` |
@@ -23,6 +24,15 @@ Operating guide for AI agents and humans working in this repository.
 | Run TUI | `cargo run -- --tui --qr` |
 
 `CMAKE_POLICY_VERSION_MINIMUM=3.5` is required when building against CMake 4.x (see `docs/KHAC_PHUC_SU_CO.md`).
+
+## Windows Lite
+
+- Continue from `lite/implementation`. Preserve `lite/windows-baseline` as measurement history. Keep `main` untouched during Lite work.
+- Read [PROJECT_SPEC.md](PROJECT_SPEC.md) and [HANDOVER.md](HANDOVER.md) before choosing the next milestone.
+- Use `--no-default-features --features lite` for the Lite edition. Keep Sync V2, GUI chat, attachments, calling and notifications in scope.
+- On Windows x64, use [the setup script](docs/lite/setup-windows.ps1) and the [portable test guide](docs/lite/RUN_LITE_WINDOWS.md). The workflow named **Zalo Lite Windows x64** produces the portable artifact.
+- Use isolated temporary profiles and synthetic fixtures. Keep real Zalo accounts, sessions and personal data out of development and CI.
+- Each Cloud task has an isolated workspace. Reuse its checkout and the saved environment when present.
 
 ## Architecture Map
 
