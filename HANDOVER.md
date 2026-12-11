@@ -87,3 +87,11 @@ Bản `e647d46` xuất `ZaloLite-Windows-x64-TestKit.zip` (32.606.163 byte), g�
 - Mốc F giữ backoff và recovery hiện có, thêm chẩn đoán cục bộ tùy chọn bằng `--diagnostics`, với giới hạn 128 KiB và dữ liệu theo danh sách cho phép. SQLite quick_check được thực thi trên fixture, còn kiểm tra mạng đổi tuyến, Sleep/Wake, phiên thật và vận hành dài ngày cần Windows thực.
 - Ảnh chụp giao diện cho thấy nút tạo mã QR có thể nằm dưới nếp cuộn của cửa sổ hẹp. Nhevio dùng bố cục đăng nhập gọn theo chiều cao cửa sổ tính bằng DIP, giữ cuộn cho kích thước thấp hơn. Ca này cần đối chiếu ở DPI 180% trên ASUS.
 - TestKitFixture dùng bảng màu trùng với nền thực tế của egui. Ca regression đạt ngưỡng tương phản 4,5:1 cho chữ trong cả giao diện sáng lẫn tối. README của ZIP hướng dẫn mở ứng dụng, chạy Standard và tìm tệp bàn giao.
+
+### Xác minh và bước tiếp theo
+
+- Mã nguồn ứng viên hiện ở `f2eb1b567060f5c3262f24cc24bc6af1172feab2`. Linux đạt 365 test Lite, 425 test Full và 5 test TestKit. Fixture riêng đi qua 512 hội thoại, các tập 1.000/10.000/50.000 tin, SQLite quick_check, media tổng hợp, nhả texture handle và kết thúc worker. [Windows CI của ứng viên](https://github.com/huykhue-maker/ctdozlite/actions/runs/48814765687)
+- Xvfb xác minh nút tạo mã QR còn hiện ở cửa sổ hẹp 642 × 580 DIP tại các tỷ lệ mô phỏng 125%, 150%, 175%, 180% và 200%. Các ảnh này xác minh bố cục egui trên màn hình ảo Linux. Windows DPI, 120 Hz, bộ gõ tiếng Việt, khả năng truy cập và hiệu năng cuộn cần đối chiếu trên ASUS.
+- Tái tạo môi trường bằng script Cloud hoặc Windows đã lưu trong kho. Dùng workflow Windows x64 và chỉ chọn artifact có CI thành công trùng SHA mã nguồn. [Thiết lập Cloud](docs/lite/CODEX_CLOUD.md) · [Thiết lập Windows](docs/lite/setup-windows.ps1)
+- Chạy Standard trước trên ASUS và lưu `Reports/AI_HANDOFF_ALL.zip`. Sau đó kiểm tra riêng đăng nhập thử, lưu phiên, lịch sử, gửi ảnh/tệp, mất mạng, Sleep/Wake, cuộc gọi, tài nguyên sau cuộc gọi và thoát. Ưu tiên các cặp đo logged-in idle và post-call idle có cùng nguồn điện và trạng thái màn hình.
+- Những màn hình soạn tin, cuộc gọi và xem ảnh đang dùng theme chung. Kiểm thử chức năng và bố cục các màn hình này trên Windows trước khi đổi hành vi hoặc mặc định media. Chỉ cân nhắc đổi Wasmtime, codec, worker và cache đã đăng nhập sau khi có baseline tương ứng. Installer để sau khi thẩm định portable.

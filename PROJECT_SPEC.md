@@ -41,3 +41,9 @@ Express, Standard và Deep tự chạy kế hoạch theo chặng và xuất mộ
 Standard là lựa chọn mặc định. Khi hủy, báo cáo giữ kết quả đã thu và ghi SKIP cho chặng chưa chạy. Real Usage cần xác thực và có người tham gia nên lượt tự động ghi SKIP. Đối chiếu với lượt cũ yêu cầu cùng chế độ, phạm vi và điều kiện phần cứng quan sát được. Báo cáo lượt lỗi hoặc đã hủy chỉ dùng để chẩn đoán.
 
 Harness riêng đo production subsystems với dữ liệu tổng hợp từ 1.000 đến 50.000 tin nhắn. Báo cáo phân biệt cửa sổ Lite, fixture subsystem, codec app-local và số đo cần xác minh trên máy thật. [Hướng dẫn TestKit](tools/windows-testkit/README_VI.md)
+
+## Nhevio Windows x64 Release Candidate
+
+Gói portable có `App/Nhevio.exe`, hai launcher, các DLL app-local, logo, ghi công, giấy phép, TestKit 2.0 và manifest kiểm tra SHA-256. Launcher ứng dụng chọn gốc gói làm thư mục làm việc để tương thích hồ sơ bản trước. Phiên bản hiển thị, ID nội bộ và commit build có mục đích riêng. FFmpeg được người dùng đặt app-local theo hướng dẫn. [Hướng dẫn Windows](docs/lite/RUN_LITE_WINDOWS.md)
+
+Giao diện dùng palette sáng và tối, bố cục đăng nhập thích ứng kích thước cửa sổ và điều hướng có nhãn. Các chế độ Eco, Balanced mặc định và Performance điều chỉnh ngân sách texture và chuyển động. TestKit ghi phần cứng, còn chính sách runtime chỉ sử dụng tín hiệu bộ nhớ và nguồn điện đã có. `--diagnostics` tùy chọn ghi các sự kiện vòng đời và counter tiến trình tại chỗ. [Thiết kế](DESIGN_SYSTEM.md) · [Hiệu năng](PERFORMANCE_BASELINE.md) · [Việc còn xác minh](KNOWN_ISSUES.md)
