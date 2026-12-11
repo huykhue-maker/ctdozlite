@@ -19,7 +19,7 @@ const FILES: &[&str] = &[
     "OPTIMIZATION_RECOMMENDATIONS.md",
 ];
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(crate) struct Step {
     pub name: &'static str,
     pub status: &'static str,
@@ -79,8 +79,12 @@ fn json_file(path: &Path, value: &Value) -> io::Result<()> {
 }
 
 pub(crate) fn export(path: &Path) -> io::Result<()> {
-    let temp = path.join("AI_HANDOFF.zip.tmp");
-    let mut archive = zip::ZipWriter::new(File::create(&temp)?);
+    export_to(path, &path.join("AI_HANDOFF.zip"))
+}
+
+pub(crate) fn export_to(path: &Path, target: &Path) -> io::Result<()> {
+    let temp = path.join(".handoff.tmp");
+    let mut archive = zip::ZipWriter::new(File::create_new(&temp)?);
     for file in FILES.iter().copied().chain(
         ["COMPARISON.csv"]
             .into_iter()
@@ -90,11 +94,6 @@ pub(crate) fn export(path: &Path) -> io::Result<()> {
         io::copy(&mut File::open(path.join(file))?, &mut archive)?;
     }
     archive.finish()?.sync_all()?;
-    // The report is immutable once complete. A repeated export can reuse it.
-    let target = path.join("AI_HANDOFF.zip");
-    if target.exists() {
-        fs::remove_file(&target)?;
-    }
     fs::rename(temp, target)
 }
 
@@ -287,6 +286,19 @@ pub(crate) fn write(
     samples: &[Sample],
     previous: Option<&Path>,
 ) -> io::Result<()> {
+    write_files(path, mode, app_hash, hardware, steps, samples, previous)?;
+    export(path)
+}
+
+pub(crate) fn write_files(
+    path: &Path,
+    mode: &str,
+    app_hash: Option<&str>,
+    hardware: &Value,
+    steps: &[Step],
+    samples: &[Sample],
+    previous: Option<&Path>,
+) -> io::Result<()> {
     let profile = json!({"schema_version": 1, "toolkit_version": env!("CARGO_PKG_VERSION"), "hardware": hardware});
     json_file(&path.join("HARDWARE.json"), &profile)?;
     json_file(&path.join("hardware-profile.json"), &profile)?;
@@ -327,7 +339,7 @@ pub(crate) fn write(
         .collect();
     let mut benchmark = json!({
         "schema_version": 1, "toolkit_version": env!("CARGO_PKG_VERSION"), "mode": mode,
-        "app_sha256": app_hash, "test_options": hardware.get("test_options"), "media": hardware.get("media_benchmark"), "usage_markers": hardware.get("usage_markers"), "official_comparison": hardware.get("official_comparison"), "official_workload_comparison": hardware.get("official_workload_comparison"), "battery": hardware.get("battery_test"), "steps": steps, "sample_count": samples.len(),
+        "app_sha256": app_hash, "subsystems": hardware.get("subsystems"), "run_outcome": hardware.get("run_outcome"), "execution_scope": hardware.get("execution_scope"), "test_options": hardware.get("test_options"), "media": hardware.get("media_benchmark"), "usage_markers": hardware.get("usage_markers"), "official_comparison": hardware.get("official_comparison"), "official_workload_comparison": hardware.get("official_workload_comparison"), "battery": hardware.get("battery_test"), "steps": steps, "sample_count": samples.len(),
         "workload_scope": if mode == "full" { "production Quick then separately labelled offline synthetic harness" } else { "see mode and phase" },
         "target_interval_ms": if matches!(mode, "media" | "ci_media") { 500 } else { 2000 }, "first_window_ms": startup,
         "window_message_responsive_ms": responsive, "authenticated_ui_ready_ms": null,
@@ -366,6 +378,10 @@ pub(crate) fn write(
         }) && old_bench.as_ref().is_some_and(|v| {
             v["mode"] == mode
                 && v["schema_version"] == 1
+                && v["execution_scope"] == hardware["execution_scope"]
+                && v["test_options"]["idle_seconds"] == hardware["test_options"]["idle_seconds"]
+                && v["test_options"]["fixture_seconds"]
+                    == hardware["test_options"]["fixture_seconds"]
                 && v["test_options"]["requested_duration_minutes"]
                     == hardware["test_options"]["requested_duration_minutes"]
                 && v["first_window_ms"].is_number()
@@ -542,7 +558,7 @@ pub(crate) fn write(
     fs::write(path.join("OPTIMIZATION_RECOMMENDATIONS.md"), &advice)?;
     #[cfg(not(windows))]
     fs::write(path.join("optimization-recommendations.md"), advice)?;
-    export(path)
+    Ok(())
 }
 
 #[cfg(test)]

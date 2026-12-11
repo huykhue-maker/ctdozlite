@@ -1,6 +1,8 @@
 //! Application adapter and the Quick Test lifecycle.
 
 use crate::{
+    adapter::App,
+    automation::{readiness, window, Command as WindowCommand},
     collector::{Attached, Collector, Job},
     hardware, package,
     report::{self, Sample, Step},
@@ -39,38 +41,6 @@ impl Options {
             "comparison" | "real_usage" | "battery" | "media" => None,
             _ => None,
         }
-    }
-}
-
-pub(crate) struct App {
-    binary: PathBuf,
-}
-
-impl App {
-    fn new(root: &Path) -> Self {
-        Self {
-            binary: root.join(package::APP),
-        }
-    }
-    fn command(&self) -> Command {
-        let mut command = Command::new(&self.binary);
-        command
-            .current_dir(self.binary.parent().unwrap())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        command
-    }
-    fn open(&self, profile: &Path) -> std::io::Result<(Child, Job)> {
-        let mut command = self.command();
-        command.creation_flags(CREATE_NO_WINDOW);
-        command
-            .args(["--gui", "--testkit-control", "--data-dir"])
-            .arg(profile)
-            .stdin(Stdio::piped());
-        let mut child = command.spawn()?;
-        let job = Job::own(&mut child)?;
-        Ok((child, job))
     }
 }
 
@@ -140,7 +110,7 @@ fn attach_official(selected: Option<u32>) -> Option<Attached> {
     Some(process)
 }
 
-fn step(name: &'static str, status: &'static str, reason: &'static str) -> Step {
+pub(crate) fn step(name: &'static str, status: &'static str, reason: &'static str) -> Step {
     Step {
         name,
         status,
@@ -148,104 +118,6 @@ fn step(name: &'static str, status: &'static str, reason: &'static str) -> Step 
         milliseconds: None,
         exit_code: None,
     }
-}
-
-pub(crate) fn wide(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain([0]).collect()
-}
-
-fn window(pid: u32) -> Option<HWND> {
-    struct Search {
-        pid: u32,
-        found: HWND,
-    }
-    unsafe extern "system" fn visit(hwnd: HWND, param: LPARAM) -> i32 {
-        // SAFETY: EnumWindows invokes this synchronously with the live Search pointer.
-        let search = unsafe { &mut *(param as *mut Search) };
-        let mut owner = 0;
-        unsafe { GetWindowThreadProcessId(hwnd, &mut owner) };
-        if owner == search.pid
-            && unsafe { IsWindowVisible(hwnd) } != 0
-            && unsafe { GetWindow(hwnd, GW_OWNER) }.is_null()
-        {
-            search.found = hwnd;
-            return 0;
-        }
-        1
-    }
-    let mut search = Search {
-        pid,
-        found: std::ptr::null_mut(),
-    };
-    unsafe { EnumWindows(Some(visit), (&mut search as *mut Search) as LPARAM) };
-    (!search.found.is_null()).then_some(search.found)
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum WindowState {
-    Gone,
-    Hidden,
-    Minimized,
-    Tray,
-    Visible,
-}
-
-fn classify_window(visible: bool, minimized: bool, tool_window: bool) -> WindowState {
-    match (visible, minimized, tool_window) {
-        (_, true, true) => WindowState::Tray,
-        (false, _, _) => WindowState::Hidden,
-        (true, true, false) => WindowState::Minimized,
-        (true, false, false) => WindowState::Visible,
-        (true, false, true) => WindowState::Hidden,
-    }
-}
-
-fn window_state(hwnd: HWND, pid: u32) -> WindowState {
-    let mut actual = 0;
-    // SAFETY: Window APIs accept stale handles and return failure; validate the owner before reuse.
-    unsafe {
-        if GetWindowThreadProcessId(hwnd, &mut actual) == 0 || actual != pid {
-            return WindowState::Gone;
-        }
-        classify_window(
-            IsWindowVisible(hwnd) != 0,
-            IsIconic(hwnd) != 0,
-            GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW as isize != 0,
-        )
-    }
-}
-
-fn readiness(child: &Child, started: Instant, warm: bool, cancel: &AtomicBool) -> Step {
-    let name = if warm {
-        "warm_window_responsive"
-    } else {
-        "first_window_responsive"
-    };
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline && !cancel.load(Ordering::Relaxed) {
-        if let Some(hwnd) = window(child.id()) {
-            // SAFETY: Sends a bounded no-op to the discovered window. Null discards the result.
-            if unsafe {
-                SendMessageTimeoutW(
-                    hwnd,
-                    WM_NULL,
-                    0,
-                    0,
-                    SMTO_ABORTIFHUNG,
-                    200,
-                    std::ptr::null_mut(),
-                )
-            } != 0
-            {
-                return Step {
-                    milliseconds: Some(started.elapsed().as_millis() as u64),
-                    ..step(name, "pass", "window_message_pump_responded")
-                };
-            }
-        }
-        std::thread::sleep(Duration::from_millis(30));
-    }
-    step(name, "skip", "message_pump_response_not_observed")
 }
 
 fn wait_exit(child: &mut Child, duration: Duration) -> Option<i32> {
@@ -321,9 +193,20 @@ struct Runs<'a> {
     progress: &'a dyn Fn(&str),
     exit_failed: bool,
     options: Options,
+    events: Option<&'a dyn Fn(crate::orchestrator::Event)>,
 }
 
 impl Runs<'_> {
+    fn record(&mut self, row: Sample) {
+        if let Some(events) = self.events {
+            events(crate::orchestrator::Event::Sample {
+                cpu: row.cpu_percent_machine,
+                private: row.private_bytes,
+            });
+        }
+        self.rows.push(row);
+    }
+
     fn phase(&mut self, child: &mut Child, job: &Job, name: &'static str, seconds: u64) {
         let end = Instant::now() + Duration::from_secs(seconds);
         loop {
@@ -340,7 +223,7 @@ impl Runs<'_> {
             let start = Instant::now();
             let mut row = self.collector.sample(job, name);
             row.client = "lite";
-            self.rows.push(row);
+            self.record(row);
             let delay = Duration::from_secs(2).saturating_sub(start.elapsed());
             let pause = (Instant::now() + delay).min(end);
             while Instant::now() < pause && !self.cancel.load(Ordering::Relaxed) {
@@ -360,9 +243,9 @@ impl Runs<'_> {
         (self.progress)(if sent {
             "Đang yêu cầu Lite thoát, lưu cấu hình và dọn tiến trình."
         } else {
-            "Chọn Thoát từ khay hoặc dùng Ctrl+Q khi cửa sổ Lite đang có tiêu điểm."
+            "Kênh yêu cầu thoát không khả dụng. Đang kiểm tra trạng thái tiến trình."
         });
-        let end = Instant::now() + Duration::from_secs(25);
+        let end = Instant::now() + Duration::from_secs(if sent { 25 } else { 2 });
         let mut code = None;
         while Instant::now() < end && (sent || !self.cancel.load(Ordering::Relaxed)) {
             if let Ok(Some(status)) = child.try_wait() {
@@ -438,72 +321,47 @@ impl Runs<'_> {
                 if express { 8 } else { 15 },
             );
             (self.progress)("Đo idle ổn định. Giữ cửa sổ mở và để ứng dụng chạy yên.");
-            self.phase(
-                &mut child,
-                &job,
-                "idle",
-                if express { 45 } else { idle_secs },
-            );
+            self.phase(&mut child, &job, "idle", idle_secs);
             if window(child.id()).is_some() {
                 self.steps.push(step("idle", "pass", "window_available"));
             }
-            if let Some(hwnd) =
-                window(child.id()).filter(|_| !express && !self.cancel.load(Ordering::Relaxed))
+            if let Some(hwnd) = window(child.id()).filter(|_| !self.cancel.load(Ordering::Relaxed))
             {
-                (self.progress)("Đo cửa sổ thu nhỏ trong 25 giây.");
-                unsafe { ShowWindowAsync(hwnd, SW_MINIMIZE) };
-                std::thread::sleep(Duration::from_millis(250));
-                let minimized = unsafe { IsIconic(hwnd) } != 0;
+                (self.progress)("Đo cửa sổ thu nhỏ.");
+                let minimized = WindowCommand::Minimize.run(&mut child, hwnd, self.cancel);
                 self.steps.push(if minimized {
                     step("minimize", "pass", "window_minimized")
                 } else {
                     step("minimize", "fail", "window_not_minimized")
                 });
                 if minimized {
-                    self.phase(&mut child, &job, "minimized", 25);
+                    self.phase(&mut child, &job, "minimized", if express { 15 } else { 25 });
                 }
-                if window(child.id()) == Some(hwnd) {
-                    unsafe { ShowWindowAsync(hwnd, SW_RESTORE) };
-                    std::thread::sleep(Duration::from_millis(300));
+                if minimized && !self.cancel.load(Ordering::Relaxed) {
+                    let restored = WindowCommand::RestoreWindow.run(&mut child, hwnd, self.cancel);
+                    self.steps.push(if restored {
+                        step("restore_minimized", "pass", "window_visible")
+                    } else {
+                        step("restore_minimized", "fail", "window_restore_timeout")
+                    });
                 }
             }
-            if let Some(hwnd) =
-                window(child.id()).filter(|_| !express && !self.cancel.load(Ordering::Relaxed))
+            if let Some(hwnd) = window(child.id()).filter(|_| !self.cancel.load(Ordering::Relaxed))
             {
-                (self.progress)("Kiểm tra chuyển ra khay. Giữ ứng dụng trong khay khoảng 35 giây.");
-                unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
-                let start = Instant::now();
-                while window_state(hwnd, child.id()) != WindowState::Tray
-                    && matches!(child.try_wait(), Ok(None))
-                    && start.elapsed() < Duration::from_secs(4)
-                    && !self.cancel.load(Ordering::Relaxed)
-                {
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                let hidden = window_state(hwnd, child.id()) == WindowState::Tray
-                    && matches!(child.try_wait(), Ok(None));
+                (self.progress)("Kiểm tra chuyển ra khay và đo khi chạy nền.");
+                let hidden = WindowCommand::Park.run(&mut child, hwnd, self.cancel);
                 self.steps.push(if hidden {
                     step("tray", "pass", "iconic_tray_toolwindow_process_alive")
                 } else {
                     step("tray", "skip", "tray_transition_not_observed")
                 });
                 if hidden {
-                    self.phase(&mut child, &job, "tray", 35);
+                    self.phase(&mut child, &job, "tray", if express { 20 } else { 35 });
                 }
-                if hidden {
-                    (self.progress)(
-                        "Nhấp biểu tượng Zalo Lite trong khay hệ thống để khôi phục cửa sổ.",
-                    );
-                    let start = Instant::now();
-                    while window_state(hwnd, child.id()) != WindowState::Visible
-                        && start.elapsed() < Duration::from_secs(25)
-                        && !self.cancel.load(Ordering::Relaxed)
-                        && matches!(child.try_wait(), Ok(None))
-                    {
-                        std::thread::sleep(Duration::from_millis(100));
-                    }
-                }
-                let restored = hidden && window_state(hwnd, child.id()) == WindowState::Visible;
+                let restored = hidden && !self.cancel.load(Ordering::Relaxed) && {
+                    (self.progress)("Khôi phục Lite từ khay qua kênh điều khiển riêng.");
+                    WindowCommand::RestoreTray.run(&mut child, hwnd, self.cancel)
+                };
                 self.steps.push(if restored {
                     step("restore", "pass", "window_visible")
                 } else {
@@ -542,23 +400,21 @@ impl Runs<'_> {
         &mut self,
         root: &Path,
         report_dir: &Path,
-        verify_only: bool,
-    ) -> std::io::Result<()> {
+        fixture_seconds: u64,
+        datasets: &str,
+    ) -> std::io::Result<Option<serde_json::Value>> {
+        let verify_only = fixture_seconds == 0;
         let scratch = report_dir.join(".full-fixture");
         std::fs::create_dir(&scratch)?;
         let _cleanup = Scratch(scratch.clone());
         let exe = root.join("TestKit/TestKitFixture.exe");
         (self.progress)("Full · chuẩn bị SQLite, bộ ảnh và luồng reconnect tổng hợp cục bộ.");
         let started = Instant::now();
-        let fixture_seconds = if verify_only {
-            0
-        } else {
-            self.options.seconds(1200)
-        };
         let Ok(mut child) = Command::new(exe)
             .current_dir(&scratch)
             .arg(&scratch)
             .arg(fixture_seconds.to_string())
+            .arg(datasets)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -567,15 +423,15 @@ impl Runs<'_> {
         else {
             self.steps
                 .push(step("full_fixture", "fail", "fixture_launcher_unavailable"));
-            return Ok(());
+            return Ok(None);
         };
         let Ok(job) = Job::own(&mut child) else {
             self.steps
                 .push(step("full_fixture", "fail", "fixture_job_unavailable"));
-            return Ok(());
+            return Ok(None);
         };
         let time_limit = Duration::from_secs(if verify_only {
-            90
+            120
         } else {
             fixture_seconds + 80
         });
@@ -605,7 +461,7 @@ impl Runs<'_> {
                 }
                 let mut row = self.collector.sample(&job, phase);
                 row.client = "synthetic_harness";
-                self.rows.push(row);
+                self.record(row);
                 next += Duration::from_secs(2);
                 if next <= Instant::now() {
                     next = Instant::now() + Duration::from_secs(2);
@@ -635,7 +491,10 @@ impl Runs<'_> {
         self.steps.push(result);
         drop(job);
         let _ = child.wait();
-        Ok(())
+        let evidence = std::fs::read(scratch.join("evidence.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        Ok(evidence)
     }
 }
 
@@ -725,7 +584,7 @@ impl Runs<'_> {
                     let _ = child.wait();
                     continue;
                 }
-                executable_bytes = lite.binary.metadata().ok().map(|file| file.len());
+                executable_bytes = lite.executable_bytes();
                 (ClientProcess::Owned(child, job), "owned_job")
             } else {
                 let Some(attached) = attach_official(self.options.official_pid) else {
@@ -1179,6 +1038,7 @@ pub(crate) fn run(
         progress,
         exit_failed: false,
         options,
+        events: None,
     };
     progress("Đang kiểm tra SHA-256, PE x64 và runtime.");
     let verified = package::verify(root);
@@ -1193,7 +1053,7 @@ pub(crate) fn run(
     }
     let ready = run.steps.iter().all(|entry| entry.status == "pass");
     if mode == "ci_full_data" && ready {
-        run.full_fixture(root, &path, true)?;
+        run.full_fixture(root, &path, 0, "1000,10000,50000")?;
     } else if matches!(mode, "media" | "ci_media") && ready && !cancel.load(Ordering::Relaxed) {
         let scratch = path.join(".media-fixture");
         std::fs::create_dir(&scratch)?;
@@ -1283,7 +1143,7 @@ pub(crate) fn run(
         }
     }
     if mode == "full" && ready && !cancel.load(Ordering::Relaxed) {
-        run.full_fixture(root, &path, false)?;
+        run.full_fixture(root, &path, options.seconds(1200), "1000,10000,50000")?;
     }
     let previous = latest_other(root, Some(&path));
     progress("Đang tạo dashboard offline và AI_HANDOFF.zip.");
@@ -1317,14 +1177,18 @@ pub(crate) fn latest_other(root: &Path, exclude: Option<&Path>) -> Option<PathBu
         .filter(|p| {
             Some(p.as_path()) != exclude
                 && p.join("REPORT.html").is_file()
-                && p.join("AI_HANDOFF.zip").is_file()
+                && p.join("BENCHMARK.json").is_file()
         })
         .max()
 }
 
+mod automatic;
+pub(crate) use automatic::automatic;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::automation::{classify_window, WindowState};
     #[test]
     fn distinguishes_minimized_tray_and_restored_states() {
         assert_eq!(classify_window(true, true, false), WindowState::Minimized);

@@ -63,7 +63,7 @@ try {
     $report = @(Get-ChildItem -LiteralPath "$unpacked/Reports" -Directory)
     if ($report.Count -ne 1) { throw 'Expected exactly one extracted preflight report.' }
     $result = Get-Content -LiteralPath "$($report[0].FullName)/BENCHMARK.json" -Raw | ConvertFrom-Json
-    if ($result.schema_version -ne 1 -or $result.toolkit_version -ne '1.1.0' -or $result.mode -ne 'ci_preflight' -or
+    if ($result.schema_version -ne 1 -or $result.toolkit_version -ne '2.0.0' -or $result.mode -ne 'ci_preflight' -or
         !($result.steps | Where-Object { $_.name -eq 'package' -and $_.status -eq 'pass' })) {
         throw 'Preflight did not verify the staged package.'
     }
@@ -72,17 +72,24 @@ try {
         $expected = @('REPORT.html','SUMMARY.md','HARDWARE.json','BENCHMARK.json','METRICS.csv','ERRORS.log','OPTIMIZATION_RECOMMENDATIONS.md')
         if (Compare-Object $expected @($handoff.Entries.FullName)) { throw 'Invalid handoff contents.' }
     } finally { $handoff.Dispose() }
-    $full = Start-Process -FilePath "$unpacked/TestKit/TestKit.exe" -ArgumentList '--ci-full-data' -PassThru -Wait
-    if ($full.ExitCode -ne 0) { throw "TestKit Full data fixture exited $($full.ExitCode)" }
     if ($SmokeFfmpeg) {
         Copy-Item -LiteralPath $SmokeFfmpeg -Destination "$unpacked/App/ffmpeg.exe"
-        $fixture = Start-Process -FilePath "$unpacked/TestKit/TestKit.exe" -ArgumentList '--ci-media' -PassThru -Wait
-        if ($fixture.ExitCode -ne 0) { throw "TestKit FFmpeg fixture exited $($fixture.ExitCode)" }
-        $media = @(Get-ChildItem -LiteralPath "$unpacked/Reports" -Directory | ForEach-Object {
-            Get-Content -LiteralPath "$($_.FullName)/BENCHMARK.json" -Raw | ConvertFrom-Json
-        } | Where-Object { $_.mode -eq 'ci_media' })
-        if ($media.Count -ne 1 -or $media[0].media.status -ne 'pass') { throw 'TestKit software H.264 fixture failed.' }
     }
+    $automatic = Start-Process -FilePath "$unpacked/TestKit/TestKit.exe" -ArgumentList '--ci-automatic' -PassThru -Wait
+    if ($automatic.ExitCode -ne 0) { throw "TestKit automatic pipeline exited $($automatic.ExitCode)" }
+    $archive = [IO.Compression.ZipFile]::OpenRead("$unpacked/Reports/AI_HANDOFF_ALL.zip")
+    try {
+        if (Compare-Object $expected @($archive.Entries.FullName)) { throw 'Invalid automatic handoff contents.' }
+        $reader = [IO.StreamReader]::new($archive.GetEntry('BENCHMARK.json').Open())
+        try { $automaticReport = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+        if ($automaticReport.mode -ne 'ci_automatic' -or $automaticReport.run_outcome -ne 'pass' -or
+            $automaticReport.execution_scope.gui -ne 'not_exercised' -or $automaticReport.execution_scope.live_calls -or
+            (Compare-Object @(1000,10000,50000) @($automaticReport.subsystems.datasets)) -or
+            !$automaticReport.subsystems.worker_joined -or !$automaticReport.subsystems.synthetic_audio_mp3_bytes) {
+            throw 'Automatic workload evidence is incomplete.'
+        }
+        if ($SmokeFfmpeg -and $automaticReport.media.status -ne 'pass') { throw 'TestKit software H.264 fixture failed.' }
+    } finally { $archive.Dispose() }
     $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     Write-Output "TestKit ZIP SHA-256 $sha"
     if ($env:GITHUB_STEP_SUMMARY) { "TestKit ZIP SHA-256: $sha" >> $env:GITHUB_STEP_SUMMARY }

@@ -3025,6 +3025,12 @@ fn trim_black_borders(rgba: &[u8], w: usize, h: usize) -> (usize, usize, Vec<u8>
     (cw, ch, out)
 }
 
+/// Apply the production call-frame crop to a synthetic RGBA frame.
+#[cfg(feature = "testkit-fixtures")]
+pub fn crop_testkit_video_frame(rgba: &[u8], width: usize, height: usize) -> (usize, usize, Vec<u8>) {
+    trim_black_borders(rgba, width, height)
+}
+
 fn run_h264_ffmpeg_decoder(
     stop: Arc<AtomicBool>,
     h264_rx: std::sync::mpsc::Receiver<Vec<u8>>,

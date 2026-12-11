@@ -546,7 +546,7 @@ impl SystemCounters {
             r"\PhysicalDisk(_Total)\Disk Write Bytes/sec",
             r"\Memory\Page Reads/sec",
         ]) {
-            let path = crate::scenario::wide(path);
+            let path = crate::automation::wide(path);
             // SAFETY: The path lives through the call and counter is a writable handle slot.
             unsafe { PdhAddEnglishCounterW(query, path.as_ptr(), 0, counter) };
         }

@@ -7580,17 +7580,25 @@ impl eframe::App for ZaloGuiApp {
 #[cfg(windows)]
 static TESTKIT_QUIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Request the normal Windows Quit flow from the test process's private stdin.
+/// Accept Restore and Quit commands from the owned test process pipe.
 #[cfg(windows)]
-pub fn listen_for_testkit_quit(ctx: egui::Context) {
+pub fn listen_for_testkit_control(ctx: egui::Context) {
     let _ = std::thread::Builder::new()
-        .name("testkit-quit".into())
+        .name("testkit-control".into())
         .spawn(move || {
             use std::io::Read;
             let mut command = [0];
-            if std::io::stdin().lock().read_exact(&mut command).is_ok() && command == [b'Q'] {
-                TESTKIT_QUIT.store(true, std::sync::atomic::Ordering::Release);
-                ctx.request_repaint();
+            let mut input = std::io::stdin().lock();
+            while input.read_exact(&mut command).is_ok() {
+                match command[0] {
+                    b'R' => crate::single_instance::show_window(&ctx),
+                    b'Q' => {
+                        TESTKIT_QUIT.store(true, std::sync::atomic::Ordering::Release);
+                        ctx.request_repaint();
+                        break;
+                    }
+                    _ => break,
+                }
             }
         });
 }
@@ -7602,6 +7610,19 @@ pub mod testkit_fixture {
 
     pub fn install_fonts(ctx: &egui::Context) {
         super::theme::setup_custom_fonts(ctx);
+    }
+
+    pub fn render_avatar(
+        ui: &egui::Ui,
+        rect: egui::Rect,
+        url: &str,
+        textures: &std::collections::HashMap<String, egui::TextureHandle>,
+        loading: &mut std::collections::HashSet<String>,
+    ) {
+        super::theme::paint_user_avatar(
+            ui.painter(), rect.center(), rect.width() / 2.0, "Hội thoại", false,
+            Some(url), textures, loading,
+        );
     }
 
     pub fn render_messages(ui: &mut egui::Ui, rows: &[crate::store::StoredMessage], offset: Option<f32>) {

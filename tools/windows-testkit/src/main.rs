@@ -1,13 +1,21 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod adapter;
+#[cfg(windows)]
+mod advanced;
 #[cfg(any(windows, test))]
 mod advisor;
+#[cfg(windows)]
+mod automation;
 #[cfg(windows)]
 mod collector;
 #[cfg(windows)]
 mod hardware;
 #[cfg(windows)]
 mod media;
+#[cfg(windows)]
+mod orchestrator;
 #[cfg(any(windows, test))]
 mod package;
 #[cfg(any(windows, test))]
@@ -25,7 +33,37 @@ fn main() {
             .parent()
             .and_then(std::path::Path::parent)
             .ok_or_else(|| std::io::Error::other("package directory missing"))?;
+        if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--advanced")) {
+            advanced::show(root.to_path_buf())?;
+            return Ok(0);
+        }
+        if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--probe-hardware")) {
+            let path = std::env::args_os()
+                .nth(2)
+                .map(std::path::PathBuf::from)
+                .filter(|path| {
+                    path.parent() == Some(root.join("Reports").as_path()) && path.is_dir()
+                })
+                .ok_or_else(|| std::io::Error::other("invalid probe directory"))?;
+            let inventory = hardware::inventory(&path);
+            serde_json::to_writer(
+                std::fs::File::create_new(path.join(".hardware-probe.json"))?,
+                &inventory,
+            )
+            .map_err(std::io::Error::other)?;
+            return Ok(0);
+        }
         let mode = match std::env::args_os().nth(1).as_deref() {
+            Some(flag) if flag == "--ci-automatic" => {
+                let (_, passed) = scenario::automatic(
+                    root,
+                    orchestrator::Preset::Deep,
+                    &std::sync::atomic::AtomicBool::new(false),
+                    &|_| {},
+                    true,
+                )?;
+                return Ok(if passed { 0 } else { 1 });
+            }
             Some(flag) if flag == "--ci-preflight" => Some("ci_preflight"),
             Some(flag) if flag == "--ci-media" => Some("ci_media"),
             Some(flag) if flag == "--ci-full-data" => Some("ci_full_data"),

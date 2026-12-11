@@ -33,3 +33,9 @@ Full tổng hợp dùng harness riêng để đo dữ liệu SQLite, cuộn hộ
 TestKit 1.1 giữ phép đo startup, làm ấm và idle riêng. Phép đo bộ nhớ có nguồn PSAPI nhất quán và worker phụ đọc counter chậm. Báo cáo ghi độ phủ, overhead, median, peak, P95 và độ dốc. Express, Full, Real Usage, So sánh và Đo pin có chặng riêng. Kết quả Real Usage do người dùng xác nhận. So sánh gắn vào cây Zalo được người dùng chọn ở chế độ truy vấn.
 
 Mọi đánh giá RAM, CPU và pin trên ASUS cần kiểm thử lại trên cùng điều kiện. Snapshot hội thoại vẫn dùng schema tương thích và luồng ghi nguyên tử. Media tiếp tục xử lý luồng truyền, còn GUI giữ khung hình có ích cho lần vẽ kế tiếp. [Đối chiếu Phase 5–6](docs/lite/phase-5-6.md)
+
+## Phase 6.1 — TestKit 2.0
+
+Express, Standard và Deep tự chạy kế hoạch theo chặng và xuất một `AI_HANDOFF_ALL.zip`. GUI hiển thị số chặng đã xử lý, kết quả, thời gian, ETA và mẫu tài nguyên mới nhất. Benchmark worker quản lý tiến trình của lượt đo bằng Job Object. Các thao tác cửa sổ dựa trên PID và HWND. Khôi phục từ khay dùng stdin riêng của hồ sơ tạm.
+
+Harness riêng đo production subsystems với dữ liệu tổng hợp từ 1.000 đến 50.000 tin nhắn. Báo cáo phân biệt cửa sổ Lite, fixture subsystem, codec app-local và số đo cần xác minh trên máy thật. [Hướng dẫn TestKit](tools/windows-testkit/README_VI.md)

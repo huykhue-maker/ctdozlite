@@ -457,7 +457,7 @@ fn main() -> Result<()> {
                 }
                 #[cfg(windows)]
                 if testkit_control {
-                    gui::listen_for_testkit_quit(cc.egui_ctx.clone());
+                    gui::listen_for_testkit_control(cc.egui_ctx.clone());
                 }
                 Ok(Box::new(gui::ZaloGuiApp::new(
                     cc,
