@@ -211,17 +211,11 @@ impl eframe::App for Harness {
                     }
                 });
             }
-            let scroll = egui::ScrollArea::vertical();
-            let scroll = if stage < 3 {
-                scroll.vertical_scroll_offset((elapsed.as_secs_f32() * 220.0) % 18_000.0)
-            } else {
-                scroll
-            };
-            scroll.show_rows(ui, 20.0, self.rows.len(), |ui, range| {
-                for row in &self.rows[range] {
-                    ui.label(&row.text);
-                }
-            });
+            zalo_rust::gui::testkit_fixture::render_messages(
+                ui,
+                &self.rows,
+                (stage < 3).then(|| (elapsed.as_secs_f32() * 220.0) % 18_000.0),
+            );
         });
         ctx.request_repaint_after(Duration::from_millis(if stage < 3 { 33 } else { 1000 }));
     }
@@ -254,6 +248,15 @@ fn run() -> Result<()> {
     reconnect_cursor(1)?;
     let _ = generated_image(1)?;
     if duration == 0 {
+        let ctx = egui::Context::default();
+        zalo_rust::gui::testkit_fixture::install_fonts(&ctx);
+        let messages = store.messages_for(&thread_id(0), ROWS)?;
+        let frame = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                zalo_rust::gui::testkit_fixture::render_messages(ui, &messages, Some(100.0));
+            });
+        });
+        ensure!(!frame.shapes.is_empty(), "fixture production renderer did not emit shapes");
         std::fs::write(directory.join("status"), "data_verified")?;
         return Ok(());
     }
@@ -271,7 +274,8 @@ fn run() -> Result<()> {
     eframe::run_native(
         "Zalo Lite TestKit Fixture",
         options,
-        Box::new(move |_| {
+        Box::new(move |cc| {
+            zalo_rust::gui::testkit_fixture::install_fonts(&cc.egui_ctx);
             Ok(Box::new(Harness {
                 start: Instant::now(),
                 duration: Duration::from_secs(duration),

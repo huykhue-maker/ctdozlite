@@ -2152,35 +2152,85 @@ pub fn load_threads_cache() -> Vec<Thread> {
     Vec::new()
 }
 
+/// Borrow the same fields as Thread while limiting both snapshot size and transient allocations.
+#[derive(serde::Serialize)]
+struct PreloadedThread<'a> {
+    presentation: &'a SidebarPresentation,
+    id: &'a str,
+    name: &'a str,
+    preview: &'a str,
+    time: &'a str,
+    avatar: Option<&'a str>,
+    is_group: bool,
+    messages: &'a [ChatMessage],
+    unread: &'a crate::unread::UnreadState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vanish: Option<&'a VanishSetting>,
+}
+
+fn write_threads_snapshot(writer: impl std::io::Write, threads: &[Thread]) -> serde_json::Result<()> {
+    use serde::ser::SerializeSeq;
+    use serde::Serializer;
+    let mut serializer = serde_json::Serializer::new(writer);
+    let mut sequence = serializer.serialize_seq(Some(threads.len()))?;
+    for thread in threads {
+        sequence.serialize_element(&PreloadedThread {
+            presentation: &thread.presentation,
+            id: &thread.id,
+            name: &thread.name,
+            preview: &thread.preview,
+            time: &thread.time,
+            avatar: thread.avatar.as_deref(),
+            is_group: thread.is_group,
+            messages: &thread.messages[
+                thread.messages.len().saturating_sub(crate::store::MessageStore::PRELOAD_MSGS)..
+            ],
+            unread: &thread.unread,
+            vanish: thread.vanish.as_ref(),
+        })?;
+    }
+    sequence.end()
+}
+
 /// Persist thread-list snapshot strictly to `accounts/<uin>_threads.json` when `uin` is known
 /// (never touching a shared `threads_cache.json` across accounts).
 pub fn save_threads_cache_for(uin: &str, threads: &[Thread]) {
-    let keep = crate::store::MessageStore::PRELOAD_MSGS;
-    let slim: Vec<Thread> = threads
-        .iter()
-        .map(|t| Thread {
-            presentation: t.presentation.clone(),
-            unread: t.unread.clone(),
-            id: t.id.clone(),
-            name: t.name.clone(),
-            preview: t.preview.clone(),
-            time: t.time.clone(),
-            avatar: t.avatar.clone(),
-            is_group: t.is_group,
-            messages: t.messages[t.messages.len().saturating_sub(keep)..].to_vec(),
-            vanish: t.vanish.clone(),
-        })
-        .collect();
-    if let Ok(text) = serde_json::to_string(&slim) {
-        if crate::account_manager::is_safe_uin(uin) {
-            let _ = std::fs::create_dir_all("accounts");
-            let path = crate::account_manager::threads_snapshot_path(uin);
-            let _ = crate::data_dir::write_private_atomic(&path, text.as_bytes());
-            let _ = std::fs::remove_file("threads_cache.json");
-        } else {
-            let _ = std::fs::write("threads_cache.json", &text);
-        }
+    use std::io::Write;
+    let account = crate::account_manager::is_safe_uin(uin);
+    let path = if account {
+        let _ = std::fs::create_dir_all("accounts");
+        crate::account_manager::threads_snapshot_path(uin)
+    } else {
+        std::path::PathBuf::from("threads_cache.json")
+    };
+    let written = crate::data_dir::write_private_atomic_with(&path, |file| {
+        let mut writer = std::io::BufWriter::with_capacity(32 * 1024, file);
+        write_threads_snapshot(&mut writer, threads)?;
+        writer.flush()?;
+        Ok(())
+    });
+    if account && written.is_ok() {
+        let _ = std::fs::remove_file("threads_cache.json");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn thread_snapshot_preserves_schema_and_preload_window() {
+    let mut thread = Thread {
+        id: "synthetic".into(),
+        name: "Hội thoại tiếng Việt".into(),
+        avatar: Some("fixture".into()),
+        ..Thread::default()
+    };
+    let keep = crate::store::MessageStore::PRELOAD_MSGS;
+    thread.messages = (0..keep + 3)
+        .map(|index| ChatMessage { id: index.to_string(), ..ChatMessage::default() })
+        .collect();
+    let mut output = Vec::new();
+    write_threads_snapshot(&mut output, std::slice::from_ref(&thread)).unwrap();
+    thread.messages.drain(..3);
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&output).unwrap(), serde_json::json!([thread]));
 }
 
 /// Snapshot of the thread list for an instant first paint. Only the newest

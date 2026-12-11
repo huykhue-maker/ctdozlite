@@ -420,6 +420,13 @@ fn create_private_file(parent: &Path, prefix: &str) -> std::io::Result<(PathBuf,
 /// Returns an error if creating, writing, flushing, or replacing the file fails.
 pub fn write_private_atomic(path: &Path, contents: &[u8]) -> Result<()> {
     use std::io::Write;
+    write_private_atomic_with(path, |file| file.write_all(contents).context("Cannot write session"))
+}
+
+pub(crate) fn write_private_atomic_with(
+    path: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> Result<()>,
+) -> Result<()> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -427,7 +434,7 @@ pub fn write_private_atomic(path: &Path, contents: &[u8]) -> Result<()> {
     let (temporary, mut file) = create_private_file(parent, ".session-tmp")
         .with_context(|| format!("Cannot create temporary session in {}", parent.display()))?;
     let result = (|| -> Result<()> {
-        file.write_all(contents).context("Cannot write session")?;
+        write(&mut file)?;
         file.sync_all().context("Cannot flush session")?;
         drop(file);
         std::fs::rename(&temporary, path)
