@@ -11374,10 +11374,11 @@ pub fn parse_board_topics(resp: &Value) -> Vec<BoardTopic> {
     out
 }
 
-fn board_trace(label: &str, detail: &str) {
-    // Opt-in diagnostics: `CTDOZLITE_BOARD_TRACE=1` appends the board calls to `board_trace.log`
-    // (gitignored). Off by default: payloads carry conversation content.
-    if std::env::var("CTDOZLITE_BOARD_TRACE").ok().as_deref() != Some("1") {
+fn board_trace(label: &str, detail: impl std::fmt::Display) {
+    // A failed request may contain a URL and its parameters even when no board payload is returned.
+    if !crate::logger::sensitive_trace_enabled()
+        || std::env::var("CTDOZLITE_BOARD_TRACE").as_deref() != Ok("1")
+    {
         return;
     }
     use std::io::Write;
@@ -11432,11 +11433,11 @@ pub async fn list_board_topics(
             match board_get_json(s, &url).await {
                 Ok(v) => {
                     let topics = parse_board_topics(&v);
-                    board_trace("pin/list", &format!("ok topics={}", topics.len()));
+                    board_trace("pin/list", format_args!("ok topics={}", topics.len()));
                     return Ok(topics);
                 }
                 Err(e) => {
-                    board_trace("pin/list", &format!("err {e}"));
+                    board_trace("pin/list", format_args!("err {e}"));
                     errors.push(format!("pin/list: {e}"));
                 }
             }
@@ -11454,11 +11455,11 @@ pub async fn list_board_topics(
             match board_get_json(s, &url).await {
                 Ok(v) => {
                     let topics = parse_board_topics(&v);
-                    board_trace("board/list", &format!("ok topics={}", topics.len()));
+                    board_trace("board/list", format_args!("ok topics={}", topics.len()));
                     return Ok(topics);
                 }
                 Err(e) => {
-                    board_trace("board/list", &format!("err {e}"));
+                    board_trace("board/list", format_args!("err {e}"));
                     errors.push(format!("board/list: {e}"));
                 }
             }
@@ -11476,11 +11477,11 @@ pub async fn list_board_topics(
             match board_get_json(s, &url).await {
                 Ok(v) => {
                     let topics = parse_board_topics(&v);
-                    board_trace("friendboard/list", &format!("ok topics={}", topics.len()));
+                    board_trace("friendboard/list", format_args!("ok topics={}", topics.len()));
                     return Ok(topics);
                 }
                 Err(e) => {
-                    board_trace("friendboard/list", &format!("err {e}"));
+                    board_trace("friendboard/list", format_args!("err {e}"));
                     errors.push(format!("friendboard/list: {e}"));
                 }
             }
@@ -11501,17 +11502,20 @@ pub async fn list_board_topics(
             match board_get_json(s, &url).await {
                 Ok(v) => {
                     let topics = parse_board_topics(&v);
-                    board_trace("oneone/list", &format!("ok topics={}", topics.len()));
+                    board_trace("oneone/list", format_args!("ok topics={}", topics.len()));
                     return Ok(topics);
                 }
                 Err(e) => {
-                    board_trace("oneone/list", &format!("err {e}"));
+                    board_trace("oneone/list", format_args!("err {e}"));
                     errors.push(format!("oneone/list: {e}"));
                 }
             }
         }
     }
 
+    if cfg!(feature = "lite") {
+        anyhow::bail!("Không tải được nội dung đã ghim. Vui lòng thử lại.");
+    }
     anyhow::bail!("{}", errors.join(" · "))
 }
 

@@ -58,6 +58,32 @@ try {
     Compress-Archive -Path (Join-Path $root '*') -DestinationPath $zip -Force
     $unpacked = Join-Path $stage ('B' + [char]0x1ED9 + ' ki' + [char]0x1EC3 + 'm th' + [char]0x1EED)
     Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
+    foreach ($path in @('App/LICENSE-MIT', 'App/LICENSE-APACHE', 'App/CHANGELOG.md',
+        'App/VERSION.txt', 'App/branding/logo.svg', 'App/branding/app.ico', 'SHA256SUMS.txt')) {
+        if (!(Test-Path -LiteralPath (Join-Path $unpacked $path) -PathType Leaf)) {
+            throw "Missing portable deliverable: $path"
+        }
+    }
+
+    # Verify that selecting a saved-profile copy does not fall back to the new bundle.
+    $profileRoot = New-Item -ItemType Directory -Path "${unpacked} profiles"
+    foreach ($label in @('original profile', 'rollback copy')) {
+        $profile = New-Item -ItemType Directory -Path (Join-Path $profileRoot.FullName $label)
+        $stdout = Join-Path $profileRoot.FullName 'data-dir.txt'
+        $appPath = Join-Path $unpacked 'App/Nhevio.exe'
+        $probeArgs = @('--data-dir', ('"{0}"' -f $profile.FullName), '--print-data-dir')
+        $probe = Start-Process -FilePath $appPath -WorkingDirectory $unpacked -ArgumentList $probeArgs -RedirectStandardOutput $stdout -PassThru
+        if (!$probe.WaitForExit(15000)) {
+            $probe.Kill()
+            $probe.WaitForExit()
+            throw 'Portable profile selection timed out.'
+        }
+        $probe.WaitForExit()
+        if ($probe.ExitCode -ne 0 -or (Get-Content -LiteralPath $stdout -Raw).Trim() -ne $profile.FullName) {
+            throw 'Portable EXE chose an unexpected profile directory.'
+        }
+    }
+    Write-Output '::notice title=Portable profile verification::Explicit Unicode original and rollback directories verified in the extracted bundle'
     & (Join-Path $unpacked 'RUN_TEST.cmd') --ci-preflight
     if ($LASTEXITCODE -ne 0) { throw "Extracted TestKit preflight exited $LASTEXITCODE" }
     $report = @(Get-ChildItem -LiteralPath "$unpacked/Reports" -Directory)

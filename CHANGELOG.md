@@ -1,5 +1,10 @@
 # Changelog
 
+## Nhevio 0.1.7-rc.5
+
+- Preflight ZIP xác minh các tệp giấy phép, nhận diện và việc chọn riêng hồ sơ gốc hoặc bản sao phục hồi qua đường dẫn Unicode.
+- Lite bỏ trace nội dung đã ghim và tóm tắt lỗi tải tin ghim bằng thông báo an toàn.
+
 ## Nhevio 0.1.7-rc.4
 
 - Giữ module Wasmtime trong đợt đồng bộ đang chạy và giải phóng sau khi các batch đã xong.

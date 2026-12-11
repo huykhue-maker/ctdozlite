@@ -125,3 +125,8 @@ Bản `e647d46` xuất `ZaloLite-Windows-x64-TestKit.zip` (32.606.163 byte), g�
 - Lượt Windows của RC.3 tại `16e218b` lỗi biên dịch vì nhánh rút gọn metadata ảnh trả `Cow` và nhánh còn lại trả `String`. Sửa kiểu và gộp giao diện với RC.4 để tránh đóng gói một ZIP trung gian. [Lượt RC.3](https://github.com/huykhue-maker/ctdozlite/actions/runs/48825761109)
 - Wasmtime giữ module khi đợt sync hoặc batch còn hoạt động, rồi nhả cache ở cuối. SQLite page sync giữ read-point và vanish đã lưu, còn snapshot giao diện chỉ ghi cache khi DB thành công và thế hệ tài khoản còn trùng. RTCP chế độ thường chỉ nhận diện keyframe feedback. [Phép đo và giới hạn](PERFORMANCE_BASELINE.md)
 - Gói portable xác minh trường nhà phát triển/ghi công trong PE, phát hiện phiên bản từ PE và kiểm tra với CLI. Tài liệu hướng dẫn cập nhật cạnh nhau, sao lưu và khôi phục cùng người dùng Windows. Installer per-user được hoãn đến khi portable được chấp nhận và có điều kiện kiểm chứng riêng. [Hướng dẫn](docs/lite/RUN_LITE_WINDOWS.md)
+
+## RC.5 — Kiểm chứng gói và hồ sơ phục hồi
+
+- Preflight gói đã giải nén kiểm tra giấy phép, logo, icon, manifest và thông tin phiên bản. EXE xác minh chọn đúng hai thư mục hồ sơ Unicode riêng cho bản gốc và bản sao phục hồi. Đây là ca chọn đường dẫn có kiểm soát. Regression migration và session vault vẫn chạy trong Windows CI, còn khôi phục tài khoản người dùng thật được kiểm tra tại chỗ.
+- Lite tắt trace bảng ghim và dùng lỗi tải ghim theo nội dung cố định. Tài liệu bảo mật nêu cách giữ riêng nhật ký cũ và bản sao DPAPI. RC.5 vẫn dùng một ZIP portable và không có bản phát hành công khai.

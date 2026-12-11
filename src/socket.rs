@@ -180,7 +180,8 @@ fn now_ms() -> u64 {
 }
 
 fn trace_on() -> bool {
-    std::env::var("ZCALL_WS_TRACE").ok().as_deref() == Some("1")
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("ZCALL_WS_TRACE").as_deref() == Ok("1"))
 }
 
 fn trace(msg: impl std::fmt::Display) {
