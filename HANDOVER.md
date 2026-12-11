@@ -87,6 +87,7 @@ Bản `e647d46` xuất `ZaloLite-Windows-x64-TestKit.zip` (32.606.163 byte), g�
 - Mốc F giữ backoff và recovery hiện có, thêm chẩn đoán cục bộ tùy chọn bằng `--diagnostics`, với giới hạn 128 KiB và dữ liệu theo danh sách cho phép. SQLite quick_check được thực thi trên fixture, còn kiểm tra mạng đổi tuyến, Sleep/Wake, phiên thật và vận hành dài ngày cần Windows thực.
 - Ảnh chụp giao diện cho thấy nút tạo mã QR có thể nằm dưới nếp cuộn của cửa sổ hẹp. Nhevio dùng bố cục đăng nhập gọn theo chiều cao cửa sổ tính bằng DIP, giữ cuộn cho kích thước thấp hơn. Ca này cần đối chiếu ở DPI 180% trên ASUS.
 - TestKitFixture dùng bảng màu trùng với nền thực tế của egui. Ca regression đạt ngưỡng tương phản 4,5:1 cho chữ trong cả giao diện sáng lẫn tối. README của ZIP hướng dẫn mở ứng dụng, chạy Standard và tìm tệp bàn giao.
+- Thông báo và nhãn tiêu đề cửa sổ dùng tên Nhevio cả khi số tin chưa đọc đổi. ID nội bộ của khay vẫn dùng giá trị cũ để tương thích. Đo kiểm thông báo thực tế trên Windows bằng tài khoản thử nghiệm.
 
 ### Xác minh và bước tiếp theo
 

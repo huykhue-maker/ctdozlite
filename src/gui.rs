@@ -4604,11 +4604,7 @@ impl ZaloGuiApp {
             });
         }
         let total_unread: usize = self.unread_counts.values().sum();
-        let title = if total_unread > 0 {
-            format!("({total_unread}) {}", crate::branding::NAME)
-        } else {
-            crate::branding::NAME.to_string()
-        };
+        let title = crate::branding::window_title(total_unread);
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
     }
 
@@ -5332,11 +5328,7 @@ impl ZaloGuiApp {
                         }
                         if notify || (parked && unread_changed) {
                             let total_unread: usize = self.unread_counts.values().sum();
-                            let title = if total_unread > 0 {
-                                format!("({total_unread}) {}", crate::branding::NAME)
-                            } else {
-                                crate::branding::NAME.to_string()
-                            };
+                            let title = crate::branding::window_title(total_unread);
                             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                         }
                         crate::chat::deduplicate_threads(&mut self.threads, Some(&live_ids));

@@ -2719,11 +2719,7 @@ impl ZaloGuiApp {
                         self.reaction_unread_counts.remove(&tid);
                         if self.unread_counts.remove(&tid).is_some() {
                             let total_unread: usize = self.unread_counts.values().sum();
-                            let title = if total_unread > 0 {
-                                format!("({total_unread}) ctdozlite")
-                            } else {
-                                "ctdozlite".to_string()
-                            };
+                            let title = crate::branding::window_title(total_unread);
                             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                         }
                         // Lưu read-point để mở app lại không đếm lại (#119, #146).
@@ -2880,11 +2876,7 @@ impl ZaloGuiApp {
                                 self.reaction_unread_counts.remove(&tid);
                             }
                             let total_unread: usize = self.unread_counts.values().sum();
-                            let title = if total_unread > 0 {
-                                format!("({total_unread}) ctdozlite")
-                            } else {
-                                "ctdozlite".to_string()
-                            };
+                            let title = crate::branding::window_title(total_unread);
                             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                             if let Some(tx) = WORKER_TX.get() {
                                 let _ = tx.send(WorkerCmd::MarkThreadUnread {

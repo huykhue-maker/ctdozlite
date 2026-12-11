@@ -1,4 +1,5 @@
 use super::*;
+use crate::branding::MESSAGE_NOTIFICATION_TITLE;
 
 fn settings_btn_fill_secondary(pal: &ThemePalette) -> Color32 {
     if pal.is_dark {
@@ -865,14 +866,13 @@ impl ZaloGuiApp {
             {
                 close_popup = true;
             } else if bubble_mode == super::TrayBubbleMode::Simple {
-                const POPUP_TITLE: &str = "ctdozlite — Tin nhắn mới";
                 ctx.request_repaint_after(Duration::from_millis(40));
                 let popup_w = 244.0_f32;
                 let popup_h = 44.0_f32;
                 let corner_pos = get_desktop_bottom_right_pos(ctx, popup_w, popup_h);
                 let vp_id = egui::ViewportId::from_hash_of("zalo_corner_notification_popup");
                 let builder = egui::ViewportBuilder::default()
-                    .with_title(POPUP_TITLE)
+                    .with_title(MESSAGE_NOTIFICATION_TITLE)
                     .with_decorations(false)
                     .with_always_on_top()
                     .with_taskbar(false)
@@ -890,7 +890,10 @@ impl ZaloGuiApp {
 
                 ctx.show_viewport_immediate(vp_id, builder, |vp_ctx, _class| {
                     #[cfg(target_os = "windows")]
-                    if super::win32_frameless::sync_frameless_window_by_title(POPUP_TITLE, true) {
+                    if super::win32_frameless::sync_frameless_window_by_title(
+                        MESSAGE_NOTIFICATION_TITLE,
+                        true,
+                    ) {
                         vp_ctx.request_repaint();
                     }
                     pal.apply_to_ctx_with_anim(vp_ctx, anim_enabled, anim_speed);
@@ -974,7 +977,6 @@ impl ZaloGuiApp {
                 }
             } else {
                 const POPUP_DURATION_MS: u64 = 6500;
-                const POPUP_TITLE: &str = "ctdozlite — Tin nhắn mới";
                 ctx.request_repaint_after(Duration::from_millis(40));
                 let popup_w = 376.0_f32;
                 // Fits header + one-line name + two-line preview + quick reply; the preview is
@@ -983,7 +985,7 @@ impl ZaloGuiApp {
                 let corner_pos = get_desktop_bottom_right_pos(ctx, popup_w, popup_h);
                 let vp_id = egui::ViewportId::from_hash_of("zalo_corner_notification_popup");
                 let builder = egui::ViewportBuilder::default()
-                    .with_title(POPUP_TITLE)
+                    .with_title(MESSAGE_NOTIFICATION_TITLE)
                     .with_decorations(false)
                     .with_always_on_top()
                     .with_taskbar(false)
@@ -1008,7 +1010,10 @@ impl ZaloGuiApp {
 
                 ctx.show_viewport_immediate(vp_id, builder, |vp_ctx, _class| {
                     #[cfg(target_os = "windows")]
-                    if super::win32_frameless::sync_frameless_window_by_title(POPUP_TITLE, true) {
+                    if super::win32_frameless::sync_frameless_window_by_title(
+                        MESSAGE_NOTIFICATION_TITLE,
+                        true,
+                    ) {
                         vp_ctx.request_repaint();
                     }
                     pal.apply_to_ctx_with_anim(vp_ctx, anim_enabled, anim_speed);
@@ -1044,7 +1049,7 @@ impl ZaloGuiApp {
                                     ui.painter().circle_filled(dr.center(), 4.0, pal.primary);
                                 }
                                 ui.label(
-                                    RichText::new("ctdozlite · Tin nhắn mới")
+                                    RichText::new(MESSAGE_NOTIFICATION_TITLE)
                                         .size(11.5)
                                         .color(pal.text_secondary)
                                         .strong(),

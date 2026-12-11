@@ -119,7 +119,7 @@ impl ksni::Tray for AppTray {
     }
 
     fn title(&self) -> String {
-        "ctdozlite".into()
+        crate::branding::NAME.into()
     }
 
     fn category(&self) -> ksni::Category {
@@ -141,7 +141,7 @@ impl ksni::Tray for AppTray {
             "Không có tin nhắn mới".into()
         };
         ksni::ToolTip {
-            title: "ctdozlite".into(),
+            title: crate::branding::NAME.into(),
             description,
             ..Default::default()
         }
@@ -167,7 +167,7 @@ impl ksni::Tray for AppTray {
             .into(),
             ksni::MenuItem::Separator,
             StandardItem {
-                label: "Mở ctdozlite".into(),
+                label: format!("Mở {}", crate::branding::NAME),
                 activate: Box::new(|t: &mut Self| t.show_window()),
                 ..Default::default()
             }
