@@ -19,3 +19,9 @@ Zalo Lite là bản rút gọn của ctdozlite do cộng đồng phát triển. 
 | Tài nguyên | Đo startup, idle/tray, cuộc gọi và sau cuộc gọi. So Working Set, Private Bytes, CPU, Disk I/O và tiến trình con trên cùng máy và điều kiện. [Quy trình đo](docs/lite/BENCHMARK_WINDOWS.md) |
 
 Dung lượng EXE/ZIP là số đo phân phối. Dùng collector trên ASUS để xác nhận lợi ích RAM, CPU và pin. Mọi CI và smoke của dự án dùng fixture hoặc hồ sơ tạm. Không dùng tài khoản Zalo thật, không commit dữ liệu phiên, nội dung chat, ảnh QR hoặc capture thô. Giữ `main` riêng và push các mốc trên `lite/implementation`.
+
+## Phase 4 — Windows TestKit
+
+`TestKit.exe` là công cụ Rust x64 riêng. Quick Test mặc định chạy bản Lite nguyên trạng khi online bằng hồ sơ tạm. Chế độ offline là chẩn đoán bổ sung. Chạy bằng quyền thường và giữ nguyên Execution Policy, Defender, SmartScreen, Registry và power plan.
+
+Gói tích hợp gồm ứng dụng Lite, TestKit, launcher và tài liệu tiếng Việt. TestKit thu cấu hình máy thật và báo cáo hoàn toàn cục bộ theo schema có phiên bản. Người dùng chủ động gửi `AI_HANDOFF.zip`. Chỉ số thiếu nguồn có `null` và lý do. Các chỉ số chưa xác minh được trên ASUS được ghi là giới hạn. [Hướng dẫn TestKit](tools/windows-testkit/README_VI.md)

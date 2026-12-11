@@ -33,3 +33,9 @@ Các profile thử nghiệm cho EXE lần lượt là opt-level s 45.869.568 B, 
 - Trên ASUS, kiểm tra chat cá nhân và nhóm, ảnh/tệp, tray/notify, Sleep/Wake và vòng đời tiến trình thoại/video với dữ liệu được phép dùng. FFmpeg cài app-local theo hướng dẫn và checksum đã ghim.
 - Chạy collector để so cùng kịch bản, đặc biệt idle/tray, cuộc gọi và sau cuộc gọi. Chưa có số đo RAM, CPU hoặc pin trên laptop. [Hướng dẫn benchmark](docs/lite/BENCHMARK_WINDOWS.md)
 - Bắt đầu phiên tiếp theo bằng cách fetch và checkout `lite/implementation`, đọc kết quả CI của đúng SHA rồi chọn hạng mục còn thiếu. [Phạm vi](PROJECT_SPEC.md) · [Script thiết lập Windows](docs/lite/setup-windows.ps1)
+
+## Phase 4
+
+- Quick online, Offline Test tùy chọn, Hardware Profiler, báo cáo schema 1 và ZIP tích hợp triển khai tại `588ac72`. Ứng dụng Lite giữ nguyên mã và dependencies. [Mã TestKit](tools/windows-testkit/README_VI.md)
+- TestKit dùng Job Object để chỉ lấy mẫu và dọn cây tiến trình do công cụ mở. Dashboard mở offline. Gói AI loại trừ hồ sơ tạm và các file ngoài danh sách báo cáo. [CI Windows TestKit](https://github.com/huykhue-maker/ctdozlite/actions/runs/48766806471)
+- Full/Media, Real Usage/Comparison và Battery là các mốc tiếp theo. Lượt đo trên ASUS cần kiểm tra hành vi tray và lấy số liệu RAM, CPU, GPU và pin thực tế. Ghi các giới hạn cùng phiên bản TestKit và SHA của ứng dụng khi so sánh.

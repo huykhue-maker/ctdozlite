@@ -31,6 +31,7 @@ Operating guide for AI agents and humans working in this repository.
 - Read [PROJECT_SPEC.md](PROJECT_SPEC.md) and [HANDOVER.md](HANDOVER.md) before choosing the next milestone.
 - Use `--no-default-features --features lite` for the Lite edition. Keep Sync V2, GUI chat, attachments, calling and notifications in scope.
 - On Windows x64, use [the setup script](docs/lite/setup-windows.ps1) and the [portable test guide](docs/lite/RUN_LITE_WINDOWS.md). The workflow named **Zalo Lite Windows x64** produces the portable artifact.
+- The standalone Windows TestKit lives in [tools/windows-testkit](tools/windows-testkit/README_VI.md). Use its separate manifest and lockfile. Keep TestKit dependencies out of the app.
 - Use isolated temporary profiles and synthetic fixtures. Keep real Zalo accounts, sessions and personal data out of development and CI.
 - Each Cloud task has an isolated workspace. Reuse its checkout and the saved environment when present.
 
