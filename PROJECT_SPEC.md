@@ -25,3 +25,5 @@ Dung lượng EXE/ZIP là số đo phân phối. Dùng collector trên ASUS đ�
 `TestKit.exe` là công cụ Rust x64 riêng. Quick Test mặc định chạy bản Lite nguyên trạng khi online bằng hồ sơ tạm. Chế độ offline là chẩn đoán bổ sung. Chạy bằng quyền thường và giữ nguyên Execution Policy, Defender, SmartScreen, Registry và power plan.
 
 Gói tích hợp gồm ứng dụng Lite, TestKit, launcher và tài liệu tiếng Việt. TestKit thu cấu hình máy thật và báo cáo hoàn toàn cục bộ theo schema có phiên bản. Người dùng chủ động gửi `AI_HANDOFF.zip`. Chỉ số thiếu nguồn có `null` và lý do. Các chỉ số chưa xác minh được trên ASUS được ghi là giới hạn. [Hướng dẫn TestKit](tools/windows-testkit/README_VI.md)
+
+Full tổng hợp dùng harness riêng để đo dữ liệu SQLite, cuộn hội thoại, ảnh, cache và replay cursor offline. Media H.264 cũng dùng dữ liệu tổng hợp. Real Usage và Comparison yêu cầu người dùng đánh dấu các thao tác. Battery ghi mức xả toàn hệ thống khi có nguồn hỗ trợ.

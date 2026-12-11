@@ -34,8 +34,13 @@ Các profile thử nghiệm cho EXE lần lượt là opt-level s 45.869.568 B, 
 - Chạy collector để so cùng kịch bản, đặc biệt idle/tray, cuộc gọi và sau cuộc gọi. Chưa có số đo RAM, CPU hoặc pin trên laptop. [Hướng dẫn benchmark](docs/lite/BENCHMARK_WINDOWS.md)
 - Bắt đầu phiên tiếp theo bằng cách fetch và checkout `lite/implementation`, đọc kết quả CI của đúng SHA rồi chọn hạng mục còn thiếu. [Phạm vi](PROJECT_SPEC.md) · [Script thiết lập Windows](docs/lite/setup-windows.ps1)
 
-## Phase 4
+## Phase 4 — Windows TestKit
 
-- Quick online, Offline Test tùy chọn, Hardware Profiler, báo cáo schema 1 và ZIP tích hợp triển khai tại `588ac72`. Ứng dụng Lite giữ nguyên mã và dependencies. [Mã TestKit](tools/windows-testkit/README_VI.md)
-- TestKit dùng Job Object để chỉ lấy mẫu và dọn cây tiến trình do công cụ mở. Dashboard mở offline. Gói AI loại trừ hồ sơ tạm và các file ngoài danh sách báo cáo. [CI Windows TestKit](https://github.com/huykhue-maker/ctdozlite/actions/runs/48766806471)
-- Full/Media, Real Usage/Comparison và Battery là các mốc tiếp theo. Lượt đo trên ASUS cần kiểm tra hành vi tray và lấy số liệu RAM, CPU, GPU và pin thực tế. Ghi các giới hạn cùng phiên bản TestKit và SHA của ứng dụng khi so sánh.
+Bản bàn giao là `ZaloLite-Windows-x64-TestKit.zip` từ `5227b92`, kích thước 31.137.479 B. SHA-256 `df4fb71c68718eb90a4e96f12bcc881af32932d929370d719872a78931971943`. Artifact hết hạn ngày 18/12/2026. [Tải ZIP TestKit trên GitHub Actions](https://github.com/huykhue-maker/ctdozlite/actions/runs/48769382248/artifacts/16515492466)
+
+- `588ac72` đưa Quick online, Offline Test, Hardware Profiler, báo cáo schema 1 và ZIP tích hợp lên Windows CI. Gói đầu tiên qua 375 test Lite và kiểm tra TestKit trong thư mục Unicode. [Artifact mốc đầu](https://github.com/huykhue-maker/ctdozlite/actions/runs/48766806471/artifacts/16513749565)
+- `538dbcd` thêm CPU efficiency classes, DXGI/D3D11, bus lưu trữ và counter I/O toàn hệ thống. `6907eb2` thêm Media H.264 và kiểm tra phần mềm bằng đúng fixture trong Windows CI. [CI Media](https://github.com/huykhue-maker/ctdozlite/actions/runs/48767851504)
+- `d61b640` thêm Real Usage, Comparison và Battery có marker. `0025a67` thêm Full với harness offline riêng. `e8eaea3` ghép cặp các workload tương tác. `d4218d6` kiểm tra và đóng gói runtime app-local. `5227b92` thêm thống kê từng pha và đề xuất theo dữ liệu máy. [CI gói đầy đủ](https://github.com/huykhue-maker/ctdozlite/actions/runs/48769382248)
+- TestKit có Cargo manifest và lockfile riêng. Tùy chọn `testkit-fixtures` chỉ mở thêm bin harness. Dependency của Lite giữ nguyên. Dashboard và `AI_HANDOFF.zip` dùng các trường đã chọn, loại các tệp hồ sơ khỏi export. [Cách dùng TestKit](tools/windows-testkit/README_VI.md)
+- Startup là thời gian đến cửa sổ đầu tiên. Kiểm tra checksum và phiên bản có thể làm ấm cache tệp, nên mốc đầu của Quick là lần mở với hồ sơ mới. Trên ASUS, chạy Quick trước, sau đó chọn Full hoặc Media theo mục tiêu. Real Usage và So sánh dùng tài khoản thử nghiệm do người dùng thao tác. Battery cần chạy trên pin với màn hình và tải nền ổn định. Kiểm tra microphone, camera, tray và độ trễ giao diện trên máy thật.
+- Các giới hạn còn lại gồm nhãn P/E/LP, WDDM hoặc codec chưa xác minh, nhiệt độ tin cậy, network/context switch/frame counters theo tiến trình và điện năng riêng của app. Báo cáo dùng `null` và lý do khi nguồn đo thiếu. Quy trình so sánh dung lượng ghi kích thước EXE. CI chỉ xác minh pipeline, quy trình nghe gọi và hiệu năng thực tế vẫn cần đo trên ASUS.
