@@ -350,3 +350,16 @@ pub fn unix_now() -> i64 {
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
 }
+
+/// Convert transport and authentication failures to UI text without request details.
+pub fn authentication_failure_message(error: &anyhow::Error, fallback: &'static str) -> &'static str {
+    if let Some(network) = error.chain().find_map(|cause| cause.downcast_ref::<reqwest::Error>()) {
+        if network.is_timeout() {
+            return "Kết nối quá thời gian. Vui lòng thử lại.";
+        }
+        if network.is_connect() || network.is_request() {
+            return "Không kết nối được. Kiểm tra mạng rồi thử lại.";
+        }
+    }
+    fallback
+}

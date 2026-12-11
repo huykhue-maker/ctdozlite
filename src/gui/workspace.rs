@@ -398,6 +398,7 @@ impl ZaloGuiApp {
                         && matches!(self.thread_filter, ThreadFilter::All | ThreadFilter::Other);
                     let (nav1_rect, nav1_resp) =
                         ui.allocate_exact_size(Vec2::new(42.0, 42.0), Sense::click());
+                    nav1_resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Tin nhắn"));
                     if is_msg_nav {
                         ui.painter().rect_filled(
                             nav1_rect,
@@ -482,6 +483,7 @@ impl ZaloGuiApp {
                     let is_contacts_nav = !self.feed_modal_open && self.contacts_view_open;
                     let (nav2_rect, nav2_resp) =
                         ui.allocate_exact_size(Vec2::new(42.0, 42.0), Sense::click());
+                    nav2_resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Danh bạ"));
                     if is_contacts_nav {
                         ui.painter().rect_filled(
                             nav2_rect,
@@ -522,6 +524,7 @@ impl ZaloGuiApp {
                     // Navigation Icon 3: Cloud của tôi
                     let (nav3_rect, nav3_resp) =
                         ui.allocate_exact_size(Vec2::new(42.0, 42.0), Sense::click());
+                    nav3_resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Cloud của tôi"));
                     if is_cloud_selected {
                         ui.painter().rect_filled(
                             nav3_rect,
@@ -582,6 +585,7 @@ impl ZaloGuiApp {
                     // Navigation Icon 4: Nhật ký (Social Feed & Profile)
                     let (nav4_rect, nav4_resp) =
                         ui.allocate_exact_size(Vec2::new(42.0, 42.0), Sense::click());
+                    nav4_resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Bảng tin"));
                     if self.feed_modal_open {
                         ui.painter().rect_filled(
                             nav4_rect,
@@ -811,6 +815,10 @@ impl ZaloGuiApp {
                     })
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
+                        if cfg!(feature = "lite") && !sidebar_is_rail {
+                            ui.label(RichText::new("Hội thoại").size(21.0).strong().color(pal.text_primary));
+                            ui.add_space(8.0);
+                        }
                         if sidebar_is_rail {
                             // Compact rail: expand button at top + icon-only search / lookup button
                             ui.vertical_centered(|ui| {
@@ -923,7 +931,7 @@ impl ZaloGuiApp {
                                             .id(Id::new("sidebar_search_input"))
                                             .frame(false)
                                             .clip_text(true)
-                                            .hint_text("Tìm kiếm")
+                                            .hint_text("Tìm hội thoại")
                                             .desired_width(edit_rect.width()),
                                     )
                                     .on_hover_text(
@@ -9883,10 +9891,13 @@ impl ZaloGuiApp {
                     ui.vertical_centered(|ui| {
                         ui.add_space(120.0);
                         ui.label(
-                            RichText::new("Chọn một hội thoại bên trái để bắt đầu trò chuyện")
-                                .size(15.0)
-                                .color(pal.text_muted),
+                            RichText::new("Chọn một hội thoại")
+                                .size(22.0)
+                                .strong()
+                                .color(pal.text_primary),
                         );
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("Mở danh sách hội thoại để đọc hoặc gửi tin nhắn.").color(pal.text_secondary));
                     });
                 }
             });

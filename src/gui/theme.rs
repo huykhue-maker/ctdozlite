@@ -106,7 +106,7 @@ impl ThemePalette {
             bubble_in_border: Color32::from_rgb(55, 61, 69),  // #373D45
             bubble_in_text: Color32::from_rgb(230, 233, 238), // #E6E9EE
             bubble_in_meta: Color32::from_rgb(150, 159, 174), // #969FAE (5.20:1)
-        }
+        }.with_lite_identity()
     }
 
     pub(super) fn light() -> Self {
@@ -142,7 +142,59 @@ impl ThemePalette {
             bubble_in_border: Color32::from_rgb(216, 224, 236), // #D8E0EC
             bubble_in_text: Color32::from_rgb(15, 23, 42),    // #0F172A
             bubble_in_meta: Color32::from_rgb(92, 100, 112),  // #5C6470 (5.98:1)
+        }.with_lite_identity()
+    }
+
+    #[cfg(not(feature = "lite"))]
+    fn with_lite_identity(self) -> Self {
+        self
+    }
+
+    #[cfg(feature = "lite")]
+    fn with_lite_identity(mut self) -> Self {
+        let rgb = Color32::from_rgb;
+        if self.is_dark {
+            self.bg_app = rgb(18, 30, 31);
+            self.bg_sidebar = rgb(22, 36, 37);
+            self.bg_chat_canvas = rgb(15, 25, 27);
+            self.bg_elevated = rgb(27, 43, 43);
+            self.bg_hover = rgb(33, 54, 52);
+            self.bg_selected = rgb(33, 65, 58);
+            self.bg_input = rgb(16, 28, 29);
+            self.bg_input_track = rgb(20, 34, 35);
+            self.border = rgb(52, 74, 73);
+            self.text_primary = rgb(224, 239, 235);
+            self.text_secondary = rgb(174, 202, 195);
+            self.text_muted = rgb(143, 174, 167);
+            self.primary = rgb(114, 210, 181);
+            self.primary_hover = rgb(164, 232, 211);
+            self.primary_fg = rgb(15, 40, 35);
+            self.bubble_out_bg = rgb(28, 67, 59);
+            self.bubble_out_text = self.text_primary;
+            self.bubble_out_meta = self.text_secondary;
+        } else {
+            self.bg_app = rgb(245, 249, 248);
+            self.bg_sidebar = rgb(246, 250, 249);
+            self.bg_chat_canvas = rgb(234, 243, 240);
+            self.bg_hover = rgb(233, 244, 240);
+            self.bg_selected = rgb(216, 239, 230);
+            self.bg_input_track = rgb(225, 239, 234);
+            self.border = rgb(198, 218, 212);
+            self.text_primary = rgb(23, 45, 42);
+            self.text_secondary = rgb(63, 85, 79);
+            self.text_muted = rgb(74, 100, 94);
+            self.primary = rgb(18, 100, 84);
+            self.primary_hover = rgb(14, 79, 69);
+            self.bubble_out_bg = rgb(210, 237, 226);
+            self.bubble_out_text = self.text_primary;
+            self.bubble_out_meta = self.text_secondary;
         }
+        self.link_text = self.primary_hover;
+        self.bubble_in_bg = self.bg_elevated;
+        self.bubble_in_border = self.border;
+        self.bubble_in_text = self.text_primary;
+        self.bubble_in_meta = self.text_muted;
+        self
     }
 
     pub(super) fn apply_to_ctx_with_anim(
@@ -212,6 +264,10 @@ impl ThemePalette {
             color: Color32::from_black_alpha(if self.is_dark { 130 } else { 32 }),
         };
 
+        if cfg!(feature = "lite") {
+            visuals.popup_shadow.blur = 0.0;
+            visuals.popup_shadow.color = Color32::TRANSPARENT;
+        }
         style.spacing.item_spacing = Vec2::new(8.0, 6.0);
         style.spacing.button_padding = Vec2::new(10.0, 6.0);
         style.spacing.scroll = egui::style::ScrollStyle::solid();

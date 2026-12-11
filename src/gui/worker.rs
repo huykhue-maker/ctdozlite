@@ -3944,7 +3944,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                     }
                                                     Err(e) => {
                                                         let _ = gui_tx_clone.send(GuiEvent::LoginFailed(
-                                                            format!("Xác nhận đăng nhập QR thất bại: {e}"),
+                                                            crate::login::authentication_failure_message(&e, "Không xác nhận được mã QR. Hãy tạo mã mới.").into(),
                                                         ));
                                                         ctx_clone.request_repaint();
                                                     }
@@ -3952,7 +3952,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             }
                                             Err(e) => {
                                                 let _ = gui_tx_clone.send(GuiEvent::LoginFailed(
-                                                    format!("Quét QR thất bại hoặc hết hạn: {e}"),
+                                                    crate::login::authentication_failure_message(&e, "Mã QR không còn hiệu lực. Hãy tạo mã mới.").into(),
                                                 ));
                                                 ctx_clone.request_repaint();
                                             }
@@ -3960,11 +3960,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     }
                                     Err(e) => {
                                         let err_str = e.to_string();
-                                        if let Some(secs) = crate::qr::parse_rate_limit_wait_secs(&err_str) {
+                                        let message = if let Some(secs) = crate::qr::parse_rate_limit_wait_secs(&err_str) {
                                             set_qr_cooldown(secs);
-                                        }
-                                        let _ = gui_tx_clone
-                                            .send(GuiEvent::LoginFailed(err_str));
+                                            format!("Vui lòng đợi {secs} giây rồi tạo lại mã QR.")
+                                        } else {
+                                            crate::login::authentication_failure_message(&e, "Chưa tạo được mã QR. Vui lòng thử lại.").into()
+                                        };
+                                        let _ = gui_tx_clone.send(GuiEvent::LoginFailed(message));
                                         ctx_clone.request_repaint();
                                     }
                                 }
@@ -7312,7 +7314,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     }
                                     Err(e) => {
                                         let _ = gui_tx_clone
-                                            .send(GuiEvent::LoginFailed(e.to_string()));
+                                            .send(GuiEvent::LoginFailed(crate::login::authentication_failure_message(&e, "Đăng nhập chưa thành công. Kiểm tra thông tin rồi thử lại.").into()));
                                         ctx_clone.request_repaint();
                                     }
                                 }

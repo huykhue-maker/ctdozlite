@@ -8356,7 +8356,7 @@ impl ZaloGuiApp {
                     if !compact_title_bar {
                         ui.add_space(4.0);
                         ui.label(
-                            RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                            RichText::new(format!("v{}", crate::branding::VERSION))
                                 .color(pal.text_secondary)
                                 .size(11.5),
                         );
@@ -8709,296 +8709,240 @@ impl ZaloGuiApp {
             .id_salt("login_screen_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.add_space((ui.available_height() * 0.085).clamp(16.0, 64.0));
+                if cfg!(feature = "lite") && ui.available_width() >= 760.0 {
+                    ui.columns(2, |columns| {
+                        columns[0].vertical_centered(|ui| {
+                            ui.add_space(90.0);
+                            self.render_login_identity(ui, pal);
+                        });
+                        columns[1].vertical_centered(|ui| self.render_login_form(ui, pal));
+                    });
+                } else {
+                    ui.vertical_centered(|ui| {
+                        self.render_login_identity(ui, pal);
+                        ui.add_space(20.0);
+                        self.render_login_form(ui, pal);
+                    });
+                }
+            });
+    }
+
+    fn render_login_identity(&self, ui: &mut egui::Ui, pal: &ThemePalette) {
+        if let Some(texture) = &self.app_logo_texture {
+            ui.image((texture.id(), Vec2::splat(80.0)));
+            ui.add_space(12.0);
+        }
+        ui.label(
+            RichText::new(crate::branding::NAME)
+                .font(FontId::new(36.0, font_family_semibold()))
+                .color(pal.text_primary),
+        );
+        ui.add_space(6.0);
+        ui.label(RichText::new("Đăng nhập để nhắn tin và gọi").color(pal.text_secondary).size(14.0));
+    }
+
+    fn render_login_form(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
+        #[cfg(feature = "full")]
+        let adding_account = self.pending_add_account_uin.is_some();
+        #[cfg(feature = "full")]
+        if adding_account {
+            ui.label(RichText::new("Thêm tài khoản Zalo").strong());
+        }
+        let card_w = (ui.available_width() - 48.0).clamp(180.0, 340.0);
+        let qr_box_side = (card_w - 8.0).min(268.0);
+        let qr_img_side = qr_box_side - 28.0;
+        let pad_x = if card_w < 300.0 { 16.0 } else { 28.0 };
+
+        egui::Frame::none()
+            .fill(pal.bg_elevated)
+            .rounding(Rounding::same(16.0))
+            .stroke(Stroke::new(1.0_f32, pal.border))
+            .inner_margin(Margin::symmetric(pad_x, 24.0))
+            .show(ui, |ui| {
+                ui.set_width(card_w);
                 ui.vertical_centered(|ui| {
-                    let avail_h = ui.available_height();
-                    ui.add_space((avail_h * 0.05).max(16.0));
-                    if let Some(tex) = &self.app_logo_texture {
-                        ui.image((tex.id(), Vec2::new(64.0, 64.0)));
-                        ui.add_space(10.0);
-                    }
-                    let adding_account = self.pending_add_account_uin.is_some();
-                    ui.label(
-                        RichText::new(if adding_account {
-                            "Thêm tài khoản Zalo"
-                        } else {
-                            crate::branding::NAME
-                        })
-                        .font(FontId::new(24.0, crate::gui::theme::font_family_semibold()))
-                        .color(pal.primary),
-                    );
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(if adding_account {
-                            "Đăng nhập thêm một tài khoản — tài khoản hiện tại vẫn được giữ nguyên"
-                        } else {
-                            "Khởi chạy nhẹ, bảo mật và đồng bộ tin nhắn thời gian thực"
-                        })
-                        .color(pal.text_secondary)
-                        .size(13.5),
-                    );
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut self.login_tab, LoginTab::QrCode, "Quét mã QR");
+                        ui.selectable_value(&mut self.login_tab, LoginTab::Password, "Số điện thoại");
+                    });
+
                     ui.add_space(18.0);
 
-                    let card_w = (ui.available_width() - 32.0).clamp(240.0, 360.0);
-                    let qr_box_side = (card_w - 8.0).min(268.0);
-                    let qr_img_side = (qr_box_side - 28.0).max(160.0);
-                    let pad_x = if card_w < 300.0 { 16.0 } else { 28.0 };
-
-                    egui::Frame::none()
-                        .fill(pal.bg_elevated)
-                        .rounding(Rounding::same(16.0))
-                        .stroke(Stroke::new(1.0_f32, pal.border))
-                        .inner_margin(Margin::symmetric(pad_x, 24.0))
-                        .show(ui, |ui| {
-                            ui.set_width(card_w);
-                            ui.vertical_centered(|ui| {
-                                // Segmented Tab Switcher with smooth animated sliding pill
+                    match self.login_tab {
+                        LoginTab::QrCode => {
+                            if let Some(tex) = &self.qr_texture {
                                 egui::Frame::none()
-                                    .fill(pal.bg_input_track)
-                                    .rounding(Rounding::same(11.0))
-                                    .inner_margin(Margin::same(4.0))
+                                    .fill(Color32::WHITE)
+                                    .rounding(Rounding::same(12.0))
+                                    .stroke(Stroke::new(1.0_f32, pal.border))
+                                    .inner_margin(Margin::same(14.0))
                                     .show(ui, |ui| {
-                                        let slide_t = self.anim_bool(
-                                            ui.ctx(),
-                                            Id::new("login_tab_slide"),
-                                            self.login_tab == LoginTab::Password,
-                                            0.16,
-                                        );
-                                        let track_w = ui.available_width();
-                                        let tab_w = ((track_w - 4.0) / 2.0).max(80.0);
-                                        let (track_rect, _) = ui.allocate_exact_size(
-                                            Vec2::new(track_w, 34.0),
-                                            Sense::hover(),
-                                        );
-                                        let left_rect = Rect::from_min_size(
-                                            track_rect.min,
-                                            Vec2::new(tab_w, 34.0),
-                                        );
-                                        let right_rect = Rect::from_min_size(
-                                            Pos2::new(track_rect.right() - tab_w, track_rect.top()),
-                                            Vec2::new(tab_w, 34.0),
-                                        );
-                                        let pill_x = egui::lerp(left_rect.left()..=right_rect.left(), slide_t);
-                                        let pill_rect = Rect::from_min_size(
-                                            Pos2::new(pill_x, track_rect.top()),
-                                            Vec2::new(tab_w, 34.0),
-                                        );
-                                        ui.painter().rect_filled(
-                                            pill_rect,
-                                            Rounding::same(8.0),
-                                            pal.primary,
-                                        );
-
-                                        for (rect, tab, title) in [
-                                            (left_rect, LoginTab::QrCode, "Quét mã QR"),
-                                            (right_rect, LoginTab::Password, "Số điện thoại"),
-                                        ] {
-                                            let resp = ui.interact(
-                                                rect,
-                                                Id::new(("login_tab_btn", title)),
-                                                Sense::click(),
-                                            );
-                                            let active = self.login_tab == tab;
-                                            let label_col = if active {
-                                                pal.primary_fg
-                                            } else if resp.hovered() {
-                                                pal.text_primary
-                                            } else {
-                                                pal.text_secondary
-                                            };
-                                            ui.painter().text(
-                                                rect.center(),
-                                                egui::Align2::CENTER_CENTER,
-                                                title,
-                                                FontId::new(13.0, crate::gui::theme::font_family_semibold()),
-                                                label_col,
-                                            );
-                                            if resp
-                                                .on_hover_cursor(CursorIcon::PointingHand)
-                                                .clicked()
-                                            {
-                                                self.login_tab = tab;
-                                            }
-                                        }
+                                        ui.image((tex.id(), Vec2::splat(qr_img_side)));
                                     });
+                            } else {
+                                let (rect, _) = ui.allocate_exact_size(
+                                    Vec2::splat(qr_box_side),
+                                    Sense::hover(),
+                                );
+                                ui.painter().rect_filled(
+                                    rect,
+                                    Rounding::same(12.0),
+                                    pal.bg_input,
+                                );
+                                ui.painter().rect_stroke(
+                                    rect,
+                                    Rounding::same(12.0),
+                                    Stroke::new(1.0_f32, pal.border),
+                                );
+                                ui.painter().text(
+                                    rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    if self.login_in_progress { "Đang tải mã QR…" } else { "Chưa có mã QR" },
+                                    FontId::proportional(14.5),
+                                    pal.text_secondary,
+                                );
+                            }
 
-                                ui.add_space(18.0);
+                            ui.add_space(14.0);
+                            ui.label(
+                                RichText::new(&self.qr_status)
+                                    .color(pal.text_primary)
+                                    .size(13.5),
+                            );
+                            ui.add_space(12.0);
 
-                                match self.login_tab {
-                                    LoginTab::QrCode => {
-                                        if let Some(tex) = &self.qr_texture {
-                                            egui::Frame::none()
-                                                .fill(Color32::WHITE)
-                                                .rounding(Rounding::same(12.0))
-                                                .stroke(Stroke::new(1.0_f32, pal.border))
-                                                .inner_margin(Margin::same(14.0))
-                                                .show(ui, |ui| {
-                                                    ui.image((tex.id(), Vec2::splat(qr_img_side)));
-                                                });
-                                        } else {
-                                            let (rect, _) = ui.allocate_exact_size(
-                                                Vec2::splat(qr_box_side),
-                                                Sense::hover(),
-                                            );
-                                            ui.painter().rect_filled(
-                                                rect,
-                                                Rounding::same(12.0),
-                                                pal.bg_input,
-                                            );
-                                            ui.painter().rect_stroke(
-                                                rect,
-                                                Rounding::same(12.0),
-                                                Stroke::new(1.0_f32, pal.border),
-                                            );
-                                            ui.painter().text(
-                                                rect.center(),
-                                                egui::Align2::CENTER_CENTER,
-                                                "Đang tải mã QR…",
-                                                FontId::proportional(14.5),
-                                                pal.text_secondary,
-                                            );
-                                        }
+                            let refresh_btn = egui::Button::new(
+                                RichText::new("Tạo / Làm mới mã QR")
+                                    .size(13.5)
+                                    .color(pal.primary_fg)
+                                    .strong(),
+                            )
+                            .fill(pal.primary)
+                            .rounding(Rounding::same(8.0))
+                            .min_size(Vec2::new(card_w.min(220.0), 36.0));
 
-                                        ui.add_space(14.0);
-                                        ui.label(
-                                            RichText::new(&self.qr_status)
-                                                .color(pal.text_primary)
-                                                .size(13.5),
-                                        );
-                                        ui.add_space(12.0);
+                            if ui
+                                .add_enabled(!self.login_in_progress, refresh_btn)
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                self.login_in_progress = true;
+                                self.qr_status = "Đang xin mã QR…".into();
+                                if let Some(tx) = WORKER_TX.get() {
+                                    let _ = tx.send(WorkerCmd::RequestQr);
+                                }
+                            }
+                        }
+                        LoginTab::Password => {
+                            let phone_id = Id::new("login_phone_input");
+                            let pass_id = Id::new("login_password_input");
+                            let phone_focused = ui.memory(|m| m.has_focus(phone_id));
+                            let pass_focused = ui.memory(|m| m.has_focus(pass_id));
 
-                                        let refresh_btn = egui::Button::new(
-                                            RichText::new("Tạo / Làm mới mã QR")
-                                                .size(13.5)
-                                                .color(pal.primary_fg)
-                                                .strong(),
-                                        )
-                                        .fill(pal.primary)
-                                        .rounding(Rounding::same(8.0))
-                                        .min_size(Vec2::new(card_w.min(220.0), 36.0));
+                            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                                ui.label(
+                                    RichText::new("Số điện thoại")
+                                        .font(FontId::new(13.0, crate::gui::theme::font_family_semibold()))
+                                        .color(pal.text_secondary),
+                                );
+                                ui.add_space(4.0);
+                                crate::gui::theme::styled_input_frame(pal, phone_focused).show(ui, |ui| {
+                                    ui.add_sized(
+                                        [ui.available_width(), 22.0],
+                                        egui::TextEdit::singleline(&mut self.phone_input)
+                                            .id(phone_id)
+                                            .frame(false)
+                                            .hint_text("Ví dụ: 0912345678"),
+                                    );
+                                });
+                                ui.add_space(12.0);
 
-                                        if ui
-                                            .add_enabled(!self.login_in_progress, refresh_btn)
-                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                            .clicked()
-                                        {
-                                            self.login_in_progress = true;
-                                            self.qr_status = "Đang xin mã QR…".into();
-                                            if let Some(tx) = WORKER_TX.get() {
-                                                let _ = tx.send(WorkerCmd::RequestQr);
-                                            }
-                                        }
-                                    }
-                                    LoginTab::Password => {
-                                        let phone_id = Id::new("login_phone_input");
-                                        let pass_id = Id::new("login_password_input");
-                                        let phone_focused = ui.memory(|m| m.has_focus(phone_id));
-                                        let pass_focused = ui.memory(|m| m.has_focus(pass_id));
+                                ui.label(
+                                    RichText::new("Mật khẩu")
+                                        .font(FontId::new(13.0, crate::gui::theme::font_family_semibold()))
+                                        .color(pal.text_secondary),
+                                );
+                                ui.add_space(4.0);
+                                crate::gui::theme::styled_input_frame(pal, pass_focused).show(ui, |ui| {
+                                    ui.add_sized(
+                                        [ui.available_width(), 22.0],
+                                        egui::TextEdit::singleline(&mut self.password_input)
+                                            .id(pass_id)
+                                            .frame(false)
+                                            .password(true)
+                                            .hint_text("Nhập mật khẩu Zalo"),
+                                    );
+                                });
+                                ui.add_space(16.0);
 
-                                        ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                                            ui.label(
-                                                RichText::new("Số điện thoại")
-                                                    .font(FontId::new(13.0, crate::gui::theme::font_family_semibold()))
-                                                    .color(pal.text_secondary),
-                                            );
-                                            ui.add_space(4.0);
-                                            crate::gui::theme::styled_input_frame(pal, phone_focused).show(ui, |ui| {
-                                                ui.add_sized(
-                                                    [ui.available_width(), 22.0],
-                                                    egui::TextEdit::singleline(&mut self.phone_input)
-                                                        .id(phone_id)
-                                                        .frame(false)
-                                                        .hint_text("Ví dụ: 0912345678"),
-                                                );
-                                            });
-                                            ui.add_space(12.0);
-
-                                            ui.label(
-                                                RichText::new("Mật khẩu")
-                                                    .font(FontId::new(13.0, crate::gui::theme::font_family_semibold()))
-                                                    .color(pal.text_secondary),
-                                            );
-                                            ui.add_space(4.0);
-                                            crate::gui::theme::styled_input_frame(pal, pass_focused).show(ui, |ui| {
-                                                ui.add_sized(
-                                                    [ui.available_width(), 22.0],
-                                                    egui::TextEdit::singleline(&mut self.password_input)
-                                                        .id(pass_id)
-                                                        .frame(false)
-                                                        .password(true)
-                                                        .hint_text("Nhập mật khẩu Zalo"),
-                                                );
-                                            });
-                                            ui.add_space(16.0);
-
-                                            if !self.login_status_msg.is_empty() {
-                                                ui.label(
-                                                    RichText::new(&self.login_status_msg)
-                                                        .color(pal.danger_text)
-                                                        .size(12.5),
-                                                );
-                                                ui.add_space(8.0);
-                                            }
-                                        });
-
-                                        // Render primary submit button in centered layout so its label never shifts left.
-                                        let btn = egui::Button::new(
-                                            RichText::new("Đăng nhập")
-                                                .color(pal.primary_fg)
-                                                .size(14.0)
-                                                .strong(),
-                                        )
-                                        .fill(pal.primary)
-                                        .rounding(Rounding::same(8.0))
-                                        .min_size(Vec2::new(ui.available_width(), 38.0));
-
-                                        if ui
-                                            .add_enabled(!self.login_in_progress, btn)
-                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                            .clicked()
-                                        {
-                                            self.login_in_progress = true;
-                                            self.login_status_msg = "Đang kết nối…".into();
-                                            if let Some(tx) = WORKER_TX.get() {
-                                                let _ = tx.send(WorkerCmd::LoginPassword {
-                                                    phone: self.phone_input.clone(),
-                                                    pass: self.password_input.clone(),
-                                                });
-                                            }
-                                        }
-                                    }
+                                if !self.login_status_msg.is_empty() {
+                                    ui.label(
+                                        RichText::new(&self.login_status_msg)
+                                            .color(pal.danger_text)
+                                            .size(12.5),
+                                    );
+                                    ui.add_space(8.0);
                                 }
                             });
-                        });
 
-                    // Leaving the add-account flow restores the previous account (#103).
-                    #[cfg(feature = "full")]
-                    if adding_account {
-                        ui.add_space(12.0);
-                        let back = egui::Button::new(
-                            RichText::new(format!("{}  Thoát thêm tài khoản", lucide::X))
-                                .size(13.0)
-                                .color(pal.primary),
-                        )
-                        .fill(Color32::TRANSPARENT)
-                        .stroke(Stroke::new(1.0_f32, pal.primary.linear_multiply(0.5)))
-                        .rounding(Rounding::same(8.0))
-                        .min_size(Vec2::new(card_w.min(280.0), 34.0));
-                        if ui
-                            .add(back)
-                            .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text("Quay lại giao diện chính với tài khoản đang dùng")
-                            .clicked()
-                        {
-                            self.exit_add_account();
+                            // Render primary submit button in centered layout so its label never shifts left.
+                            let btn = egui::Button::new(
+                                RichText::new("Đăng nhập")
+                                    .color(pal.primary_fg)
+                                    .size(14.0)
+                                    .strong(),
+                            )
+                            .fill(pal.primary)
+                            .rounding(Rounding::same(8.0))
+                            .min_size(Vec2::new(ui.available_width(), 38.0));
+
+                            if ui
+                                .add_enabled(!self.login_in_progress, btn)
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                self.login_in_progress = true;
+                                self.login_status_msg = "Đang kết nối…".into();
+                                if let Some(tx) = WORKER_TX.get() {
+                                    let _ = tx.send(WorkerCmd::LoginPassword {
+                                        phone: self.phone_input.clone(),
+                                        pass: self.password_input.clone(),
+                                    });
+                                }
+                            }
                         }
                     }
-
-                    // Danh sách tài khoản đã lưu trên thiết bị để đăng nhập lại 1-click (#80, #130).
-                    #[cfg(feature = "full")]
-                    self.render_saved_accounts_on_login(ui, pal);
-                    ui.add_space(20.0);
                 });
             });
+
+        // Leaving the add-account flow restores the previous account (#103).
+        #[cfg(feature = "full")]
+        if adding_account {
+            ui.add_space(12.0);
+            let back = egui::Button::new(
+                RichText::new(format!("{}  Thoát thêm tài khoản", lucide::X))
+                    .size(13.0)
+                    .color(pal.primary),
+            )
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::new(1.0_f32, pal.primary.linear_multiply(0.5)))
+            .rounding(Rounding::same(8.0))
+            .min_size(Vec2::new(card_w.min(280.0), 34.0));
+            if ui
+                .add(back)
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Quay lại giao diện chính với tài khoản đang dùng")
+                .clicked()
+            {
+                self.exit_add_account();
+            }
+        }
+
+        // Danh sách tài khoản đã lưu trên thiết bị để đăng nhập lại 1-click (#80, #130).
+        #[cfg(feature = "full")]
+        self.render_saved_accounts_on_login(ui, pal);
+        ui.add_space(20.0);
     }
 
     /// Raise OS banners and the menu badge for messages received by an inactive account.
