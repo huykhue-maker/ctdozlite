@@ -25,7 +25,13 @@ jobs:
       FFMPEG_URL: https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip
       FFMPEG_SHA256: b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Preserve upstream LF checkout
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { throw 'Could not set checkout line endings on the runner' }
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -34,18 +40,22 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force baseline-logs | Out-Null
-          $head = git rev-parse HEAD
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot read HEAD' }
-          @("upstream=$env:BASELINE_SHA", "checkout=$head", "image=$env:ImageVersion") |
-            Set-Content baseline-logs/provenance.txt
-          git diff --exit-code $env:BASELINE_SHA HEAD -- . ':(exclude).github/workflows/windows-lite-baseline.yml' ':(exclude,glob)docs/lite/**' ':(exclude)scripts/benchmark-windows.ps1'
-          if ($LASTEXITCODE -ne 0) { throw 'Source differs from the upstream baseline' }
-          if ((Get-FileHash Cargo.lock).Hash -ine $env:BASELINE_LOCK_SHA256) {
-            throw 'Unexpected Cargo.lock checksum'
+          try {
+            $head = git rev-parse HEAD
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot read HEAD' }
+            $lock = (Get-FileHash Cargo.lock).Hash
+            @("upstream=$env:BASELINE_SHA", "checkout=$head", "image=$env:ImageVersion", "Cargo.lock SHA-256=$lock") |
+              Set-Content baseline-logs/provenance.txt
+            git diff --exit-code $env:BASELINE_SHA HEAD -- . ':(exclude).github/workflows/windows-lite-baseline.yml' ':(exclude,glob)docs/lite/**' ':(exclude)scripts/benchmark-windows.ps1'
+            if ($LASTEXITCODE -ne 0) { throw 'Source differs from the upstream baseline' }
+            if ($lock -ine $env:BASELINE_LOCK_SHA256) { throw "Unexpected Cargo.lock checksum: $lock" }
+            rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --target $env:MSVC_TARGET --component llvm-tools 2>&1 |
+              Tee-Object baseline-logs/rustup.txt
+            if ($LASTEXITCODE -ne 0) { throw "Rust toolchain setup exited $LASTEXITCODE" }
+          } catch {
+            Write-Output "::error title=Windows baseline preflight::$($_.Exception.Message)"
+            throw
           }
-          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --target $env:MSVC_TARGET --component llvm-tools 2>&1 |
-            Tee-Object baseline-logs/rustup.txt
-          if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain setup failed' }
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -69,7 +79,6 @@ jobs:
             (Get-ComputerInfo -Property OsName, OsVersion | Out-String)
           )
           $tools | Add-Content baseline-logs/provenance.txt
-          $env:VCToolsRedistDir | Set-Content baseline-logs/vc-redist-root.txt
 
           function Invoke-Logged {
             param([string] $Label, [string] $Program, [string[]] $Arguments)
@@ -251,7 +260,7 @@ jobs:
 
       - name: Upload Windows build and checksums
         if: ${{ !cancelled() && steps.package.outputs.packaged == 'true' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-x64-portable-ctdozlite
           path: |
@@ -261,9 +270,47 @@ jobs:
           retention-days: 7
           compression-level: 0
 
+      - name: Summarize artifact and test evidence
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path baseline-logs/steps.tsv) {
+            $checks = Get-Content baseline-logs/steps.tsv
+            $checks | Add-Content $env:GITHUB_STEP_SUMMARY
+            Write-Output "::notice title=Windows command exit codes::$($checks -join ' | ')"
+          }
+          if (Test-Path baseline-logs/test-suites.txt) {
+            $passed = $failed = $ignored = 0
+            $suites = Get-Content baseline-logs/test-suites.txt
+            foreach ($row in $suites) {
+              if ($row -match '(\d+) passed; (\d+) failed; (\d+) ignored') {
+                $passed += [int] $Matches[1]
+                $failed += [int] $Matches[2]
+                $ignored += [int] $Matches[3]
+              }
+            }
+            Write-Output "::notice title=Windows tests::$passed passed, $failed failed, $ignored ignored"
+          }
+          foreach ($name in @('artifact-sizes.json', 'ffmpeg-runtime.json')) {
+            if (Test-Path "baseline-logs/$name") {
+              $record = Get-Content "baseline-logs/$name" -Raw | ConvertFrom-Json | ConvertTo-Json -Compress
+              Write-Output ('::notice title={0}::{1}' -f $name, $record)
+            }
+          }
+          if (Test-Path baseline-dist/SHA256SUMS.txt) {
+            $digest = (Get-Content baseline-dist/SHA256SUMS.txt -Raw).Trim()
+            Write-Output "::notice title=Windows portable ZIP SHA-256::$digest"
+          }
+          foreach ($name in @('build', 'test', 'rustup')) {
+            if (Test-Path "baseline-logs/$name.txt") {
+              Select-String -Path "baseline-logs/$name.txt" -Pattern '^(error|FAILED|test result: FAILED)' |
+                Select-Object -First 8 | ForEach-Object { Write-Output ('::warning title={0}::{1}' -f $name, $_.Line) }
+            }
+          }
+
       - name: Upload Windows baseline logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-x64-baseline-logs
           path: baseline-logs/
