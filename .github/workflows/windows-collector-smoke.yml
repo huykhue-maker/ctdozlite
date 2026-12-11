@@ -1,0 +1,47 @@
+name: Windows PowerShell collector smoke
+
+on:
+  push:
+    branches: [lite/windows-baseline]
+    paths:
+      - .github/workflows/windows-collector-smoke.yml
+      - scripts/benchmark-windows.ps1
+
+permissions:
+  contents: read
+
+jobs:
+  powershell-51:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Measure a fixture process and its child
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Encode-Command([string] $Command) {
+            [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Command))
+          }
+          $childCode = Encode-Command 'Start-Sleep -Seconds 25'
+          $parentCode = Encode-Command @"
+          Start-Process powershell.exe -ArgumentList '-NoProfile -NonInteractive -EncodedCommand $childCode' -WindowStyle Hidden
+          Start-Sleep -Seconds 25
+          "@
+          $fixture = Start-Process powershell.exe -ArgumentList "-NoProfile -NonInteractive -EncodedCommand $parentCode" -WindowStyle Hidden -PassThru
+          $output = Join-Path $env:RUNNER_TEMP 'collector-smoke'
+          Start-Sleep -Seconds 2
+          & .\scripts\benchmark-windows.ps1 -ProcessId $fixture.Id -Label ci-fixture -DurationSeconds 5 -IntervalSeconds 1 -OutputDirectory $output
+          $summary = Get-Content (Get-ChildItem $output -Recurse -Filter summary.json).FullName -Raw | ConvertFrom-Json
+          $samples = @(Import-Csv (Get-ChildItem $output -Recurse -Filter samples.csv).FullName)
+          $phase = $summary.Phases[0]
+          if ($PSVersionTable.PSVersion.Major -ne 5 -or !$summary.Complete -or $samples.Count -lt 2 -or
+              $summary.SchemaVersion -ne 1 -or $phase.PeakProcesses -lt 2 -or
+              $phase.PeakWorkingSetBytes -le 0 -or $phase.PeakPrivateBytes -le 0 -or
+              $phase.PeakThreads -le 0 -or $phase.PeakHandles -le 0 -or $null -eq $phase.AverageCpuPercentMachine) {
+            throw 'Collector smoke assertions failed'
+          }
+          Write-Output "::notice title=Collector Windows PowerShell smoke::PowerShell $($PSVersionTable.PSVersion), $($samples.Count) samples, $($phase.PeakProcesses) processes, $($phase.DiskIntervals) disk intervals"
