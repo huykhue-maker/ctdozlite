@@ -187,7 +187,12 @@ impl Runner<'_> {
             }
             std::thread::sleep(Duration::from_millis(30));
         }
-        result.elapsed_ms = start.elapsed().as_millis() as u64;
+        result.elapsed_ms = if result.exit_code.is_some() {
+            crate::collector::exited_wall_ms(&process)
+        } else {
+            None
+        }
+        .unwrap_or_else(|| start.elapsed().as_millis() as u64);
         result.cpu_seconds = job.cpu_seconds();
         result.peak_job_commit_bytes = job.peak_commit();
         result.remaining = job.active();
@@ -317,5 +322,5 @@ pub(crate) fn run(
         "fixture_setup":fixture.report("libx264","fixture_generation"),
         "fixture":{"width":1280,"height":720,"frames":FRAMES,"frames_per_second":30},
         "runs":runs,"candidates":candidates,"limits":["one trial per backend", "capability only when the forced backend completes",
-            "throughput includes startup and sampling overhead", "no per-backend power or dropped-frame measurement"]})
+            "throughput includes startup; process timestamps are preferred over collector wall time", "no per-backend power or dropped-frame measurement"]})
 }

@@ -26,6 +26,7 @@ fn main() {
         let mode = match std::env::args_os().nth(1).as_deref() {
             Some(flag) if flag == "--ci-preflight" => Some("ci_preflight"),
             Some(flag) if flag == "--ci-media" => Some("ci_media"),
+            Some(flag) if flag == "--ci-full-data" => Some("ci_full_data"),
             _ => None,
         };
         if let Some(mode) = mode {

@@ -68,7 +68,7 @@ pub(crate) fn verify(root: &Path) -> Result<String, &'static str> {
             app_hash = Some(actual);
         }
         if (name == APP
-            || name == "TestKit/TestKit.exe"
+            || (name.starts_with("TestKit/") && name.to_ascii_lowercase().ends_with(".exe"))
             || (name.starts_with("App/") && name.to_ascii_lowercase().ends_with(".dll")))
             && !amd64_pe(&path).unwrap_or(false)
         {

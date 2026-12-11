@@ -18,6 +18,6 @@
 - **Real Usage** mở hồ sơ tạm. Chỉ dùng tài khoản thử nghiệm. Dùng **Đánh dấu** trước và sau mỗi kịch bản để ghi thời điểm, hoặc chọn **Bỏ qua bước**. Công cụ không gửi tin hay gọi hộ người dùng. Hồ sơ của lượt đo nằm ngoài ZIP bàn giao và được dọn khi kết thúc.
 - **So sánh Zalo** tìm EXE chính thức ở các thư mục cài phổ biến. Tự đóng cả hai ứng dụng, xác nhận cùng trạng thái chưa đăng nhập và làm theo hướng dẫn để đo startup và 60 giây idle mỗi bên. Báo cáo tạo `COMPARISON.csv` khi cả hai lượt đủ mẫu và điều kiện quan sát khớp. Dung lượng trong bảng là kích thước EXE. Các kịch bản tương tác hiện dùng Real Usage trên Lite.
 - **Đo pin** thử baseline, Lite và Zalo chính thức nếu phát hiện được. Chạy trên pin và giữ nguyên màn hình, power plan, độ sáng và tải nền. Mỗi pha đủ hạn đo 15 phút. Khi thiếu counter tốc độ xả, đổi nguồn hoặc dừng sớm, kết quả ghi độ tin cậy thấp. Tốc độ xả và CPU đo ở phạm vi hệ thống.
-- Full với harness tin nhắn, ảnh, SQLite và reconnect tổng hợp là mốc sau.
+- **Full synthetic** chạy Quick rồi mở harness offline trong khoảng 20 phút. Harness dùng SQLite và cache của ứng dụng với tin nhắn tổng hợp, ảnh PNG tự tạo, chuyển hội thoại, cuộn danh sách và replay cursor khi mô phỏng reconnect. Giai đoạn sau media giải phóng texture, sau đó đo idle. Đây là workload tổng hợp riêng, các mẫu được gắn nhãn tách với ứng dụng Lite nguyên trạng.
 
 TestKit dùng ứng dụng Rust riêng. Ứng dụng Lite không kéo dependency của TestKit. PowerShell 5.1 có collector đối chiếu tùy chọn, chạy riêng theo hướng dẫn trong repo và chính sách máy hiện có.

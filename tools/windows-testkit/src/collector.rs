@@ -124,6 +124,31 @@ fn cpu_time(process: HANDLE) -> Option<(u64, u64)> {
         .then(|| (ticks(start), ticks(kernel) + ticks(user)))
 }
 
+pub(crate) fn exited_wall_ms(process: &Child) -> Option<u64> {
+    let (mut start, mut end, mut kernel, mut user) = (
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+    );
+    // SAFETY: The child owns the queried handle and all four outputs are live.
+    if unsafe {
+        GetProcessTimes(
+            process.as_raw_handle().cast(),
+            &mut start,
+            &mut end,
+            &mut kernel,
+            &mut user,
+        )
+    } == 0
+    {
+        return None;
+    }
+    ticks(end)
+        .checked_sub(ticks(start))
+        .map(|value| value / 10_000)
+}
+
 pub(crate) struct Collector {
     clock: Instant,
     previous: HashMap<Identity, Totals>,

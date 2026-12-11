@@ -169,6 +169,7 @@ pub(crate) fn write(
     let mut benchmark = json!({
         "schema_version": 1, "toolkit_version": env!("CARGO_PKG_VERSION"), "mode": mode,
         "app_sha256": app_hash, "media": hardware.get("media_benchmark"), "usage_markers": hardware.get("usage_markers"), "official_comparison": hardware.get("official_comparison"), "battery": hardware.get("battery_test"), "steps": steps, "sample_count": samples.len(),
+        "workload_scope": if mode == "full" { "production Quick then separately labelled offline synthetic harness" } else { "see mode and phase" },
         "target_interval_ms": if matches!(mode, "media" | "ci_media") { 500 } else { 2000 }, "first_window_ms": startup,
         "peak_private_bytes": private_peak, "peak_working_set_bytes": ws_peak,
         "idle_private_growth_bytes": growth,

@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory)][string] $AppDirectory,
     [Parameter(Mandatory)][string] $TestKitExe,
+    [Parameter(Mandatory)][string] $FixtureExe,
     [Parameter(Mandatory)][string] $OutputDirectory,
     [string] $SmokeFfmpeg
 )
@@ -22,6 +23,7 @@ try {
         Copy-Item -LiteralPath $entry.FullName -Destination "$root/App" -Recurse
     }
     Copy-Item -LiteralPath $exe -Destination "$root/TestKit/TestKit.exe"
+    Copy-Item -LiteralPath $FixtureExe -Destination "$root/TestKit/TestKitFixture.exe"
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../scripts/benchmark-windows.ps1') -Destination "$root/TestKit"
     foreach ($name in @('RUN_TEST.cmd','START_ZALO_LITE.cmd','README_VI.md')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $root
@@ -49,6 +51,8 @@ try {
         $expected = @('REPORT.html','SUMMARY.md','HARDWARE.json','BENCHMARK.json','METRICS.csv','ERRORS.log','OPTIMIZATION_RECOMMENDATIONS.md')
         if (Compare-Object $expected @($handoff.Entries.FullName)) { throw 'Invalid handoff contents.' }
     } finally { $handoff.Dispose() }
+    $full = Start-Process -FilePath "$unpacked/TestKit/TestKit.exe" -ArgumentList '--ci-full-data' -PassThru -Wait
+    if ($full.ExitCode -ne 0) { throw "TestKit Full data fixture exited $($full.ExitCode)" }
     if ($SmokeFfmpeg) {
         Copy-Item -LiteralPath $SmokeFfmpeg -Destination "$unpacked/App/ffmpeg.exe"
         $fixture = Start-Process -FilePath "$unpacked/TestKit/TestKit.exe" -ArgumentList '--ci-media' -PassThru -Wait

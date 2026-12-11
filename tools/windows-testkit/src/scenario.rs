@@ -348,6 +348,104 @@ impl Runs<'_> {
     }
 }
 
+impl Runs<'_> {
+    fn full_fixture(
+        &mut self,
+        root: &Path,
+        report_dir: &Path,
+        verify_only: bool,
+    ) -> std::io::Result<()> {
+        let scratch = report_dir.join(".full-fixture");
+        std::fs::create_dir(&scratch)?;
+        let _cleanup = Scratch(scratch.clone());
+        let exe = root.join("TestKit/TestKitFixture.exe");
+        (self.progress)("Full · chuẩn bị SQLite, bộ ảnh và luồng reconnect tổng hợp cục bộ.");
+        let started = Instant::now();
+        let Ok(mut child) = Command::new(exe)
+            .current_dir(&scratch)
+            .arg(&scratch)
+            .arg(if verify_only { "0" } else { "1200" })
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+        else {
+            self.steps
+                .push(step("full_fixture", "fail", "fixture_launcher_unavailable"));
+            return Ok(());
+        };
+        let Ok(job) = Job::own(&mut child) else {
+            self.steps
+                .push(step("full_fixture", "fail", "fixture_job_unavailable"));
+            return Ok(());
+        };
+        let time_limit = Duration::from_secs(if verify_only { 90 } else { 1280 });
+        let mut next = Instant::now();
+        let mut last_phase = "";
+        let code;
+        loop {
+            if let Ok(Some(exit)) = child.try_wait() {
+                code = exit.code();
+                break;
+            }
+            if started.elapsed() >= time_limit || self.cancel.load(Ordering::Relaxed) {
+                code = None;
+                break;
+            }
+            if !verify_only && Instant::now() >= next {
+                let phase = match std::fs::read_to_string(scratch.join("status")).as_deref() {
+                    Ok("0") => "synthetic_scroll",
+                    Ok("1") => "synthetic_media",
+                    Ok("2") => "synthetic_after_media",
+                    Ok("3") => "synthetic_idle",
+                    _ => "synthetic_sqlite_setup",
+                };
+                if phase != last_phase {
+                    (self.progress)(&format!("Full · {phase}. Đây là harness offline riêng."));
+                    last_phase = phase;
+                }
+                self.rows.push(self.collector.sample(&job, phase));
+                next += Duration::from_secs(2);
+                if next <= Instant::now() {
+                    next = Instant::now() + Duration::from_secs(2);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        let expected = if verify_only {
+            "data_verified"
+        } else {
+            "complete"
+        };
+        let completed = code == Some(0)
+            && std::fs::read_to_string(scratch.join("status"))
+                .as_deref()
+                .ok()
+                == Some(expected);
+        let mut result = if completed {
+            step("full_fixture", "pass", "synthetic_fixture_completed")
+        } else if self.cancel.load(Ordering::Relaxed) {
+            step("full_fixture", "skip", "cancelled")
+        } else {
+            step("full_fixture", "fail", "synthetic_fixture_incomplete")
+        };
+        result.exit_code = code;
+        result.milliseconds = Some(started.elapsed().as_millis() as u64);
+        self.steps.push(result);
+        drop(job);
+        let _ = child.wait();
+        Ok(())
+    }
+}
+
+struct Scratch(PathBuf);
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Markers {
     pub advance: AtomicU64,
@@ -683,7 +781,9 @@ pub(crate) fn run(
         Err(reason) => run.steps.push(step("package", "fail", reason)),
     }
     let ready = run.steps.iter().all(|entry| entry.status == "pass");
-    if matches!(mode, "media" | "ci_media") && ready && !cancel.load(Ordering::Relaxed) {
+    if mode == "ci_full_data" && ready {
+        run.full_fixture(root, &path, true)?;
+    } else if matches!(mode, "media" | "ci_media") && ready && !cancel.load(Ordering::Relaxed) {
         let scratch = path.join(".media-fixture");
         std::fs::create_dir(&scratch)?;
         let result = crate::media::run(
@@ -713,7 +813,7 @@ pub(crate) fn run(
                 "fixture_remains_excluded_from_export",
             ));
         }
-    } else if mode == "ci_preflight"
+    } else if matches!(mode, "ci_preflight" | "ci_full_data")
         || mode == "hardware"
         || !ready
         || cancel.load(Ordering::Relaxed)
@@ -756,6 +856,9 @@ pub(crate) fn run(
             ));
         }
     }
+    if mode == "full" && ready && !cancel.load(Ordering::Relaxed) {
+        run.full_fixture(root, &path, false)?;
+    }
     let previous = latest_other(root, Some(&path));
     progress("Đang tạo dashboard offline và AI_HANDOFF.zip.");
     report::write(
@@ -769,7 +872,13 @@ pub(crate) fn run(
     )?;
     Ok((
         path,
-        ready && (mode != "ci_media" || inventory["media_benchmark"]["status"] == "pass"),
+        ready
+            && (mode != "ci_media" || inventory["media_benchmark"]["status"] == "pass")
+            && (mode != "ci_full_data"
+                || run
+                    .steps
+                    .iter()
+                    .any(|s| s.name == "full_fixture" && s.status == "pass")),
     ))
 }
 

@@ -22,6 +22,7 @@ full = [
 # Retain Sync V2 until the V1-only path has been validated against real history.
 lite = ["history-sync-v2"]
 history-sync-v2 = ["dep:wasmtime"]
+testkit-fixtures = []
 
 [dependencies]
 aes = "0.8"
@@ -104,6 +105,11 @@ path = "src/lib.rs"
 [[bin]]
 name = "ctdozlite"
 path = "src/main.rs"
+
+[[bin]]
+name = "TestKitFixture"
+path = "tools/windows-testkit/fixture.rs"
+required-features = ["testkit-fixtures"]
 
 [[bin]]
 name = "compare"

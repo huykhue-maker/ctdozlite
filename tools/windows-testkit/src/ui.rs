@@ -27,6 +27,7 @@ const ADVANCE: usize = 8;
 const SKIP: usize = 9;
 const COMPARE: usize = 10;
 const BATTERY: usize = 11;
+const FULL: usize = 12;
 const TIMER: usize = 1;
 
 enum Event {
@@ -101,7 +102,7 @@ unsafe extern "system" fn event(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM
                         marker.fetch_add(1, Ordering::Relaxed);
                     }
                 }
-                QUICK | OFFLINE | HARDWARE | MEDIA | USAGE | COMPARE | BATTERY if state.receiver.is_none() => {
+                QUICK | OFFLINE | HARDWARE | MEDIA | USAGE | COMPARE | BATTERY | FULL if state.receiver.is_none() => {
                     let mode = match wp & 0xffff {
                         OFFLINE => "offline",
                         HARDWARE => "hardware",
@@ -109,6 +110,7 @@ unsafe extern "system" fn event(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM
                         USAGE => "real_usage",
                         COMPARE => "comparison",
                         BATTERY => "battery",
+                        FULL => "full",
                         _ => "quick_online",
                     };
                     start(state, mode);
@@ -223,7 +225,8 @@ pub(crate) fn show(root: PathBuf) -> io::Result<()> {
         let note = CreateWindowExW(
             0,
             wide("STATIC").as_ptr(),
-            wide("Báo cáo lưu cục bộ. Full có harness riêng và thuộc mốc sau.").as_ptr(),
+            wide("Báo cáo lưu cục bộ. Full chạy Quick rồi thêm khoảng 20 phút harness offline.")
+                .as_ptr(),
             WS_CHILD | WS_VISIBLE,
             20,
             242,
@@ -246,6 +249,7 @@ pub(crate) fn show(root: PathBuf) -> io::Result<()> {
             button(hwnd, "Bỏ qua bước", SKIP, 390, 110),
             button(hwnd, "So sánh Zalo", COMPARE, 20, 155),
             button(hwnd, "Đo pin", BATTERY, 205, 155),
+            button(hwnd, "Full synthetic", FULL, 390, 155),
         ];
         if status.is_null() || note.is_null() || buttons.iter().any(|handle| handle.is_null()) {
             return Err(io::Error::last_os_error());
