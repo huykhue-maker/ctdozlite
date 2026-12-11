@@ -32,3 +32,30 @@ Balanced mặc định giữ ngân sách texture 24 MiB khi hệ thống không 
 - Lịch sử nền bảo toàn read-point và thiết lập tin tự xóa trong SQLite trước khi làm mới cache. Worker kiểm tra thế hệ tài khoản và chỉ xuất snapshot cache khi lần ghi DB thành công.
 - Build Windows trước đây đo 55.773.696 B cho Thin LTO, 52.928.512 B cho Fat LTO và 45.869.568 B với opt-level s. Giữ mặc định vì ba lượt mới chỉ đo dung lượng EXE. Khi so lại, đo Standard, độ trễ mở lịch sử và tải media cùng nguồn điện, màn hình, hồ sơ và FFmpeg rồi mới đổi mặc định. [Cấu hình build](.github/workflows/windows-lite.yml)
 - Microbenchmark Linux debug, 50.000 gói RTCP tổng hợp giống nhau. Đường tạo mô tả mất 93,1 ms và đường chỉ nhận diện phản hồi mất 8,1 ms trong lượt ghi nhận. Regression đối chiếu PLI, FIR, compound packet và dữ liệu ngắn. Đây là chi phí bộ phân tích tại chỗ. Cần đo đường media thật trước khi kết luận về CPU toàn ứng dụng.
+
+## Nhật ký runtime RC.6
+
+Đối chứng tại `42cd025f1f079c24fe92d792edf2a4c7058df75f` dùng cùng một binary debug Lite Linux được sao chép cố định, Xvfb 1280 × 900, tám hồ sơ tổng hợp chưa đăng nhập và proxy loopback. Chạy luân phiên bốn lượt bật và bốn lượt tắt bằng `--no-runtime-log`. Mỗi lượt đợi cửa sổ, ổn định hai giây rồi đo tám giây. Mốc startup lấy từ lần đầu nhìn thấy cửa sổ trong X11, polling khoảng 40 ms. Mốc shutdown gồm độ trễ thao tác XTest và chờ exit.
+
+| Chỉ số median | Tắt | Bật |
+| --- | ---: | ---: |
+| RSS ở cuối idle | 136,28 MiB | 136,57 MiB |
+| Thread count | 16 | 17 |
+| CPU time trong cửa sổ 8 giây | 105 ms | 95 ms |
+| Startup tới cửa sổ | 90 ms | 136 ms |
+| Gửi phím thoát tới exit | 490 ms | 488 ms |
+| Process write bytes trong riêng cửa sổ idle | 0 | 0 |
+| File runtime sau khởi động và thoát | 0 byte | 8.874 byte |
+
+Mức chênh RSS quan sát được là 0,29 MiB. Mẫu nhỏ và startup dao động, nên chưa quy mức chênh khởi động hoặc CPU cho riêng logger. I/O không có write trong cửa sổ idle tám giây, ngoài các batch khi mở và thoát. Thử nghiệm không đo wakeups, frame pacing của compositor, logged-in workload, power hoặc mức overhead trên Windows. TestKit Standard trên ASUS cho phép chạy hai lượt với mặc định và `NHEVIO_RUNTIME_LOG=off`. [Log mẫu từ hồ sơ tổng hợp](docs/lite/examples/NHEVIO_RUNTIME.md)
+
+Tái tạo đối chứng trên Linux dev với Xvfb, X11/XTest và `xwininfo` đã cài.
+
+```bash
+cargo build --locked --no-default-features --features lite --bin ctdozlite
+binary_dir=$(mktemp -d)
+install -m 700 target/debug/ctdozlite "$binary_dir/Nhevio"
+xvfb-run -a -s '-screen 0 1280x900x24' python3 scripts/benchmark-runtime-log-linux.py "$binary_dir/Nhevio" "$binary_dir/evidence"
+```
+
+Lần thử song song với Full đã hết thời gian chờ cửa sổ Nhevio vì Cargo Full ghi đè `target/debug/ctdozlite`. Lượt trên giữ bản sao binary ngoài `target` và kiểm tra `--version` trước khi đo.
