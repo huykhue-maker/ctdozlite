@@ -289,7 +289,8 @@ jobs:
           Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           $manifest = 'tools/windows-testkit/Cargo.toml'
-          cargo test --locked --manifest-path $manifest --target $env:MSVC_TARGET
+          cargo test --locked --manifest-path $manifest --target $env:MSVC_TARGET -- --nocapture 2>&1 |
+            Tee-Object baseline-logs/testkit-tests.txt
           if ($LASTEXITCODE -ne 0) { throw 'TestKit tests failed' }
           cargo build --release --locked --manifest-path $manifest --target $env:MSVC_TARGET
           if ($LASTEXITCODE -ne 0) { throw 'TestKit build failed' }
@@ -320,6 +321,13 @@ jobs:
             $checks = Get-Content baseline-logs/steps.tsv
             $checks | Add-Content $env:GITHUB_STEP_SUMMARY
             Write-Output "::notice title=Windows command exit codes::$($checks -join ' | ')"
+          }
+          if (Test-Path baseline-logs/testkit-tests.txt) {
+            $kit = (Select-String -Path baseline-logs/testkit-tests.txt -Pattern '^(test result:|collector fast path:)').Line
+            if ($kit) {
+              $kit | Add-Content $env:GITHUB_STEP_SUMMARY
+              foreach ($line in $kit) { Write-Output "::notice title=TestKit verification::$line" }
+            }
           }
           if (Test-Path baseline-logs/test-suites.txt) {
             $passed = $failed = $ignored = 0

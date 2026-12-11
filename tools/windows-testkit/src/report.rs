@@ -33,6 +33,7 @@ pub(crate) struct Sample {
     pub elapsed_ms: u64,
     pub interval_ms: u64,
     pub unix_ms: u64,
+    pub attempt: Option<u32>,
     pub phase: &'static str,
     pub client: &'static str,
     pub processes: usize,
@@ -95,6 +96,92 @@ pub(crate) fn export(path: &Path) -> io::Result<()> {
         fs::remove_file(&target)?;
     }
     fs::rename(temp, target)
+}
+
+fn report_name(name: &str) -> bool {
+    let Some((utc, run)) = name.split_once('-') else {
+        return false;
+    };
+    utc.len() == 16
+        && utc.ends_with('Z')
+        && utc.as_bytes()[8] == b'T'
+        && utc
+            .bytes()
+            .enumerate()
+            .all(|(i, c)| i == 8 || i == 15 || c.is_ascii_digit())
+        && run.len() == 9
+        && run.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+#[cfg(windows)]
+pub(crate) fn completed_names(root: &Path) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(root.join("Reports"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter(|entry| entry.path().join("AI_HANDOFF.zip").is_file())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| report_name(name))
+        .collect();
+    names.sort_unstable_by(|left, right| right.cmp(left));
+    names.truncate(256);
+    names
+}
+
+pub(crate) fn export_batch(root: &Path, names: &[String]) -> io::Result<()> {
+    let reports = root.join("Reports").canonicalize()?;
+    let target = reports.join("AI_HANDOFF_ALL.zip");
+    let (temporary, file) = (0..32)
+        .find_map(|attempt| {
+            let path = reports.join(format!(
+                ".handoff-batch-{}-{attempt}.tmp",
+                std::process::id()
+            ));
+            let file = File::create_new(&path).ok()?;
+            Some((path, file))
+        })
+        .ok_or_else(|| io::Error::other("cannot create batch archive"))?;
+    let result = (|| -> io::Result<()> {
+        use std::collections::HashSet;
+        let mut selected = HashSet::new();
+        let mut archive = zip::ZipWriter::new(file);
+        for name in names {
+            if !report_name(name) || !selected.insert(name) {
+                continue;
+            }
+            let folder = reports.join(name).canonicalize()?;
+            let path = folder.join("AI_HANDOFF.zip").canonicalize()?;
+            if folder.parent() != Some(reports.as_path()) || path.parent() != Some(folder.as_path())
+            {
+                return Err(io::Error::other("handoff outside local reports"));
+            }
+            let mut input = zip::ZipArchive::new(File::open(path)?)?;
+            for item in FILES.iter().copied().chain(["COMPARISON.csv"]) {
+                let file = input.by_name(item);
+                if item == "COMPARISON.csv"
+                    && matches!(file, Err(zip::result::ZipError::FileNotFound))
+                {
+                    continue;
+                }
+                let mut file = file?;
+                if !file.is_file() || file.size() > 32 * 1024 * 1024 {
+                    return Err(io::Error::other("invalid handoff entry"));
+                }
+                archive.start_file(format!("{name}/{item}"), SimpleFileOptions::default())?;
+                io::copy(&mut file, &mut archive)?;
+            }
+        }
+        if selected.is_empty() {
+            return Err(io::Error::other("no completed reports selected"));
+        }
+        archive.finish()?.sync_all()?;
+        fs::rename(&temporary, &target)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
 }
 
 fn cpu_stats<'a>(
@@ -215,16 +302,18 @@ pub(crate) fn write(
         .iter()
         .find(|step| step.name == "first_window_responsive")
         .and_then(|step| step.milliseconds);
-    let groups: std::collections::BTreeSet<_> =
-        samples.iter().map(|row| (row.client, row.phase)).collect();
+    let groups: std::collections::BTreeSet<_> = samples
+        .iter()
+        .map(|row| (row.client, row.phase, row.attempt))
+        .collect();
     let phase_summaries: Vec<_> = groups
         .into_iter()
-        .map(|(client, phase)| {
+        .map(|(client, phase, attempt)| {
             let rows: Vec<_> = samples
                 .iter()
-                .filter(|row| row.client == client && row.phase == phase)
+                .filter(|row| row.client == client && row.phase == phase && row.attempt == attempt)
                 .collect();
-            json!({"phase":phase,"client":client,"samples":rows.len(),
+            json!({"phase":phase,"client":client,"attempt":attempt,"samples":rows.len(),
             "peak_private_bytes":rows.iter().filter_map(|s|s.private_bytes).max(),
             "peak_working_set_bytes":rows.iter().filter_map(|s|s.working_set_bytes).max(),
             "attributed_cpu_intervals": rows.iter().filter(|row| row.cpu_processes > 0).count(),
@@ -312,7 +401,7 @@ pub(crate) fn write(
         for row in records.into_iter().flatten() {
             writeln!(
                 csv,
-                "{},logged_out_idle,{},{},{},{},{},",
+                "{},logged_out_idle,{},{},{},{},{},{}",
                 if row["client"] == "lite" {
                     "lite"
                 } else {
@@ -322,12 +411,22 @@ pub(crate) fn write(
                 cell(row["peak_private_bytes"].as_u64()),
                 cell(row["cpu_percent_core"].as_f64()),
                 cell(row["executable_bytes"].as_u64()),
-                cell(row["sample_count"].as_u64())
+                cell(row["sample_count"].as_u64()),
+                cell(row["duration_ms"].as_u64())
             )?;
         }
         if let Some(pairs) = pairs {
             const PHASES: &[&str] = &[
                 "qr_login",
+                "logged_in_warmup",
+                "logged_in_steady",
+                "minimized_chat",
+                "post_media_idle",
+                "minimized_active_call",
+                "minimized_after_call",
+                "post_call_idle",
+                "tray_idle",
+                "background_sync",
                 "direct_chat",
                 "group_chat",
                 "scroll",
@@ -362,14 +461,14 @@ pub(crate) fn write(
     }
 
     let mut csv = File::create(path.join("METRICS.csv"))?;
-    writeln!(csv, "elapsed_ms,interval_ms,phase,client,processes,cpu_processes,cpu_seconds_delta,cpu_percent_core,cpu_percent_machine,memory_processes,working_set_bytes,private_bytes,private_working_set_bytes,threads,handles,transfer_read_bytes_delta,transfer_write_bytes_delta,system_commit_bytes,system_disk_read_bytes_per_second,system_disk_write_bytes_per_second,system_hard_fault_read_ops_per_second,gpu_max_engine_percent,collector_ms,collector_cpu_ms,unix_ms,expected_processes,private_working_set_processes,counter_worker_ms,counter_worker_cpu_ms,counter_age_ms")?;
+    writeln!(csv, "elapsed_ms,interval_ms,phase,client,processes,cpu_processes,cpu_seconds_delta,cpu_percent_core,cpu_percent_machine,memory_processes,working_set_bytes,private_bytes,private_working_set_bytes,threads,handles,transfer_read_bytes_delta,transfer_write_bytes_delta,system_commit_bytes,system_disk_read_bytes_per_second,system_disk_write_bytes_per_second,system_hard_fault_read_ops_per_second,gpu_max_engine_percent,collector_ms,collector_cpu_ms,unix_ms,expected_processes,private_working_set_processes,counter_worker_ms,counter_worker_cpu_ms,counter_age_ms,attempt")?;
     fn cell<T: ToString>(value: Option<T>) -> String {
         value.map(|value| value.to_string()).unwrap_or_default()
     }
     for s in samples {
         writeln!(
             csv,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             s.elapsed_ms,
             s.interval_ms,
             s.phase,
@@ -399,7 +498,8 @@ pub(crate) fn write(
             s.private_working_set_processes,
             cell(s.counter_worker_ms),
             cell(s.counter_worker_cpu_ms),
-            cell(s.counter_age_ms)
+            cell(s.counter_age_ms),
+            cell(s.attempt)
         )?;
     }
 
@@ -414,7 +514,7 @@ pub(crate) fn write(
             "- {} — {} ({})",
             step.name, step.status, step.reason
         );
-        if step.status != "pass" {
+        if matches!(step.status, "fail" | "skip") {
             let _ = writeln!(errors, "{} {} {}", step.status, step.name, step.reason);
         }
     }
@@ -437,6 +537,7 @@ pub(crate) fn write(
     fs::write(path.join("SUMMARY.md"), summary)?;
     fs::write(path.join("ERRORS.log"), errors)?;
     fs::write(path.join("OPTIMIZATION_RECOMMENDATIONS.md"), &advice)?;
+    #[cfg(not(windows))]
     fs::write(path.join("optimization-recommendations.md"), advice)?;
     export(path)
 }
@@ -444,6 +545,31 @@ pub(crate) fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn batch_includes_only_selected_report_allowlist() {
+        let base = std::env::temp_dir().join(format!("testkit-batch-{}", std::process::id()));
+        let picked = create(&base, "20261211T100000Z").unwrap();
+        let other = create(&base, "20261211T100001Z").unwrap();
+        for input in [&picked, &other] {
+            write(input, "hardware", None, &json!({}), &[], &[], None).unwrap();
+            fs::write(input.join("session.json"), "DO_NOT_EXPORT").unwrap();
+        }
+        let name = picked.file_name().unwrap().to_str().unwrap();
+        let selected = vec![name.to_owned(), "../../secret".into()];
+        export_batch(&base, &selected).unwrap();
+        export_batch(&base, &selected).unwrap();
+        let archive =
+            zip::ZipArchive::new(File::open(base.join("Reports/AI_HANDOFF_ALL.zip")).unwrap())
+                .unwrap();
+        assert_eq!(archive.len(), FILES.len());
+        assert!(archive
+            .file_names()
+            .all(|entry| entry
+                .is_ok_and(|entry| entry.starts_with(name) && !entry.contains("session"))));
+        drop(archive);
+        fs::remove_dir_all(base).unwrap();
+    }
+
     #[test]
     fn memory_stats_require_complete_observations() {
         let samples = [10, 30, 50, 900].map(|bytes| Sample {

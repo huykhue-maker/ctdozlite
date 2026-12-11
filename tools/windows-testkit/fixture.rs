@@ -241,7 +241,7 @@ fn run() -> Result<()> {
         .and_then(|value| value.to_str()?.parse::<u64>().ok())
         .context("fixture duration missing")?;
     ensure!(
-        args.next().is_none() && duration <= 1200,
+        args.next().is_none() && duration <= 3600,
         "invalid fixture arguments"
     );
     let store = sqlite_fixture(&directory)?;

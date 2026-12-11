@@ -38,6 +38,7 @@ fn main() {
                 &std::sync::atomic::AtomicBool::new(false),
                 &|_| {},
                 None,
+                scenario::Options::default(),
             )?;
             return Ok(if passed { 0 } else { 1 });
         }

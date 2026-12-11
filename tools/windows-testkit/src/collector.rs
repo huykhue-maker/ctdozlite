@@ -145,6 +145,123 @@ struct Identity {
     creation: u64,
 }
 
+pub(crate) struct Attached {
+    root: Identity,
+    process: Handle,
+}
+
+impl Attached {
+    pub fn open(pid: u32) -> Option<Self> {
+        // SAFETY: Query-only handle. An attachment never owns the process or its job.
+        let raw = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                0,
+                pid,
+            )
+        };
+        if raw.is_null() {
+            return None;
+        }
+        let process = Handle(raw);
+        let (creation, _) = cpu_time(process.0)?;
+        Some(Self {
+            root: Identity { pid, creation },
+            process,
+        })
+    }
+
+    pub fn image(&self) -> Option<std::path::PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        let mut name = vec![0; 32768];
+        let mut length = name.len() as u32;
+        // SAFETY: Windows writes at most length UTF-16 units to the live buffer.
+        if unsafe {
+            QueryFullProcessImageNameW(
+                self.process.0,
+                PROCESS_NAME_WIN32,
+                name.as_mut_ptr(),
+                &mut length,
+            )
+        } == 0
+        {
+            return None;
+        }
+        Some(std::ffi::OsString::from_wide(&name[..length as usize]).into())
+    }
+
+    pub fn alive(&self) -> bool {
+        // SAFETY: Zero wait is a status read on the original, retained process handle.
+        unsafe {
+            WaitForSingleObject(self.process.0, 0) == windows_sys::Win32::Foundation::WAIT_TIMEOUT
+        }
+    }
+
+    fn tree(&self, entries: &[PROCESSENTRY32W]) -> Option<HashMap<u32, u64>> {
+        if !self.alive() {
+            return None;
+        }
+        let mut by_parent = HashMap::<u32, Vec<u32>>::new();
+        for entry in entries {
+            by_parent
+                .entry(entry.th32ParentProcessID)
+                .or_default()
+                .push(entry.th32ProcessID);
+        }
+        let mut queue = vec![self.root];
+        let mut members = HashMap::from([(self.root.pid, self.root.creation)]);
+        while let Some(parent) = queue.pop() {
+            for &pid in by_parent.get(&parent.pid).into_iter().flatten() {
+                if members.contains_key(&pid) {
+                    continue;
+                }
+                // SAFETY: This handle has no write, suspend, or terminate access.
+                let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+                if raw.is_null() {
+                    // Mark this observed child unreadable. It contributes to expected coverage.
+                    members.insert(pid, 0);
+                    continue;
+                }
+                let handle = Handle(raw);
+                if let Some((creation, _)) = cpu_time(handle.0) {
+                    if creation >= parent.creation {
+                        members.insert(pid, creation);
+                        queue.push(Identity { pid, creation });
+                    }
+                } else {
+                    members.insert(pid, 0);
+                }
+            }
+        }
+        Some(members)
+    }
+}
+
+fn process_snapshot() -> Vec<PROCESSENTRY32W> {
+    // SAFETY: Toolhelp returns an independent snapshot and the entry includes its full size.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Vec::new();
+    }
+    let snapshot = Handle(snapshot);
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..PROCESSENTRY32W::default()
+    };
+    let mut present = unsafe { Process32FirstW(snapshot.0, &mut entry) } != 0;
+    let mut processes = Vec::new();
+    while present {
+        processes.push(entry);
+        present = unsafe { Process32NextW(snapshot.0, &mut entry) } != 0;
+    }
+    processes
+}
+
+enum Scope<'a> {
+    Owned(&'a Job),
+    External(&'a Attached),
+}
+
 #[derive(Clone, Copy)]
 struct Totals {
     cpu: u64,
@@ -211,7 +328,21 @@ impl Collector {
         }
     }
 
+    pub fn reset_period(&mut self) {
+        self.previous.clear();
+        self.previous_phase = "";
+        self.previous_time = None;
+    }
+
     pub fn sample(&mut self, job: &Job, phase: &'static str) -> Sample {
+        self.collect(Scope::Owned(job), phase)
+    }
+
+    pub fn sample_attached(&mut self, attached: &Attached, phase: &'static str) -> Sample {
+        self.collect(Scope::External(attached), phase)
+    }
+
+    fn collect(&mut self, scope: Scope<'_>, phase: &'static str) -> Sample {
         let query_start = Instant::now();
         let before = thread_cpu();
         let mut sample = Sample {
@@ -228,76 +359,82 @@ impl Collector {
             .map_or(0, |previous| sample.elapsed_ms - previous);
         let comparable = sample.interval_ms > 0 && self.previous_phase == phase;
         let mut this = HashMap::new();
-        let members = job.process_ids();
-        sample.expected_processes = members.as_ref().map(HashSet::len);
-        // SAFETY: Toolhelp returns an independent snapshot. Every entry records its struct size.
-        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-        if snapshot != INVALID_HANDLE_VALUE {
-            let snap = Handle(snapshot);
-            let mut entry = PROCESSENTRY32W {
-                dwSize: size_of::<PROCESSENTRY32W>() as u32,
-                ..PROCESSENTRY32W::default()
-            };
-            let mut has_entry = unsafe { Process32FirstW(snap.0, &mut entry) } != 0;
-            while has_entry {
-                let pid = entry.th32ProcessID;
-                let threads = entry.cntThreads;
-                has_entry = unsafe { Process32NextW(snap.0, &mut entry) } != 0;
-                if members.as_ref().is_some_and(|ids| !ids.contains(&pid)) {
-                    continue;
-                }
-                let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-                if raw.is_null() {
-                    continue;
-                }
-                let process = Handle(raw);
+        let entries = process_snapshot();
+        let (owned, members, attached) = match scope {
+            Scope::Owned(job) => (Some(job), job.process_ids(), None),
+            Scope::External(process) => (None, None, process.tree(&entries)),
+        };
+        sample.expected_processes = members
+            .as_ref()
+            .map(HashSet::len)
+            .or_else(|| attached.as_ref().map(HashMap::len));
+        for entry in entries {
+            let pid = entry.th32ProcessID;
+            let threads = entry.cntThreads;
+            if members.as_ref().is_some_and(|ids| !ids.contains(&pid))
+                || (owned.is_none() && attached.as_ref().is_none_or(|ids| !ids.contains_key(&pid)))
+            {
+                continue;
+            }
+            let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+            if raw.is_null() {
+                continue;
+            }
+            let process = Handle(raw);
+            if let Some(job) = owned {
                 let mut belongs = 0;
+                // SAFETY: Both handles remain open during the membership check.
                 if unsafe { IsProcessInJob(process.0, job.0 .0, &mut belongs) } == 0 || belongs == 0
                 {
                     continue;
                 }
-                let Some((creation, cpu)) = cpu_time(process.0) else {
-                    continue;
-                };
-                let id = Identity { pid, creation };
-
-                let mut handles = 0;
-                let mut io = IO_COUNTERS::default();
-                let has_io = unsafe { GetProcessIoCounters(process.0, &mut io) } != 0;
-                let totals = Totals {
-                    cpu,
-                    io: has_io.then_some((io.ReadTransferCount, io.WriteTransferCount)),
-                };
-                if let Some((working_set, private, private_working_set)) = memory(process.0) {
-                    *sample.working_set_bytes.get_or_insert(0) += working_set;
-                    sample.memory_processes += 1;
-                    *sample.private_bytes.get_or_insert(0) += private;
-                    if let Some(bytes) = private_working_set {
-                        *sample.private_working_set_bytes.get_or_insert(0) += bytes;
-                        sample.private_working_set_processes += 1;
-                    }
-                }
-                sample.threads = Some(sample.threads.unwrap_or_default() + u64::from(threads));
-                if unsafe { GetProcessHandleCount(process.0, &mut handles) } != 0 {
-                    sample.handles = Some(sample.handles.unwrap_or_default() + u64::from(handles));
-                }
-                if let Some(old) = self.previous.get(&id).filter(|_| comparable) {
-                    if let Some(delta) = cpu.checked_sub(old.cpu) {
-                        sample.cpu_processes += 1;
-                        *sample.cpu_seconds_delta.get_or_insert(0.0) += delta as f64 / 10_000_000.0;
-                    }
-                    if let (Some((read, write)), Some((old_read, old_write))) = (totals.io, old.io)
-                    {
-                        if let (Some(read), Some(write)) =
-                            (read.checked_sub(old_read), write.checked_sub(old_write))
-                        {
-                            *sample.transfer_read_bytes_delta.get_or_insert(0) += read;
-                            *sample.transfer_write_bytes_delta.get_or_insert(0) += write;
-                        }
-                    }
-                }
-                this.insert(id, totals);
             }
+            let Some((creation, cpu)) = cpu_time(process.0) else {
+                continue;
+            };
+            if attached
+                .as_ref()
+                .is_some_and(|ids| ids.get(&pid) != Some(&creation))
+            {
+                continue;
+            }
+            let id = Identity { pid, creation };
+
+            let mut handles = 0;
+            let mut io = IO_COUNTERS::default();
+            let has_io = unsafe { GetProcessIoCounters(process.0, &mut io) } != 0;
+            let totals = Totals {
+                cpu,
+                io: has_io.then_some((io.ReadTransferCount, io.WriteTransferCount)),
+            };
+            if let Some((working_set, private, private_working_set)) = memory(process.0) {
+                *sample.working_set_bytes.get_or_insert(0) += working_set;
+                sample.memory_processes += 1;
+                *sample.private_bytes.get_or_insert(0) += private;
+                if let Some(bytes) = private_working_set {
+                    *sample.private_working_set_bytes.get_or_insert(0) += bytes;
+                    sample.private_working_set_processes += 1;
+                }
+            }
+            sample.threads = Some(sample.threads.unwrap_or_default() + u64::from(threads));
+            if unsafe { GetProcessHandleCount(process.0, &mut handles) } != 0 {
+                sample.handles = Some(sample.handles.unwrap_or_default() + u64::from(handles));
+            }
+            if let Some(old) = self.previous.get(&id).filter(|_| comparable) {
+                if let Some(delta) = cpu.checked_sub(old.cpu) {
+                    sample.cpu_processes += 1;
+                    *sample.cpu_seconds_delta.get_or_insert(0.0) += delta as f64 / 10_000_000.0;
+                }
+                if let (Some((read, write)), Some((old_read, old_write))) = (totals.io, old.io) {
+                    if let (Some(read), Some(write)) =
+                        (read.checked_sub(old_read), write.checked_sub(old_write))
+                    {
+                        *sample.transfer_read_bytes_delta.get_or_insert(0) += read;
+                        *sample.transfer_write_bytes_delta.get_or_insert(0) += write;
+                    }
+                }
+            }
+            this.insert(id, totals);
         }
         if sample.private_working_set_processes != this.len()
             || sample.expected_processes.is_some_and(|n| n != this.len())
@@ -526,13 +663,32 @@ mod tests {
         let job = Job::own(&mut root).unwrap();
         let deadline = Instant::now() + std::time::Duration::from_secs(8);
         let mut collector = Collector::new();
+        let attached = Attached::open(root.id()).unwrap();
+        let mut largest_ms = 0;
         loop {
-            if collector.sample(&job, "fixture").processes >= 2 {
+            let sample = collector.sample(&job, "fixture");
+            largest_ms = largest_ms.max(sample.collector_ms);
+            if let Some((private, total)) = sample
+                .private_working_set_bytes
+                .zip(sample.working_set_bytes)
+            {
+                assert!(private <= total);
+            }
+            if sample.processes >= 2 {
+                assert_eq!(sample.expected_processes, Some(sample.processes));
                 break;
             }
             assert!(Instant::now() < deadline, "child process was not sampled");
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
+        let external = collector.sample_attached(&attached, "attached_fixture");
+        assert!(external.processes >= 2, "attach did not observe the child");
+        drop(attached);
+        assert!(
+            root.try_wait().unwrap().is_none(),
+            "attach drop stopped the root"
+        );
+        eprintln!("collector fast path: largest observed {largest_ms} ms");
         drop(job);
         let _ = root.wait();
     }

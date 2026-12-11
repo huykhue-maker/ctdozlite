@@ -178,7 +178,9 @@ impl Runner<'_> {
                 break;
             }
             if Instant::now() >= next_sample {
-                self.rows.push(self.collector.sample(&job, phase));
+                let mut row = self.collector.sample(&job, phase);
+                row.client = "ffmpeg_fixture";
+                self.rows.push(row);
                 if process.try_wait().is_ok_and(|exit| exit.is_none()) {
                     next_sample = Instant::now() + Duration::from_millis(500);
                 } else {

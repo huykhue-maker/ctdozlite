@@ -1,23 +1,28 @@
-# Zalo Lite Windows x64 TestKit 1.0.0
+# Zalo Lite Windows x64 TestKit 1.1.0
 
-1. So SHA-256 của ZIP tải về với giá trị trong GitHub Actions. Giải nén vào thư mục có quyền ghi.
-2. Nhấp đúp **RUN_TEST.cmd** hoặc **TestKit\TestKit.exe**. Chọn **Quick Test online**. Giữ nguồn điện và cấu hình màn hình ổn định. Không đăng nhập trong lượt Quick.
-3. Làm theo hướng dẫn trong cửa sổ TestKit khi cần khôi phục Zalo Lite từ khay hoặc thoát bằng Ctrl+Q. Sau lượt đo, chọn **Mở báo cáo**. Để bàn giao, gửi tệp **Reports\<lượt đo>\AI_HANDOFF.zip**.
-4. **START_ZALO_LITE.cmd** mở Zalo Lite để sử dụng bình thường. Dữ liệu phiên của ứng dụng dùng thư mục do ứng dụng chọn. Quick Test dùng hồ sơ tạm riêng.
+1. Đối chiếu SHA-256 của ZIP với GitHub Actions. Giải nén vào thư mục có quyền ghi.
+2. Nhấp đúp **TestKit\TestKit.exe** hoặc **RUN_TEST.cmd**. Dùng **Express Test** để kiểm tra gói, mở hai lần và quan sát idle trong khoảng 1–3 phút. Dùng **Quick Test online** để đo thêm thu nhỏ, vào khay và khôi phục. Không đăng nhập trong hai lượt này.
+3. Khi Quick yêu cầu, nhấp biểu tượng Zalo Lite trong khay để kiểm tra khôi phục. Lite do TestKit mở sẽ nhận yêu cầu Quit từ TestKit qua hồ sơ tạm.
+4. Chọn **Mở báo cáo** để xem dashboard. Gửi **Reports\<lượt đo>\AI_HANDOFF.zip**, hoặc chọn nhiều lượt trong danh sách rồi dùng **Gộp báo cáo đã chọn** để tạo **Reports\AI_HANDOFF_ALL.zip**. Giữ Ctrl để thay đổi từng mục.
+5. **START_ZALO_LITE.cmd** mở ứng dụng dùng bình thường. **Chạy bộ tự động** chạy liên tiếp Express, cấu hình máy và Media. Media được bỏ qua nếu chưa có FFmpeg.
 
-**Offline Test** là chẩn đoán bổ sung sau khi người dùng ngắt mạng. Việc phát hiện adapter offline mang tính xác nhận cục bộ. Quick online dùng ứng dụng nguyên trạng và có thể kết nối máy chủ khi mở GUI. TestKit chỉ ghi tại chỗ. Chạy bằng quyền người dùng thường. Các tệp thực thi thử nghiệm có thể hiển thị trạng thái chưa ký số trong Windows.
+Quick chạy online bằng hồ sơ tạm. **Offline Test** là chẩn đoán bổ sung sau khi bạn chủ động ngắt mạng. TestKit lưu tại chỗ và chạy bằng quyền người dùng thường. Giữ nguồn điện, độ sáng, refresh rate và tải nền tương đương giữa hai lượt cần so sánh.
+
+## Chọn bài đo
+
+- **Thời lượng** có các mức 1, 3, 5, 10, 20 và 60 phút. Với Quick/Offline, giá trị áp dụng cho idle ổn định. Với Full, giá trị áp dụng cho harness sau Quick. Với So sánh và Đo pin, áp dụng cho mỗi chặng. Express và các chặng ổn định của Real Usage có thời lượng riêng.
+- **Real Usage** chỉ dùng tài khoản thử nghiệm. Chọn **Đánh dấu** để bắt đầu. Với thao tác thủ công, chọn lại để kết thúc. Các chặng ổn định tự hết thời gian. **Bỏ qua bước** chuyển sang chặng tiếp theo. **Đo lại bước** lưu mẫu đã đo của lần trước và cho phép bắt đầu lại cùng chặng. Marker ghi người dùng xác nhận, báo cáo vẫn cần đối chiếu kết quả chức năng.
+- **So sánh Zalo** dùng một cửa sổ Zalo.exe bạn mở sẵn hoặc mở theo hướng dẫn. Nếu có nhiều cửa sổ thuộc các tiến trình khác nhau, chọn **Tìm cửa sổ Zalo** và chọn PID. Giữ cùng trạng thái chưa đăng nhập, thời lượng, nguồn điện và màn hình. Giá trị startup của bản chính thức để trống khi gắn vào ứng dụng đang chạy. Lượt tương tác theo cặp là tùy chọn. TestKit đọc cửa sổ và cây tiến trình chính thức bằng quyền truy vấn.
+- **Đo pin** thử baseline, Lite và Zalo chính thức đang chạy nếu bạn chọn. Chạy trên pin và giữ nguyên màn hình, power plan, độ sáng và tải nền. Mỗi chặng cần ít nhất 15 phút và đủ mẫu tốc độ xả để đạt điều kiện tin cậy. Đây là công suất toàn hệ thống.
+- **Media H.264** chạy video tổng hợp 720p. Cài FFmpeg app-local theo tài liệu trong App rồi chọn Media. Backend chỉ có kết quả khi thực sự xử lý đủ frame. So tốc độ, CPU time, GPU và bộ nhớ khi nguồn đo khả dụng. Gói ZIP không chứa FFmpeg.
+- **Full synthetic** dùng SQLite, bộ dựng tin nhắn, font tiếng Việt và LRU của ứng dụng với dữ liệu giả. Harness chạy riêng với Lite, mô phỏng replay cursor bằng fixture và có chặng giải phóng texture sau media.
 
 ## Đọc báo cáo
 
-- Startup là thời gian đến cửa sổ chính đầu tiên. Lần mở với hồ sơ mới và lần mở lại có định nghĩa riêng. Đây là phép đo cửa sổ, chưa phải thời gian tải đầy đủ hội thoại.
-- Private Bytes là bộ nhớ riêng đã commit. Tổng Working Set của cây có thể đếm lặp trang chia sẻ. CPU theo một logical core có thể vượt 100%. CPU toàn máy chia theo số logical processors đang hoạt động. P95 dùng nearest-rank trên các mẫu có dữ liệu, trung bình được trọng số theo khoảng thời gian.
-- Job Object giới hạn thu thập và dọn dẹp vào cây do TestKit mở. Tiến trình rất ngắn có thể biến mất giữa hai mẫu. Transfer I/O của tiến trình bao gồm nhiều loại thiết bị hoặc cache. GPU dùng engine quan sát cao nhất khi provider Windows có dữ liệu.
-- Runtime báo null khi nguồn đo thiếu. Lớp hiệu suất Windows giúp nhận biết CPU hybrid. Nhãn P/E/LP cần nguồn xác minh riêng. DXGI cung cấp dung lượng GPU và mức hỗ trợ D3D11, còn WMI có thể xác minh bus ổ đĩa. WDDM/codec, nhiệt độ đáng tin cậy, context switches, network và frame counters theo tiến trình vẫn giới hạn. Phép đo ghi tệp tạm 1 MiB và đọc lại có ảnh hưởng cache.
-- Dashboard so lượt trước khi các trường cấu hình và chế độ khớp. Hãy giữ tải nền và nguồn điện tương đương. Một lượt ngắn chỉ cho dấu hiệu tăng bộ nhớ sơ bộ.
-- **Media H.264** chạy fixture video tổng hợp 720p. Cài FFmpeg app-local theo tài liệu trong App, rồi chọn Media. Công cụ thử software, QSV, D3D11VA và Media Foundation khi backend tương ứng thực sự xử lý đủ số frame. Kết quả so throughput và CPU time, kèm GPU và bộ nhớ khi đo được. Dữ liệu một lượt không đủ kết luận về pin. Gói chỉ chứa TestKit và Zalo Lite, FFmpeg được cài riêng.
-- **Real Usage** mở hồ sơ tạm. Chỉ dùng tài khoản thử nghiệm. Dùng **Đánh dấu** trước và sau mỗi kịch bản để ghi thời điểm, hoặc chọn **Bỏ qua bước**. Công cụ không gửi tin hay gọi hộ người dùng. Hồ sơ của lượt đo nằm ngoài ZIP bàn giao và được dọn khi kết thúc.
-- **So sánh Zalo** tìm EXE chính thức ở các thư mục cài phổ biến. Tự đóng cả hai ứng dụng, xác nhận cùng trạng thái chưa đăng nhập và làm theo hướng dẫn để đo startup và 60 giây idle mỗi bên. Báo cáo tạo `COMPARISON.csv` khi cả hai lượt đủ mẫu và điều kiện quan sát khớp. Dung lượng trong bảng là kích thước EXE. Có thể chọn chạy cặp thao tác Real Usage bằng tài khoản thử nghiệm trên cả hai. CSV chỉ ghép bước đã xác nhận hoàn tất, có thời lượng gần nhau và điều kiện quan sát khớp.
-- **Đo pin** thử baseline, Lite và Zalo chính thức nếu phát hiện được. Chạy trên pin và giữ nguyên màn hình, power plan, độ sáng và tải nền. Mỗi pha đủ hạn đo 15 phút. Khi thiếu counter tốc độ xả, đổi nguồn hoặc dừng sớm, kết quả ghi độ tin cậy thấp. Tốc độ xả và CPU đo ở phạm vi hệ thống.
-- **Full synthetic** chạy Quick rồi mở harness offline trong khoảng 20 phút. Harness dùng SQLite và cache của ứng dụng với tin nhắn tổng hợp, ảnh PNG tự tạo, chuyển hội thoại, cuộn danh sách và replay cursor khi mô phỏng reconnect. Giai đoạn sau media giải phóng texture, sau đó đo idle. Đây là workload tổng hợp riêng, các mẫu được gắn nhãn tách với ứng dụng Lite nguyên trạng.
-
-TestKit dùng ứng dụng Rust riêng. Ứng dụng Lite không kéo dependency của TestKit. PowerShell 5.1 có collector đối chiếu tùy chọn, chạy riêng theo hướng dẫn trong repo và chính sách máy hiện có.
+- Dashboard ghi thời điểm cửa sổ xuất hiện và thời điểm window message pump đáp ứng. Thời điểm sẵn sàng sau xác thực chưa có phép đo tự động.
+- Private Bytes là bộ nhớ riêng đã commit. Working Set của cây có thể đếm lặp trang chia sẻ. Private Working Set đọc cùng thời điểm từ PSAPI EX2 và để trống khi thiếu độ phủ. Bảng từng chặng ghi median, peak, P95 và độ dốc bộ nhớ trên mẫu đủ độ phủ. Quick tách làm ấm khỏi idle.
+- CPU một logical core có thể vượt 100%. CPU toàn máy chia theo số logical processors đang hoạt động. CPU trung bình được trọng số theo khoảng thời gian. Cây rất ngắn hoặc cây đã đổi tiến trình cha có thể bị bỏ sót. Các số đo theo tiến trình được ghép theo PID và thời điểm tạo.
+- Windows PDH giữ counter I/O hệ thống và page reads. Worker đọc GPU và ghi thời gian thu thập riêng. GPU dùng engine có mức sử dụng cao nhất mà provider quan sát được. Chi phí CPU của provider Windows không nằm trong số đo collector. Transfer I/O bao gồm nhiều loại thiết bị hoặc cache.
+- WDDM/codec, nhiệt độ đáng tin cậy, context switches, network và frame counters theo tiến trình vẫn phụ thuộc nguồn hệ thống. Phép thử ổ đĩa ghi tệp tạm 1 MiB rồi đọc lại, nên có ảnh hưởng cache.
+- Hồ sơ tạm được loại khỏi các ZIP báo cáo. Trường hợp không thoát bình thường trong Real Usage hoặc So sánh, thư mục hồ sơ có thể được giữ cục bộ để bảo toàn dữ liệu. Kiểm tra lỗi trong dashboard trước khi dọn.
+- TestKit dùng manifest Rust riêng. PowerShell 5.1 vẫn dùng được làm collector đối chiếu theo chính sách máy hiện có.

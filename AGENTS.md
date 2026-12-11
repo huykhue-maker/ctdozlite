@@ -78,3 +78,10 @@ MUST read the corresponding standard file under `docs/standards/` before modifyi
 - **Tests, fixtures, and benchmarks** → `docs/standards/testing-and-fixtures.md`
 - **Secrets, crypto, and session handling** → `docs/standards/security-and-cryptography.md`
 - **Branches, commits, and PRs** → `docs/standards/git-flow-and-pr-matrix.md`
+
+## Phase 5–6 measurement rules
+
+- Recalculate machine results from hardware JSON, sample CSV, benchmark JSON and run diagnostics. Keep user exports and temporary profiles out of Git.
+- Keep Private Bytes, Working Set and Private Working Set separate. Use complete, steady-state observations for memory slopes and use matching power, display and workload conditions for comparisons.
+- Keep Windows TestKit and its offline fixture out of production dependencies. External process attachment uses query-only handles. TestKit can request Quit through private stdin for an explicitly launched temporary Lite profile.
+- TestKit 1.1 markers describe user observations. Do not report functional validation or real hardware improvements from CI fixtures. [Phase 5–6 evidence](docs/lite/phase-5-6.md)

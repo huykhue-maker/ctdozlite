@@ -27,3 +27,9 @@ Dung lượng EXE/ZIP là số đo phân phối. Dùng collector trên ASUS đ�
 Gói tích hợp gồm ứng dụng Lite, TestKit, launcher và tài liệu tiếng Việt. TestKit thu cấu hình máy thật và báo cáo hoàn toàn cục bộ theo schema có phiên bản. Người dùng chủ động gửi `AI_HANDOFF.zip`. Chỉ số thiếu nguồn có `null` và lý do. Các chỉ số chưa xác minh được trên ASUS được ghi là giới hạn. [Hướng dẫn TestKit](tools/windows-testkit/README_VI.md)
 
 Full tổng hợp dùng harness riêng để đo dữ liệu SQLite, cuộn hội thoại, ảnh, cache và replay cursor offline. Media H.264 cũng dùng dữ liệu tổng hợp. Real Usage và Comparison yêu cầu người dùng đánh dấu các thao tác. Battery ghi mức xả toàn hệ thống khi có nguồn hỗ trợ.
+
+## Phase 5–6 — Đo phần cứng thật và tối ưu vòng đời
+
+TestKit 1.1 giữ phép đo startup, làm ấm và idle riêng. Phép đo bộ nhớ có nguồn PSAPI nhất quán và worker phụ đọc counter chậm. Báo cáo ghi độ phủ, overhead, median, peak, P95 và độ dốc. Express, Full, Real Usage, So sánh và Đo pin có chặng riêng. Kết quả Real Usage do người dùng xác nhận. So sánh gắn vào cây Zalo được người dùng chọn ở chế độ truy vấn.
+
+Mọi đánh giá RAM, CPU và pin trên ASUS cần kiểm thử lại trên cùng điều kiện. Snapshot hội thoại vẫn dùng schema tương thích và luồng ghi nguyên tử. Media tiếp tục xử lý luồng truyền, còn GUI giữ khung hình có ích cho lần vẽ kế tiếp. [Đối chiếu Phase 5–6](docs/lite/phase-5-6.md)

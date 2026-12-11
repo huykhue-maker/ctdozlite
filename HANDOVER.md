@@ -44,3 +44,10 @@ Bản bàn giao là `ZaloLite-Windows-x64-TestKit.zip` từ `5227b92`, kích th�
 - TestKit có Cargo manifest và lockfile riêng. Tùy chọn `testkit-fixtures` chỉ mở thêm bin harness. Dependency của Lite giữ nguyên. Dashboard và `AI_HANDOFF.zip` dùng các trường đã chọn, loại các tệp hồ sơ khỏi export. [Cách dùng TestKit](tools/windows-testkit/README_VI.md)
 - Startup là thời gian đến cửa sổ đầu tiên. Kiểm tra checksum và phiên bản có thể làm ấm cache tệp, nên mốc đầu của Quick là lần mở với hồ sơ mới. Trên ASUS, chạy Quick trước, sau đó chọn Full hoặc Media theo mục tiêu. Real Usage và So sánh dùng tài khoản thử nghiệm do người dùng thao tác. Battery cần chạy trên pin với màn hình và tải nền ổn định. Kiểm tra microphone, camera, tray và độ trễ giao diện trên máy thật.
 - Các giới hạn còn lại gồm nhãn P/E/LP, WDDM hoặc codec chưa xác minh, nhiệt độ tin cậy, network/context switch/frame counters theo tiến trình và điện năng riêng của app. Báo cáo dùng `null` và lý do khi nguồn đo thiếu. Quy trình so sánh dung lượng ghi kích thước EXE. CI chỉ xác minh pipeline, quy trình nghe gọi và hiệu năng thực tế vẫn cần đo trên ASUS.
+
+## Phase 5–6 — TestKit 1.1.0
+
+- Đối chiếu 892 mẫu trong bảy gói Phase 4. Đã xác định lỗi điều kiện nhận diện tray, cách báo trùng timeout và việc ghép Working Set từ hai nguồn. Chưa có quan sát xác định nguyên nhân của mọi timeout trên ASUS. [Phân tích bộ đo](docs/lite/phase-5-6.md)
+- Bản mới đo cùng lúc Working Set và Private Working Set, lấy mẫu counter chậm ở worker, tách làm ấm và idle ổn định. Chế độ So sánh gắn vào cửa sổ Zalo đang chạy. Express và Real Usage cho phép lặp nhanh các chặng cần xác minh.
+- Snapshot JSON dùng dữ liệu mượn và ghi theo luồng. Luồng render cuộc gọi giữ khung hình mới nhất và giảm repaint khi cửa sổ cuộc gọi thu nhỏ. Chưa có phép đo ASUS sau thay đổi.
+- Dùng Express và Quick, sau đó lấy ba phút logged-in idle và post-media/post-call. Đính kèm báo cáo đã gộp nếu đo nhiều lượt. [Cách dùng TestKit 1.1](tools/windows-testkit/README_VI.md)
