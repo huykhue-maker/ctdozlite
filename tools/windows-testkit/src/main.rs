@@ -1,5 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(any(windows, test))]
+mod advisor;
 #[cfg(windows)]
 mod collector;
 #[cfg(windows)]

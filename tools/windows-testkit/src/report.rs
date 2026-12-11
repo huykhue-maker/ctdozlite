@@ -91,9 +91,12 @@ pub(crate) fn export(path: &Path) -> io::Result<()> {
     fs::rename(temp, target)
 }
 
-fn cpu_stats(samples: &[Sample], field: impl Fn(&Sample) -> Option<f64>) -> Value {
+fn cpu_stats<'a>(
+    samples: impl IntoIterator<Item = &'a Sample>,
+    field: impl Fn(&Sample) -> Option<f64>,
+) -> Value {
     let mut values: Vec<_> = samples
-        .iter()
+        .into_iter()
         .filter_map(|sample| field(sample).map(|value| (value, sample.interval_ms)))
         .collect();
     if values.is_empty() {
@@ -167,12 +170,28 @@ pub(crate) fn write(
         .iter()
         .find(|step| step.name == "first_launch")
         .and_then(|step| step.milliseconds);
+    let groups: std::collections::BTreeSet<_> =
+        samples.iter().map(|row| (row.client, row.phase)).collect();
+    let phase_summaries: Vec<_> = groups
+        .into_iter()
+        .map(|(client, phase)| {
+            let rows: Vec<_> = samples
+                .iter()
+                .filter(|row| row.client == client && row.phase == phase)
+                .collect();
+            json!({"phase":phase,"client":client,"samples":rows.len(),
+            "peak_private_bytes":rows.iter().filter_map(|s|s.private_bytes).max(),
+            "peak_working_set_bytes":rows.iter().filter_map(|s|s.working_set_bytes).max(),
+            "cpu_core":cpu_stats(rows.iter().copied(),|s|s.cpu_percent_core),
+            "cpu_machine":cpu_stats(rows.iter().copied(),|s|s.cpu_percent_machine)})
+        })
+        .collect();
     let mut benchmark = json!({
         "schema_version": 1, "toolkit_version": env!("CARGO_PKG_VERSION"), "mode": mode,
         "app_sha256": app_hash, "media": hardware.get("media_benchmark"), "usage_markers": hardware.get("usage_markers"), "official_comparison": hardware.get("official_comparison"), "official_workload_comparison": hardware.get("official_workload_comparison"), "battery": hardware.get("battery_test"), "steps": steps, "sample_count": samples.len(),
         "workload_scope": if mode == "full" { "production Quick then separately labelled offline synthetic harness" } else { "see mode and phase" },
         "target_interval_ms": if matches!(mode, "media" | "ci_media") { 500 } else { 2000 }, "first_window_ms": startup,
-        "peak_private_bytes": private_peak, "peak_working_set_bytes": ws_peak,
+        "phases": phase_summaries, "peak_private_bytes": private_peak, "peak_working_set_bytes": ws_peak,
         "idle_private_growth_bytes": growth,
         "cpu_seconds_observed": samples.iter().filter_map(|s| s.cpu_seconds_delta).reduce(|a,b|a+b),
         "cpu_core": cpu_stats(samples, |s| s.cpu_percent_core),
@@ -338,11 +357,7 @@ pub(crate) fn write(
             let _ = writeln!(errors, "{} {} {}", step.status, step.name, step.reason);
         }
     }
-    let advice = if let Some(bytes) = growth {
-        format!("# Đề xuất tối ưu\n\n- Ưu tiên khảo sát. Idle thay đổi {bytes} byte Private Bytes.\n- Giả thuyết. Lặp lại với hồ sơ và nguồn điện tương đương để phân biệt cache ổn định với tăng trưởng liên tục.\n- Lợi ích. Xác định có cần điều chỉnh ngân sách cache hoặc nhịp polling.\n- Rủi ro. Giảm cache có thể tăng I/O và độ trễ.\n- Kiểm chứng. So đường Private Bytes, CPU P95 và I/O qua ít nhất ba lượt.\n")
-    } else {
-        "# Đề xuất tối ưu\n\nChưa có đủ mẫu idle để đề xuất thay đổi. Thu thêm một lượt Quick trên máy đích.\n".into()
-    };
+    let advice = crate::advisor::recommendations(hardware, &benchmark);
     let charts = [
         plot(samples, "Private Bytes (MiB)", |s| {
             s.private_bytes.map(|bytes| bytes as f64 / 1048576.0)
