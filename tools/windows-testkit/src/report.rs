@@ -1,0 +1,317 @@
+//! Versioned, local-only report formats.
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::fmt::Write as _;
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+use zip::write::SimpleFileOptions;
+
+const FILES: &[&str] = &[
+    "REPORT.html",
+    "SUMMARY.md",
+    "HARDWARE.json",
+    "BENCHMARK.json",
+    "METRICS.csv",
+    "ERRORS.log",
+    "OPTIMIZATION_RECOMMENDATIONS.md",
+];
+
+#[derive(Serialize)]
+pub(crate) struct Step {
+    pub name: &'static str,
+    pub status: &'static str,
+    pub reason: &'static str,
+    pub milliseconds: Option<u64>,
+    pub exit_code: Option<i32>,
+}
+
+#[derive(Serialize, Default)]
+pub(crate) struct Sample {
+    pub elapsed_ms: u64,
+    pub interval_ms: u64,
+    pub phase: &'static str,
+    pub processes: usize,
+    pub cpu_processes: usize,
+    pub cpu_seconds_delta: Option<f64>,
+    pub cpu_percent_core: Option<f64>,
+    pub cpu_percent_machine: Option<f64>,
+    pub working_set_bytes: u64,
+    pub private_bytes: u64,
+    pub private_working_set_bytes: Option<u64>,
+    pub threads: Option<u64>,
+    pub handles: Option<u64>,
+    pub transfer_read_bytes_delta: Option<u64>,
+    pub transfer_write_bytes_delta: Option<u64>,
+    pub system_commit_bytes: Option<u64>,
+    pub gpu_max_engine_percent: Option<u64>,
+    pub collector_ms: u64,
+    pub collector_cpu_ms: Option<f64>,
+}
+
+pub(crate) fn create(root: &Path, utc: &str) -> io::Result<PathBuf> {
+    let unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let reports = root.join("Reports");
+    fs::create_dir_all(&reports)?;
+    let path = reports.join(format!("{utc}-{:09x}", unix.subsec_nanos()));
+    fs::create_dir(&path)?;
+    Ok(path)
+}
+
+fn json_file(path: &Path, value: &Value) -> io::Result<()> {
+    serde_json::to_writer_pretty(File::create(path)?, value).map_err(io::Error::other)
+}
+
+pub(crate) fn export(path: &Path) -> io::Result<()> {
+    let temp = path.join("AI_HANDOFF.zip.tmp");
+    let mut archive = zip::ZipWriter::new(File::create(&temp)?);
+    for file in FILES {
+        archive.start_file(*file, SimpleFileOptions::default())?;
+        io::copy(&mut File::open(path.join(file))?, &mut archive)?;
+    }
+    archive.finish()?.sync_all()?;
+    // The report is immutable once complete. A repeated export can reuse it.
+    let target = path.join("AI_HANDOFF.zip");
+    if target.exists() {
+        fs::remove_file(&target)?;
+    }
+    fs::rename(temp, target)
+}
+
+fn cpu_stats(samples: &[Sample], field: impl Fn(&Sample) -> Option<f64>) -> Value {
+    let mut values: Vec<_> = samples
+        .iter()
+        .filter_map(|sample| field(sample).map(|value| (value, sample.interval_ms)))
+        .collect();
+    if values.is_empty() {
+        return Value::Null;
+    }
+    values.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let duration: u64 = values.iter().map(|value| value.1).sum();
+    json!({
+        "average": (duration > 0).then(|| values.iter().map(|(v, dt)| v * *dt as f64).sum::<f64>() / duration as f64),
+        "peak": values.last().unwrap().0,
+        "p95": values[(values.len() * 95).div_ceil(100) - 1].0,
+        "intervals": values.len(),
+        "observed_ms": duration,
+    })
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn plot(samples: &[Sample], title: &str, value: impl Fn(&Sample) -> Option<f64>) -> String {
+    let points: Vec<_> = samples
+        .iter()
+        .filter_map(|s| value(s).map(|v| (s.elapsed_ms, v)))
+        .collect();
+    if points.is_empty() {
+        return format!("<h2>{title}</h2><p>N/A</p>");
+    }
+    let x = points.last().unwrap().0.max(1) as f64;
+    let y = points.iter().map(|p| p.1).fold(1.0, f64::max);
+    let mut dots = String::new();
+    for (t, v) in points {
+        let _ = write!(
+            dots,
+            "{:.1},{:.1} ",
+            590.0 * t as f64 / x + 4.0,
+            125.0 - 115.0 * v / y
+        );
+    }
+    format!("<h2>{title}</h2><p>Thang dọc 0–{y:.2} · Trục ngang 0–{:.1} giây</p><svg viewBox='0 0 600 130' role='img' aria-label='{title}'><polyline points='{dots}' fill='none' stroke='#17614e' stroke-width='2'/></svg>", x / 1000.0)
+}
+
+pub(crate) fn write(
+    path: &Path,
+    mode: &str,
+    app_hash: Option<&str>,
+    hardware: &Value,
+    steps: &[Step],
+    samples: &[Sample],
+    previous: Option<&Path>,
+) -> io::Result<()> {
+    let profile = json!({"schema_version": 1, "toolkit_version": env!("CARGO_PKG_VERSION"), "hardware": hardware});
+    json_file(&path.join("HARDWARE.json"), &profile)?;
+    json_file(&path.join("hardware-profile.json"), &profile)?;
+    let private_peak = samples.iter().map(|s| s.private_bytes).max();
+    let ws_peak = samples.iter().map(|s| s.working_set_bytes).max();
+    let stability = samples
+        .iter()
+        .filter(|s| s.phase == "idle")
+        .map(|s| s.private_bytes);
+    let growth = stability
+        .clone()
+        .next()
+        .zip(stability.last())
+        .map(|(first, last)| last as i128 - first as i128);
+    let startup = steps
+        .iter()
+        .find(|step| step.name == "first_launch")
+        .and_then(|step| step.milliseconds);
+    let mut benchmark = json!({
+        "schema_version": 1, "toolkit_version": env!("CARGO_PKG_VERSION"), "mode": mode,
+        "app_sha256": app_hash, "steps": steps, "sample_count": samples.len(),
+        "target_interval_ms": 2000, "first_window_ms": startup,
+        "peak_private_bytes": private_peak, "peak_working_set_bytes": ws_peak,
+        "idle_private_growth_bytes": growth,
+        "cpu_seconds_observed": samples.iter().filter_map(|s| s.cpu_seconds_delta).reduce(|a,b|a+b),
+        "cpu_core": cpu_stats(samples, |s| s.cpu_percent_core),
+        "cpu_machine": cpu_stats(samples, |s| s.cpu_percent_machine),
+        "collector_sampling_wall_ms": samples.iter().map(|s| s.collector_ms).sum::<u64>(),
+        "collector_sampling_cpu_ms": samples.iter().filter_map(|s| s.collector_cpu_ms).reduce(|a,b|a+b),
+        "late_intervals": samples.iter().filter(|s| s.interval_ms > 2500).count(),
+        "limits": ["Working Set may count shared pages repeatedly", "Process transfer counters are not disk or network in isolation",
+            "Short-lived or inaccessible descendants can be missed", "First window is not interactive readiness",
+            "Frame counters, per-process hard faults, context switches and network counters unavailable",
+            "GPU counter reports the highest observed engine instance, not a sum across engines"],
+    });
+    // Compare prior numeric fields only. Never re-emit input paths or arbitrary text.
+    if let Some(old) = previous {
+        let old_bench: Option<Value> = fs::read(old.join("BENCHMARK.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let old_hw: Option<Value> = fs::read(old.join("HARDWARE.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let keys = ["cpu", "gpu", "system", "display", "power_plan"];
+        let same = old_hw.as_ref().is_some_and(|v| {
+            keys.iter().all(|key| {
+                v["hardware"][key] == hardware[*key] && !hardware[*key]["value"].is_null()
+            })
+        }) && old_bench.as_ref().is_some_and(|v| {
+            v["mode"] == mode
+                && v["schema_version"] == 1
+                && v["first_window_ms"].is_number()
+                && startup.is_some()
+        }) && !hardware["power"]["value"]["ACLineStatus"].is_null()
+            && old_hw.as_ref().is_some_and(|v| {
+                v["hardware"]["power"]["value"]["ACLineStatus"]
+                    == hardware["power"]["value"]["ACLineStatus"]
+            });
+        if let Some(old) = old_bench.filter(|_| same) {
+            benchmark["comparison"] = json!({
+                "previous_first_window_ms": old["first_window_ms"].as_u64(),
+                "previous_peak_private_bytes": old["peak_private_bytes"].as_u64(),
+                "scope": "same observed configuration and mode; background load may differ"
+            });
+        } else {
+            benchmark["comparison"] = json!({"status":"skip", "reason":"conditions_not_matched"});
+        }
+    }
+    json_file(&path.join("BENCHMARK.json"), &benchmark)?;
+
+    let mut csv = File::create(path.join("METRICS.csv"))?;
+    writeln!(csv, "elapsed_ms,interval_ms,phase,processes,cpu_processes,cpu_seconds_delta,cpu_percent_core,cpu_percent_machine,working_set_bytes,private_bytes,private_working_set_bytes,threads,handles,transfer_read_bytes_delta,transfer_write_bytes_delta,system_commit_bytes,gpu_max_engine_percent,collector_ms,collector_cpu_ms")?;
+    fn cell<T: ToString>(value: Option<T>) -> String {
+        value.map(|value| value.to_string()).unwrap_or_default()
+    }
+    for s in samples {
+        writeln!(
+            csv,
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            s.elapsed_ms,
+            s.interval_ms,
+            s.phase,
+            s.processes,
+            s.cpu_processes,
+            cell(s.cpu_seconds_delta),
+            cell(s.cpu_percent_core),
+            cell(s.cpu_percent_machine),
+            s.working_set_bytes,
+            s.private_bytes,
+            cell(s.private_working_set_bytes),
+            cell(s.threads),
+            cell(s.handles),
+            cell(s.transfer_read_bytes_delta),
+            cell(s.transfer_write_bytes_delta),
+            cell(s.system_commit_bytes),
+            cell(s.gpu_max_engine_percent),
+            s.collector_ms,
+            cell(s.collector_cpu_ms)
+        )?;
+    }
+
+    let mut summary = format!(
+        "# Zalo Lite TestKit\n\nChế độ {mode}, {} mẫu.\n\n",
+        samples.len()
+    );
+    let mut errors = String::new();
+    for step in steps {
+        let _ = writeln!(
+            summary,
+            "- {} — {} ({})",
+            step.name, step.status, step.reason
+        );
+        if step.status != "pass" {
+            let _ = writeln!(errors, "{} {} {}", step.status, step.name, step.reason);
+        }
+    }
+    let advice = if let Some(bytes) = growth {
+        format!("# Đề xuất tối ưu\n\n- Ưu tiên khảo sát. Idle thay đổi {bytes} byte Private Bytes.\n- Giả thuyết. Lặp lại với hồ sơ và nguồn điện tương đương để phân biệt cache ổn định với tăng trưởng liên tục.\n- Lợi ích. Xác định có cần điều chỉnh ngân sách cache hoặc nhịp polling.\n- Rủi ro. Giảm cache có thể tăng I/O và độ trễ.\n- Kiểm chứng. So đường Private Bytes, CPU P95 và I/O qua ít nhất ba lượt.\n")
+    } else {
+        "# Đề xuất tối ưu\n\nChưa có đủ mẫu idle để đề xuất thay đổi. Thu thêm một lượt Quick trên máy đích.\n".into()
+    };
+    let charts = [
+        plot(samples, "Private Bytes (MiB)", |s| {
+            Some(s.private_bytes as f64 / 1048576.0)
+        }),
+        plot(samples, "CPU toàn máy (%)", |s| s.cpu_percent_machine),
+        plot(samples, "GPU engine cao nhất (%)", |s| {
+            s.gpu_max_engine_percent.map(|v| v as f64)
+        }),
+    ]
+    .join("");
+    let mut html = String::from("<!doctype html><html lang='vi'><meta charset='utf-8'><meta name='viewport' content='width=device-width'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>Zalo Lite TestKit</title><style>body{font:16px system-ui;max-width:850px;margin:2rem auto;padding:0 1rem;color:#152f2a}pre{overflow:auto;padding:1rem;background:#f1f6f4}svg{width:100%;max-height:175px;background:#f1f6f4}</style><h1>Zalo Lite TestKit</h1>");
+    html.push_str(&format!("<pre>{}</pre>{charts}<h2>Chỉ số và giới hạn</h2><pre>{}</pre><h2>Phần cứng</h2><pre>{}</pre><h2>Đề xuất</h2><pre>{}</pre></html>",
+        html_escape(&summary), html_escape(&serde_json::to_string_pretty(&benchmark).unwrap()),
+        html_escape(&serde_json::to_string_pretty(&profile).unwrap()), html_escape(&advice)));
+    fs::write(path.join("REPORT.html"), html)?;
+    fs::write(path.join("SUMMARY.md"), summary)?;
+    fs::write(path.join("ERRORS.log"), errors)?;
+    fs::write(path.join("OPTIMIZATION_RECOMMENDATIONS.md"), &advice)?;
+    fs::write(path.join("optimization-recommendations.md"), advice)?;
+    export(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reports_allowlist_and_handle_missing_counters() {
+        let path = create(
+            &std::env::temp_dir().join(format!("testkit-report-{}", std::process::id())),
+            "fixture",
+        )
+        .unwrap();
+        fs::write(path.join("session.json"), "DO_NOT_EXPORT").unwrap();
+        let rows = [Sample {
+            phase: "idle",
+            private_bytes: 12,
+            ..Sample::default()
+        }];
+        write(&path, "fixture", None, &json!({}), &[], &rows, None).unwrap();
+        let mut archive =
+            zip::ZipArchive::new(File::open(path.join("AI_HANDOFF.zip")).unwrap()).unwrap();
+        assert_eq!(archive.len(), FILES.len());
+        assert!(archive.by_name("session.json").is_err());
+        let value: Value =
+            serde_json::from_reader(archive.by_name("BENCHMARK.json").unwrap()).unwrap();
+        assert!(value["cpu_machine"].is_null());
+        assert_eq!(value["peak_private_bytes"], 12);
+        assert!(fs::read_to_string(path.join("REPORT.html"))
+            .unwrap()
+            .contains("default-src 'none'"));
+        drop(archive);
+        fs::remove_dir_all(path.parent().unwrap().parent().unwrap()).unwrap();
+    }
+}

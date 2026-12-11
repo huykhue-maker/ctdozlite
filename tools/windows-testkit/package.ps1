@@ -1,0 +1,57 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string] $AppDirectory,
+    [Parameter(Mandatory)][string] $TestKitExe,
+    [Parameter(Mandatory)][string] $OutputDirectory
+)
+$ErrorActionPreference = 'Stop'
+$app = (Resolve-Path -LiteralPath $AppDirectory).Path
+$exe = (Resolve-Path -LiteralPath $TestKitExe).Path
+$output = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
+$stage = Join-Path ([IO.Path]::GetTempPath()) ('zalo-testkit-' + [Guid]::NewGuid())
+$root = Join-Path $stage 'bundle'
+$zip = Join-Path $output 'ZaloLite-Windows-x64-TestKit.zip'
+try {
+    New-Item -ItemType Directory -Path "$root/App", "$root/TestKit", "$root/Reports" -Force | Out-Null
+    foreach ($entry in Get-ChildItem -LiteralPath $app) {
+        if ($entry.Name -eq 'SHA256SUMS.txt') { continue }
+        if ($entry.Name -match '^ffmpeg' -or $entry.Name -in @('session.json', 'accounts')) {
+            throw 'Unexpected app payload.'
+        }
+        Copy-Item -LiteralPath $entry.FullName -Destination "$root/App" -Recurse
+    }
+    Copy-Item -LiteralPath $exe -Destination "$root/TestKit/TestKit.exe"
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../scripts/benchmark-windows.ps1') -Destination "$root/TestKit"
+    foreach ($name in @('RUN_TEST.cmd','START_ZALO_LITE.cmd','README_VI.md')) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $root
+    }
+    Set-Content -LiteralPath "$root/Reports/README.txt" -Value 'Local TestKit reports are written here.' -Encoding ascii
+    Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object FullName | ForEach-Object {
+        '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(),
+            [IO.Path]::GetRelativePath($root, $_.FullName).Replace('\','/')
+    } | Set-Content -LiteralPath "$root/SHA256SUMS.txt" -Encoding ascii
+
+    Compress-Archive -Path (Join-Path $root '*') -DestinationPath $zip -Force
+    $unpacked = Join-Path $stage ('B' + [char]0x1ED9 + ' ki' + [char]0x1EC3 + 'm th' + [char]0x1EED)
+    Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
+    & (Join-Path $unpacked 'RUN_TEST.cmd') --ci-preflight
+    if ($LASTEXITCODE -ne 0) { throw "Extracted TestKit preflight exited $LASTEXITCODE" }
+    $report = @(Get-ChildItem -LiteralPath "$unpacked/Reports" -Directory)
+    if ($report.Count -ne 1) { throw 'Expected exactly one extracted preflight report.' }
+    $result = Get-Content -LiteralPath "$($report[0].FullName)/BENCHMARK.json" -Raw | ConvertFrom-Json
+    if ($result.schema_version -ne 1 -or $result.mode -ne 'ci_preflight' -or
+        !($result.steps | Where-Object { $_.name -eq 'package' -and $_.status -eq 'pass' })) {
+        throw 'Preflight did not verify the staged package.'
+    }
+    $handoff = [IO.Compression.ZipFile]::OpenRead("$($report[0].FullName)/AI_HANDOFF.zip")
+    try {
+        $expected = @('REPORT.html','SUMMARY.md','HARDWARE.json','BENCHMARK.json','METRICS.csv','ERRORS.log','OPTIMIZATION_RECOMMENDATIONS.md')
+        if (Compare-Object $expected @($handoff.Entries.FullName)) { throw 'Invalid handoff contents.' }
+    } finally { $handoff.Dispose() }
+    $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-Output "TestKit ZIP SHA-256 $sha"
+    if ($env:GITHUB_STEP_SUMMARY) { "TestKit ZIP SHA-256: $sha" >> $env:GITHUB_STEP_SUMMARY }
+    Write-Output "::notice title=TestKit ZIP SHA-256::$sha"
+} finally {
+    Remove-Item -LiteralPath $stage -Recurse -Force
+}

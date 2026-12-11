@@ -277,17 +277,35 @@ jobs:
             fixture = 'H.264 software encode/decode, no device or account'
           } | ConvertTo-Json | Set-Content baseline-logs/ffmpeg-runtime.json
 
-      - name: Upload Windows build and checksums
+      - name: Build and validate Windows TestKit
+        if: steps.package.outputs.packaged == 'true'
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or !$vs) { throw 'MSVC x64 toolset is unavailable' }
+          Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $manifest = 'tools/windows-testkit/Cargo.toml'
+          cargo test --locked --manifest-path $manifest --target $env:MSVC_TARGET
+          if ($LASTEXITCODE -ne 0) { throw 'TestKit tests failed' }
+          cargo build --release --locked --manifest-path $manifest --target $env:MSVC_TARGET
+          if ($LASTEXITCODE -ne 0) { throw 'TestKit build failed' }
+          powershell.exe -NoProfile -Command '$ErrorActionPreference="Stop"; if ($PSVersionTable.PSVersion.Major -ne 5) { throw "Expected Windows PowerShell 5.1" }; $tokens=$null; $errors=$null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "scripts/benchmark-windows.ps1").Path,[ref]$tokens,[ref]$errors); if ($errors.Count) { throw "Collector parse failed" }'
+          if ($LASTEXITCODE -ne 0) { throw 'PowerShell 5.1 collector validation failed' }
+          $package = @{ AppDirectory = 'baseline-dist/portable'; TestKitExe = "tools/windows-testkit/target/$env:MSVC_TARGET/release/TestKit.exe"; OutputDirectory = 'baseline-dist/testkit' }
+          & ./tools/windows-testkit/package.ps1 @package
+
+      - name: Upload integrated TestKit ZIP
         if: steps.package.outputs.packaged == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: zalo-lite-windows-x64-portable
-          path: |
-            baseline-dist/*.zip
-            baseline-dist/SHA256SUMS.txt
+          path: baseline-dist/testkit/ZaloLite-Windows-x64-TestKit.zip
+          archive: false
           if-no-files-found: error
           retention-days: 7
-          compression-level: 0
 
       - name: Summarize artifact and test evidence
         if: always()
