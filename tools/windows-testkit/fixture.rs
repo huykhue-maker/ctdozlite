@@ -15,6 +15,7 @@ use zalo_rust::store::{MessageStore, StoredMessage, StoredThread};
 
 const THREADS: usize = 512;
 const PAGE: usize = 240;
+const AVATARS: usize = 16;
 const CACHE_BYTES: u64 = 12 * 1024 * 1024;
 
 fn thread_id(index: usize) -> String {
@@ -112,9 +113,41 @@ struct Request {
     image: Option<u8>,
     reconnect: u64,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FixtureStage {
+    History,
+    Media,
+    Release,
+    Idle,
+}
+
+impl FixtureStage {
+    fn at(elapsed: Duration, target: Duration) -> Self {
+        match elapsed.as_millis() * 4 / target.as_millis() {
+            0 => Self::History,
+            1 => Self::Media,
+            2 => Self::Release,
+            _ => Self::Idle,
+        }
+    }
+
+    fn status(self) -> &'static str {
+        match self {
+            Self::History => "0",
+            Self::Media => "1",
+            Self::Release => "2",
+            Self::Idle => "3",
+        }
+    }
+
+    fn has_textures(self) -> bool {
+        matches!(self, Self::History | Self::Media)
+    }
+}
+
 enum Work {
     Load(Request),
-    Stage(u8),
+    Stage(FixtureStage),
 }
 
 struct Reply {
@@ -138,7 +171,7 @@ fn worker(
             let cmd = match work {
                 Work::Load(cmd) => cmd,
                 Work::Stage(stage) => {
-                    let _ = std::fs::write(&status, stage.to_string());
+                    let _ = std::fs::write(&status, stage.status());
                     continue;
                 }
             };
@@ -172,7 +205,7 @@ struct Harness {
     thread: usize,
     cycle: u64,
     last_action: Instant,
-    stage: u8,
+    stage: FixtureStage,
     rows: Vec<StoredMessage>,
     textures: HashMap<String, TextureHandle>,
     image_cache: ResourceLru,
@@ -183,7 +216,8 @@ struct Harness {
     rendered: u64,
     peak_textures: usize,
     texture_release: bool,
-    avatar_image: Option<ColorImage>,
+    avatar_sources: Vec<(String, ColorImage)>,
+    avatar_urls: Vec<String>,
     avatars: HashMap<String, TextureHandle>,
     avatar_loading: std::collections::HashSet<String>,
 }
@@ -196,12 +230,11 @@ impl eframe::App for Harness {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        // Alternate chat/scroll, media, then idle to observe post-media release.
-        let stage = ((elapsed.as_secs() * 4 / self.duration.as_secs().max(1)).min(3)) as u8;
+        let stage = FixtureStage::at(elapsed, self.duration);
         if stage != self.stage {
             self.stage = stage;
             self.failed |= self.requests.send(Work::Stage(stage)).is_err();
-            if stage >= 2 {
+            if stage == FixtureStage::Release {
                 self.textures.clear();
                 self.avatars.clear();
                 let empty = std::collections::HashSet::new();
@@ -209,11 +242,14 @@ impl eframe::App for Harness {
                 self.texture_release = self.image_cache.used() == 0;
             }
         }
-        if !self.pending && self.last_action.elapsed() >= Duration::from_millis(700) && stage < 3 {
+        if !self.pending
+            && self.last_action.elapsed() >= Duration::from_millis(700)
+            && stage != FixtureStage::Idle
+        {
             self.last_action = Instant::now();
             self.cycle += 1;
             let thread = (self.cycle / 3) as usize % self.conversation_count;
-            let image = (stage == 1).then_some(self.cycle as u8 % 60);
+            let image = (stage == FixtureStage::Media).then_some(self.cycle as u8 % 60);
             self.pending = self
                 .requests
                 .send(Work::Load(Request {
@@ -232,7 +268,7 @@ impl eframe::App for Harness {
                 Ok(reply) => {
                     self.thread = reply.thread;
                     self.rows = reply.messages;
-                    if let Some((id, data)) = reply.image.filter(|_| stage == 1) {
+                    if let Some((id, data)) = reply.image.filter(|_| stage == FixtureStage::Media) {
                         let key = id.to_string();
                         let size = (data.size[0] * data.size[1] * 4) as u64;
                         let texture = ctx.load_texture(key.clone(), data, TextureOptions::LINEAR);
@@ -249,30 +285,23 @@ impl eframe::App for Harness {
             }
         }
         self.rendered += 1;
-        if stage < 2 {
-            if let Some(image) = self.avatar_image.take() {
-                let url = avatar_url();
-                let key =
-                    zalo_rust::chat::avatar_file_key(Some(url)).unwrap_or_else(|| url.to_owned());
-                self.avatars.insert(
-                    format!("avt_{}", zalo_rust::crypto::md5_hex(&key)),
-                    ctx.load_texture("fixture-avatar", image, TextureOptions::LINEAR),
-                );
-            }
+        for (key, image) in self.avatar_sources.drain(..) {
+            let texture = ctx.load_texture(&key, image, TextureOptions::LINEAR);
+            self.avatars.insert(key, texture);
         }
         egui::SidePanel::left("synthetic_conversations").show(ctx, |ui| {
             egui::ScrollArea::vertical()
-                .vertical_scroll_offset(((self.thread % THREADS) * 24) as f32)
+                .vertical_scroll_offset(((self.cycle as usize * 9) % THREADS * 24) as f32)
                 .show_rows(ui, 24.0, THREADS, |ui, range| {
                     for n in range {
                         ui.horizontal(|ui| {
                             let (rect, _) = ui
                                 .allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
-                            if stage < 2 {
+                            if stage.has_textures() {
                                 zalo_rust::gui::testkit_fixture::render_avatar(
                                     ui,
                                     rect,
-                                    avatar_url(),
+                                    &self.avatar_urls[n % AVATARS],
                                     &self.avatars,
                                     &mut self.avatar_loading,
                                 );
@@ -285,25 +314,32 @@ impl eframe::App for Harness {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("Zalo Lite TestKit · Full synthetic");
             ui.label(format!(
-                "{} / {} giây · giai đoạn {stage} · hội thoại {}",
+                "{} / {} giây · giai đoạn {} · hội thoại {}",
                 elapsed.as_secs(),
                 self.duration.as_secs(),
+                stage.status(),
                 self.thread + 1
             ));
-            if stage == 1 {
+            if stage == FixtureStage::Media {
                 ui.horizontal_wrapped(|ui| {
                     for texture in self.textures.values().take(8) {
                         ui.image((texture.id(), egui::vec2(125.0, 70.0)));
                     }
                 });
             }
+            let scroll_extent = (self.rows.len().saturating_sub(24) * 24).max(1) as f32;
             zalo_rust::gui::testkit_fixture::render_messages(
                 ui,
                 &self.rows,
-                (stage < 3).then(|| (elapsed.as_secs_f32() * 220.0) % 18_000.0),
+                (stage != FixtureStage::Idle)
+                    .then(|| (elapsed.as_secs_f32() * 220.0) % scroll_extent),
             );
         });
-        ctx.request_repaint_after(Duration::from_millis(if stage < 3 { 33 } else { 1000 }));
+        ctx.request_repaint_after(Duration::from_millis(if stage != FixtureStage::Idle {
+            33
+        } else {
+            1000
+        }));
     }
 }
 
@@ -318,8 +354,23 @@ impl Drop for Harness {
     }
 }
 
-fn avatar_url() -> &'static str {
-    "https://fixture.invalid/avatar/synthetic.png"
+fn avatar_fixture() -> (Vec<String>, Vec<(String, ColorImage)>) {
+    let urls: Vec<_> = (0..AVATARS)
+        .map(|index| format!("https://fixture.invalid/avatar/synthetic-{index}.png"))
+        .collect();
+    let assets = urls
+        .iter()
+        .enumerate()
+        .map(|(index, url)| {
+            let key = zalo_rust::chat::avatar_file_key(Some(url)).unwrap_or_else(|| url.clone());
+            let asset = egui::ColorImage::new(
+                [64, 64],
+                egui::Color32::from_rgb(40 + 10 * index as u8, 100, 180),
+            );
+            (format!("avt_{}", zalo_rust::crypto::md5_hex(&key)), asset)
+        })
+        .collect();
+    (urls, assets)
 }
 
 fn audio_fixture() -> Result<usize> {
@@ -414,7 +465,7 @@ fn run() -> Result<()> {
     }
     let (requests, replies, worker) = worker(store, status.clone());
     std::fs::write(&status, "0")?;
-    let avatar_image = generated_image(5)?;
+    let (avatar_urls, avatar_sources) = avatar_fixture();
     let (finished, outcome) = channel();
     let conversation_count = datasets.len();
     let options = eframe::NativeOptions {
@@ -435,7 +486,7 @@ fn run() -> Result<()> {
                 thread: 0,
                 cycle: 0,
                 last_action: Instant::now(),
-                stage: 0,
+                stage: FixtureStage::History,
                 rows: Vec::new(),
                 textures: HashMap::new(),
                 image_cache: ResourceLru::new(CACHE_BYTES),
@@ -446,7 +497,8 @@ fn run() -> Result<()> {
                 rendered: 0,
                 peak_textures: 0,
                 texture_release: false,
-                avatar_image: Some(avatar_image),
+                avatar_sources,
+                avatar_urls,
                 avatars: HashMap::new(),
                 avatar_loading: Default::default(),
             }))
@@ -464,7 +516,7 @@ fn run() -> Result<()> {
         serde_json::to_vec(&json!({
             "datasets": datasets, "sqlite_setup_ms":setup_ms,"conversation_count":THREADS,
             "history_page_rows":PAGE,"synthetic_audio_mp3_bytes":audio_bytes,"synthetic_video_crop":[448,252],"worker_joined":true,
-            "render_scope":"interactive_egui","frames":frames,"peak_image_textures":textures,
+            "render_scope":"interactive_egui","frames":frames,"peak_image_textures":textures,"avatar_fixture_textures":AVATARS,
             "texture_handles_released":released,"gpu_driver_reclamation_verified":false
         }))?,
     )?;
