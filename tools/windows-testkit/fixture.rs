@@ -426,7 +426,7 @@ fn run() -> Result<()> {
     let _ = generated_image(1)?;
     if duration == 0 {
         let ctx = egui::Context::default();
-        zalo_rust::gui::testkit_fixture::install_fonts(&ctx);
+        zalo_rust::gui::testkit_fixture::configure_context(&ctx);
         let messages = store.messages_for(&thread_id(0), PAGE)?;
         let frame = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
@@ -477,7 +477,7 @@ fn run() -> Result<()> {
         "Nhevio TestKit Fixture",
         options,
         Box::new(move |cc| {
-            zalo_rust::gui::testkit_fixture::install_fonts(&cc.egui_ctx);
+            zalo_rust::gui::testkit_fixture::configure_context(&cc.egui_ctx);
             Ok(Box::new(Harness {
                 start: Instant::now(),
                 duration: Duration::from_secs(duration),

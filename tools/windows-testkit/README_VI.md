@@ -1,6 +1,10 @@
-# Nhevio TestKit 2.0
+# Nhevio Windows x64
 
-Giải nén bản Windows x64. Mở **TestKit\TestKit.exe** hoặc **RUN_TEST.cmd**, chọn chế độ và nhấn **Bắt đầu**. TestKit tự mở Lite bằng hồ sơ riêng, kiểm tra vòng đời cửa sổ, chạy dữ liệu tổng hợp và lưu **Reports\AI_HANDOFF_ALL.zip**. Nút **Mở báo cáo** mở dashboard HTML cục bộ. Một lượt mới thay thế ZIP bàn giao sau khi ghi xong. Các dashboard trước vẫn có trong thư mục theo thời điểm.
+Giải nén hết ZIP vào một thư mục có quyền ghi và mở **START_NHEVIO.cmd**. Launcher dùng gốc thư mục đã giải nén làm hồ sơ mặc định. Danh sách checksum nằm trong `SHA256SUMS.txt`, còn commit build nằm trong `App/VERSION.txt`. Tệp `App/RUN_LITE_WINDOWS.md` hướng dẫn dùng hồ sơ cũ, đặt FFmpeg cạnh ứng dụng và kiểm tra trên laptop.
+
+## TestKit 2.0
+
+Mở **TestKit\TestKit.exe** hoặc **RUN_TEST.cmd**, giữ chế độ **Standard** và nhấn **Bắt đầu**. TestKit tự mở Nhevio bằng hồ sơ riêng, kiểm tra vòng đời cửa sổ, chạy dữ liệu tổng hợp và lưu **Reports\AI_HANDOFF_ALL.zip**. Nút **Mở báo cáo** mở dashboard HTML cục bộ. Một lượt mới thay thế ZIP bàn giao sau khi ghi xong. Các dashboard trước vẫn có trong thư mục theo thời điểm.
 
 | Chế độ | Thời gian dự kiến | Dữ liệu SQLite tổng hợp |
 | --- | --- | --- |

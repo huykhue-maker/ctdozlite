@@ -46,7 +46,7 @@ Thêm `--diagnostics` khi mở `App\Nhevio.exe` nếu cần điều tra khởi �
 1. Dùng một thư mục dữ liệu dành riêng cho lượt thử và đăng nhập QR từ giao diện. So với ctdozlite Full trên cùng hồ sơ thử nghiệm hoặc fixture tương đương.
 2. Kiểm tra danh bạ, tìm kiếm, gửi/nhận nhóm và cá nhân, ảnh/tệp, Unicode tiếng Việt, tray và thông báo. Ngắt mạng rồi kết nối lại. Kiểm tra thứ tự, tin trùng và tin thiếu.
 3. Kiểm tra gọi thoại/video đến và đi, mute, camera, kết thúc cuộc gọi và tiến trình FFmpeg sau cuộc gọi. Khởi động lại để kiểm tra lưu phiên và Sleep/Wake. Đồng bộ lịch sử hai lần trên chat cá nhân và nhóm, ghi nguồn Sync V1/V2 nếu UI báo.
-4. Đo startup, idle/tray, gọi và sau gọi bằng `scripts/benchmark-windows.ps1` của gói bàn giao. Dùng nhãn `lite` và cùng thông số với lượt upstream. Chia sẻ chỉ `samples.csv` và `summary.json` sau khi xem lại. [Hướng dẫn benchmark](BENCHMARK_WINDOWS.md)
+4. Mở `RUN_TEST.cmd` và chạy Standard với hồ sơ riêng để lấy mốc startup, idle và khay. Sau khi xem lại, gửi `Reports\AI_HANDOFF_ALL.zip` để phân tích. Đo sau đăng nhập và sau khi gọi bằng Real Usage trong mục Nâng cao. Có thể dùng `TestKit\benchmark-windows.ps1` khi cần đối chiếu bộ đếm. [Hướng dẫn benchmark](BENCHMARK_WINDOWS.md)
 
 Gói ZIP giữ EXE nguyên trạng sau link. Windows lấy video runtime app-local sau khi thực hiện bước FFmpeg trên. Các bản so sánh Thin LTO, Full LTO và opt-level s chỉ dùng báo cáo dung lượng. Kết quả CI là smoke kỹ thuật, chưa có số đo trên ASUS.
 

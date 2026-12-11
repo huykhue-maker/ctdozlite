@@ -7668,8 +7668,17 @@ pub fn listen_for_testkit_control(ctx: egui::Context) {
 pub mod testkit_fixture {
     use eframe::egui;
 
-    pub fn install_fonts(ctx: &egui::Context) {
+    pub fn configure_context(ctx: &egui::Context) {
         super::theme::setup_custom_fonts(ctx);
+        palette(ctx.theme() == egui::Theme::Dark).apply_to_ctx_with_anim(ctx, false, 1.0);
+    }
+
+    fn palette(dark: bool) -> super::theme::ThemePalette {
+        if dark {
+            super::theme::ThemePalette::dark()
+        } else {
+            super::theme::ThemePalette::light()
+        }
     }
 
     pub fn render_avatar(
@@ -7686,7 +7695,7 @@ pub mod testkit_fixture {
     }
 
     pub fn render_messages(ui: &mut egui::Ui, rows: &[crate::store::StoredMessage], offset: Option<f32>) {
-        let palette = super::theme::ThemePalette::light();
+        let palette = palette(ui.visuals().dark_mode);
         let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
         let scroll = if let Some(offset) = offset {
             scroll.vertical_scroll_offset(offset)
@@ -7698,6 +7707,20 @@ pub mod testkit_fixture {
                 super::messages::render_chat_markdown_block(ui, &row.text, palette.text_primary, &palette);
             }
         });
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn fixture_messages_have_readable_contrast_in_both_themes() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let context = egui::Context::default();
+            context.set_theme(theme);
+            configure_context(&context);
+            let style = context.style();
+            let visuals = &style.visuals;
+            let foreground = palette(visuals.dark_mode).text_primary;
+            assert!(super::theme::contrast_ratio(foreground, visuals.panel_fill) >= 4.5);
+        }
     }
 }
 
