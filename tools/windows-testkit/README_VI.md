@@ -1,4 +1,4 @@
-# Zalo Lite TestKit 2.0
+# Nhevio TestKit 2.0
 
 Giải nén bản Windows x64. Mở **TestKit\TestKit.exe** hoặc **RUN_TEST.cmd**, chọn chế độ và nhấn **Bắt đầu**. TestKit tự mở Lite bằng hồ sơ riêng, kiểm tra vòng đời cửa sổ, chạy dữ liệu tổng hợp và lưu **Reports\AI_HANDOFF_ALL.zip**. Nút **Mở báo cáo** mở dashboard HTML cục bộ. Một lượt mới thay thế ZIP bàn giao sau khi ghi xong. Các dashboard trước vẫn có trong thư mục theo thời điểm.
 

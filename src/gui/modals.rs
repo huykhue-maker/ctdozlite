@@ -2013,6 +2013,8 @@ impl ZaloGuiApp {
                                             (SettingsTab::Notifications, lucide::BELL, "Thông báo"),
                                             (SettingsTab::Messages, lucide::MESSAGE_SQUARE, "Tin nhắn"),
                                             (SettingsTab::Utilities, lucide::SLIDERS, "Tiện ích"),
+                                            #[cfg(feature = "lite")]
+                                            (SettingsTab::About, lucide::INFO, "Giới thiệu"),
                                             #[cfg(feature = "full")]
                                             (SettingsTab::Update, lucide::SPARKLES, "Cập nhật"),
                                         ];
@@ -2143,6 +2145,8 @@ impl ZaloGuiApp {
                                         SettingsTab::Notifications => "Thông báo",
                                         SettingsTab::Messages => "Tin nhắn",
                                         SettingsTab::Utilities => "Tiện ích",
+                                        #[cfg(feature = "lite")]
+                                        SettingsTab::About => "Giới thiệu",
                                         #[cfg(feature = "full")]
                                         SettingsTab::Update => "Cập nhật",
                                     };
@@ -4926,6 +4930,29 @@ impl ZaloGuiApp {
                                                     ui.label(RichText::new("Env CTDOZ_BASE_URL / CTDOZ_API_KEY / CTDOZ_MODEL luôn thắng settings.").color(pal.text_muted).size(11.0));
                                                 });
                                             }
+                                        }
+                                        #[cfg(feature = "lite")]
+                                        SettingsTab::About => {
+                                            settings_card_frame(pal).show(ui, |ui| {
+                                                ui.set_max_width(card_w);
+                                                ui.horizontal(|ui| {
+                                                    if let Some(logo) = &self.app_logo_texture {
+                                                        ui.image((logo.id(), Vec2::splat(48.0)));
+                                                    }
+                                                    ui.vertical(|ui| {
+                                                        ui.heading(crate::branding::NAME);
+                                                        ui.label(crate::branding::VERSION);
+                                                    });
+                                                });
+                                                ui.add_space(12.0);
+                                                ui.label("Developed by Nguyễn Huy Khuê");
+                                                ui.label("Windows Native Messaging Client");
+                                                ui.label("Built with Rust");
+                                                ui.add_space(10.0);
+                                                ui.label("Bản tùy biến không chính thức dựa trên ctdozlite. Không liên kết với Zalo hoặc VNG.");
+                                                ui.label("Copyright © 2026 ctdoteam1110 / thanhdo1110. MIT hoặc Apache-2.0.");
+                                                ui.hyperlink_to("Mã nguồn upstream và giấy phép", "https://github.com/ctdoteam1110/ctdozlite");
+                                            });
                                         }
                                         #[cfg(feature = "full")]
                                         SettingsTab::Update => {

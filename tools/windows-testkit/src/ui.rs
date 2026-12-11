@@ -485,7 +485,7 @@ pub(crate) fn show(root: PathBuf) -> io::Result<()> {
         {
             return Err(io::Error::last_os_error());
         }
-        let title = wide("Zalo Lite · TestKit 2.0");
+        let title = wide("Nhevio · TestKit 2.0");
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
@@ -525,7 +525,7 @@ pub(crate) fn show(root: PathBuf) -> io::Result<()> {
         };
         let mut state = State {
             root,
-            title: control("STATIC", "Benchmark Zalo Lite", 0, 0),
+            title: control("STATIC", "Benchmark Nhevio", 0, 0),
             intro: control(
                 "STATIC",
                 "Chọn chế độ. Báo cáo AI_HANDOFF_ALL.zip được lưu trong Reports.",

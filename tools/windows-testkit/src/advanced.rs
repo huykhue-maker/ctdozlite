@@ -386,7 +386,7 @@ pub(crate) fn show(root: PathBuf) -> io::Result<()> {
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
-            wide("Zalo Lite TestKit").as_ptr(),
+            wide("Nhevio TestKit").as_ptr(),
             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
             CW_USEDEFAULT,
             CW_USEDEFAULT,

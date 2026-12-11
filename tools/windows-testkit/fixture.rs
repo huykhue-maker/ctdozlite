@@ -312,7 +312,7 @@ impl eframe::App for Harness {
                 });
         });
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("Zalo Lite TestKit · Full synthetic");
+            ui.heading("Nhevio TestKit · Full synthetic");
             ui.label(format!(
                 "{} / {} giây · giai đoạn {} · hội thoại {}",
                 elapsed.as_secs(),
@@ -473,7 +473,7 @@ fn run() -> Result<()> {
         ..eframe::NativeOptions::default()
     };
     eframe::run_native(
-        "Zalo Lite TestKit Fixture",
+        "Nhevio TestKit Fixture",
         options,
         Box::new(move |cc| {
             zalo_rust::gui::testkit_fixture::install_fonts(&cc.egui_ctx);

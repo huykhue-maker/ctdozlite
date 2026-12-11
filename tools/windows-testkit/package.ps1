@@ -12,7 +12,7 @@ $exe = (Resolve-Path -LiteralPath $TestKitExe).Path
 $output = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
 $stage = Join-Path ([IO.Path]::GetTempPath()) ('zalo-testkit-' + [Guid]::NewGuid())
 $root = Join-Path $stage 'bundle'
-$zip = Join-Path $output 'ZaloLite-Windows-x64-TestKit.zip'
+$zip = Join-Path $output 'Nhevio-Windows-x64-Portable.zip'
 try {
     New-Item -ItemType Directory -Path "$root/App", "$root/TestKit", "$root/Reports" -Force | Out-Null
     foreach ($entry in Get-ChildItem -LiteralPath $app) {
@@ -46,7 +46,7 @@ try {
         }
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../scripts/benchmark-windows.ps1') -Destination "$root/TestKit"
-    foreach ($name in @('RUN_TEST.cmd','START_ZALO_LITE.cmd','README_VI.md')) {
+    foreach ($name in @('RUN_TEST.cmd','START_NHEVIO.cmd','README_VI.md')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $root
     }
     Set-Content -LiteralPath "$root/Reports/README.txt" -Value 'Local TestKit reports are written here.' -Encoding ascii

@@ -1,6 +1,6 @@
-# Zalo Lite cho Windows 11 x64
+# Nhevio cho Windows 11 x64
 
-Zalo Lite là bản rút gọn của ctdozlite do cộng đồng phát triển. Nhánh làm việc là `lite/implementation` trong fork `huykhue-maker/ctdozlite`. Máy mục tiêu là ASUS Vivobook S16 với Intel Core Ultra 5 125H, RAM 16 GB, SSD 512 GB và Windows 11 Home.
+Nhevio là bản tùy biến không chính thức của ctdozlite do Nguyễn Huy Khuê phát triển trên nhánh Lite, với ghi công upstream và giấy phép MIT hoặc Apache-2.0. Nhánh làm việc là `lite/implementation` trong fork `huykhue-maker/ctdozlite`. Máy mục tiêu là ASUS Vivobook S16 với Intel Core Ultra 5 125H, RAM 16 GB, SSD 512 GB và Windows 11 Home.
 
 ## Phạm vi
 

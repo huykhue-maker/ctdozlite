@@ -1240,6 +1240,10 @@ pub fn emoji_to_tex_key(emoji: &str) -> &'static str {
     }
 }
 
+#[cfg(feature = "lite")]
+pub(super) const APP_ICON_PNG: &[u8] = include_bytes!("../assets/nhevio/app.png");
+
+#[cfg(not(feature = "lite"))]
 pub(super) const APP_ICON_PNG: &[u8] = include_bytes!("../assets/app_icon.png");
 
 /// Decode the embedded 256x256 RGBA application icon for the OS window/taskbar (`ViewportBuilder::with_icon`).

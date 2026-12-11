@@ -526,7 +526,7 @@ pub(crate) fn write_files(
     }
 
     let mut summary = format!(
-        "# Zalo Lite TestKit\n\nChế độ {mode}, {} mẫu.\n\n",
+        "# Nhevio TestKit\n\nChế độ {mode}, {} mẫu.\n\n",
         samples.len()
     );
     let mut errors = String::new();
@@ -551,7 +551,7 @@ pub(crate) fn write_files(
         }),
     ]
     .join("");
-    let mut html = String::from("<!doctype html><html lang='vi'><meta charset='utf-8'><meta name='viewport' content='width=device-width'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>Zalo Lite TestKit</title><style>body{font:16px system-ui;max-width:850px;margin:2rem auto;padding:0 1rem;color:#152f2a}pre{overflow:auto;padding:1rem;background:#f1f6f4}svg{width:100%;max-height:175px;background:#f1f6f4}</style><h1>Zalo Lite TestKit</h1>");
+    let mut html = String::from("<!doctype html><html lang='vi'><meta charset='utf-8'><meta name='viewport' content='width=device-width'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>Nhevio TestKit</title><style>body{font:16px system-ui;max-width:850px;margin:2rem auto;padding:0 1rem;color:#152f2a}pre{overflow:auto;padding:1rem;background:#f1f6f4}svg{width:100%;max-height:175px;background:#f1f6f4}</style><h1>Nhevio TestKit</h1>");
     html.push_str(&format!("<pre>{}</pre>{charts}<h2>Chỉ số và giới hạn</h2><pre>{}</pre><h2>Phần cứng</h2><pre>{}</pre><h2>Đề xuất</h2><pre>{}</pre></html>",
         html_escape(&summary), html_escape(&serde_json::to_string_pretty(&benchmark).unwrap()),
         html_escape(&serde_json::to_string_pretty(&profile).unwrap()), html_escape(&advice)));

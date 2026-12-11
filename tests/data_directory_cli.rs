@@ -517,7 +517,7 @@ fn default_cli_storage_and_version_does_not_prepare_storage() {
     assert!(result.status.success());
     assert_eq!(
         String::from_utf8_lossy(&result.stdout).trim(),
-        format!("ctdozlite v{}", env!("CARGO_PKG_VERSION"))
+        format!("{} v{}", zalo_rust::branding::NAME, zalo_rust::branding::VERSION)
     );
     assert!(!data.exists());
     assert_eq!(std::fs::read_dir(&fixture.0).unwrap().count(), 0);

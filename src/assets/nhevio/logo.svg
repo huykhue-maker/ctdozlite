@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Nhevio">
+  <rect x="4" y="4" width="120" height="120" rx="31" fill="#124D4C"/>
+  <path fill="#BAF2DF" d="M37 31h54a10 10 0 0 1 10 10v38a10 10 0 0 1-10 10H60L35 104V89a10 10 0 0 1-8-10V41a10 10 0 0 1 10-10Z"/>
+  <path d="M49 72V48l30 24V48" fill="none" stroke="#124D4C" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,18 +1,18 @@
-# Zalo Lite thử nghiệm trên Windows 11 x64
+# Nhevio Release Candidate trên Windows 11 x64
 
 Bản thử nghiệm dựa trên ctdozlite v0.1.7-beta, ứng dụng độc lập của cộng đồng. Giữ README, các tệp LICENSE và notices đi kèm khi dùng bản portable. Bản này giữ phiên, chat cá nhân/nhóm, ảnh/tệp, thoại/video 1:1 và thông báo. Dữ liệu người dùng đặt ngoài ZIP. Dùng tài khoản thử nghiệm trước khi đưa dữ liệu thật vào ứng dụng.
 
-1. Tải `zalo-lite-windows-x64-portable` từ **Artifacts** của lượt Zalo Lite Windows x64. So SHA-256 của ZIP bên trong với `SHA256SUMS.txt` cùng cấp trước khi giải nén. Sau đó so các tệp với manifest bên trong ZIP.
-2. Giải nén vào thư mục người dùng có quyền ghi. Giữ các DLL app-local cùng thư mục với `ctdozlite.exe`. Windows 11 cung cấp thư viện hệ điều hành và Universal CRT. Mở EXE bằng quyền người dùng thường. Artifact được dùng cho smoke test và benchmark có kiểm soát. Xem kết quả test và audit trước khi dùng tài khoản thật.
+1. Tải `Nhevio-Windows-x64-Portable.zip` từ **Artifacts** của Windows CI. So SHA-256 của ZIP với giá trị trong Windows CI trước khi giải nén. Sau đó so các tệp với manifest bên trong ZIP.
+2. Giải nén vào thư mục người dùng có quyền ghi. Giữ các DLL app-local cùng thư mục với `Nhevio.exe`. Windows 11 cung cấp thư viện hệ điều hành và Universal CRT. Mở `START_NHEVIO.cmd` bằng quyền người dùng thường. `App/Nhevio.exe` là tệp chạy và `RUN_TEST.cmd` mở TestKit. Artifact được dùng cho smoke test và benchmark có kiểm soát. Xem kết quả test và audit trước khi dùng tài khoản thật.
 3. Muốn kiểm tra video, lấy FFmpeg từ nhà cung cấp đã ghim bên dưới. Upstream tìm `ffmpeg.exe` cạnh EXE hoặc trong thư mục con `bin`. Cài đặt cục bộ sau đây lấy FFmpeg trực tiếp từ nhà cung cấp vì quyền phân phối lại chính xác binary GPL và mã nguồn tương ứng vẫn cần xác minh.
 
 Sync V2 tìm module Wasm từ bản Zalo PC được cài trên máy. Có thể cung cấp bản sao cục bộ đáng tin trong thư mục con `zproto` của hồ sơ dữ liệu hoặc đặt `CTDOZLITE_ZPROTO_WASM` tới đường dẫn tệp. ZIP portable chỉ chứa runtime Wasmtime, mã ứng dụng và các tệp đi kèm.
 
-Chạy đoạn dưới trong thư mục đã giải nén portable. Đoạn này sẽ dừng nếu đã có `ffmpeg.exe`.
+Chạy đoạn dưới trong thư mục `App` của gói portable. Đoạn này sẽ dừng nếu đã có `ffmpeg.exe`.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-if (!(Test-Path -LiteralPath '.\ctdozlite.exe')) { throw 'Open PowerShell in the portable folder' }
+if (!(Test-Path -LiteralPath '.\Nhevio.exe')) { throw 'Open PowerShell in the portable folder' }
 if (Test-Path -LiteralPath '.\ffmpeg.exe') { throw 'ffmpeg.exe already exists' }
 $stage = Join-Path ([IO.Path]::GetTempPath()) ('ctdozlite-ffmpeg-' + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $stage | Out-Null
@@ -33,6 +33,10 @@ try {
 
 `--version`, PE inspection và fixture FFmpeg xác minh executable/dependency cơ bản trên CI. Camera, microphone, tray, DPAPI trên hồ sơ thật, GPU, chất lượng kết nối và cuộc gọi hai chiều cần kiểm tra trên ASUS bằng tài khoản thử nghiệm. Thiết bị capture hoặc dữ liệu phiên cá nhân chỉ dùng tại chỗ.
 
+## Dữ liệu từ bản trước
+
+Launcher đặt thư mục làm việc ở gốc gói portable. Lựa chọn thư mục lưu đã lưu, hồ sơ cũ và tên nhận dạng nội bộ tiếp tục được dùng. Khi giải nén sang thư mục mới, có thể dùng `App\Nhevio.exe --gui --data-dir "C:\du-lieu-cu"` để trỏ vào hồ sơ hiện có sau khi đã thoát bản cũ. Giữ bản sao lưu trước khi dùng hai bản với cùng hồ sơ.
+
 ## Kiểm thử trên laptop
 
 1. Dùng một thư mục dữ liệu dành riêng cho lượt thử và đăng nhập QR từ giao diện. So với ctdozlite Full trên cùng hồ sơ thử nghiệm hoặc fixture tương đương.
@@ -50,4 +54,4 @@ Mở PowerShell x64 với Rustup, CMake, Visual Studio Build Tools (Desktop deve
 .\docs\lite\setup-windows.ps1 -Build -Test
 ```
 
-Script tải toolchain đã ghim và các dependency trong lockfile. Có thể bỏ hai cờ nếu chỉ thiết lập. EXE release nằm ở `target\x86_64-pc-windows-msvc\release\ctdozlite.exe`. Workflow **Zalo Lite Windows x64** kiểm tra PE và tạo ZIP với các DLL app-local, license và checksum. Có thể bật `measure_profiles` khi chạy workflow thủ công để đo lại ba cấu hình release.
+Script tải toolchain đã ghim và các dependency trong lockfile. Có thể bỏ hai cờ nếu chỉ thiết lập. EXE release nằm ở `target\x86_64-pc-windows-msvc\release\ctdozlite.exe`. Workflow **Nhevio Windows x64** kiểm tra PE và tạo ZIP với các DLL app-local, license và checksum. Có thể bật `measure_profiles` khi chạy workflow thủ công để đo lại ba cấu hình release.

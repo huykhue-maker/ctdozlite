@@ -1,7 +1,13 @@
 //! Embed `src/assets/app_icon.ico` into the Windows PE executable (`RT_ICON` + `RT_GROUP_ICON`)
 //! by emitting a standard COFF/Win32 `.res` file in `OUT_DIR` without requiring external `rc.exe`.
 
+#[cfg(target_os = "windows")]
+#[path = "src/branding.rs"]
+mod branding;
+
 fn main() {
+    println!("cargo:rerun-if-changed=src/assets/nhevio/app.ico");
+    println!("cargo:rerun-if-changed=src/branding.rs");
     println!("cargo:rerun-if-changed=src/assets/app_icon.ico");
     println!("cargo:rerun-if-changed=src/assets/app_icon.png");
 
@@ -17,7 +23,12 @@ fn main() {
 fn embed_windows_icon() -> Result<(), Box<dyn std::error::Error>> {
     use std::path::PathBuf;
 
-    let ico = std::fs::read("src/assets/app_icon.ico")?;
+    let icon_path = if cfg!(feature = "lite") {
+        "src/assets/nhevio/app.ico"
+    } else {
+        "src/assets/app_icon.ico"
+    };
+    let ico = std::fs::read(icon_path)?;
     if ico.len() < 6 || u16::from_le_bytes([ico[0], ico[1]]) != 0 || u16::from_le_bytes([ico[2], ico[3]]) != 1 {
         return Err("Invalid ICO header".into());
     }
@@ -65,14 +76,14 @@ fn embed_windows_icon() -> Result<(), Box<dyn std::error::Error>> {
     align4(&mut res);
 
     // 4. Emit RT_VERSION (type = 16, id = 1) with VS_VERSIONINFO + StringFileInfo (#58)
-    let pkg_ver = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into());
-    let ver_blob = build_vs_version_info(&pkg_ver);
+    let pkg_ver = branding::VERSION;
+    let ver_blob = build_vs_version_info(pkg_ver);
     write_res_header(&mut res, ver_blob.len() as u32, 16, 1, 0x0030);
     res.extend_from_slice(&ver_blob);
     align4(&mut res);
 
     // 5. Emit RT_MANIFEST (type = 24, id = 1) with asInvoker + Win10/11 compatibility (#58)
-    let manifest = build_windows_manifest(&pkg_ver);
+    let manifest = build_windows_manifest(pkg_ver);
     write_res_header(&mut res, manifest.len() as u32, 24, 1, 0x1030);
     res.extend_from_slice(manifest.as_bytes());
     align4(&mut res);
@@ -192,14 +203,17 @@ fn build_vs_version_info(pkg_ver: &str) -> Vec<u8> {
     fixed.extend_from_slice(&0x00000000u32.to_le_bytes()); // dwFileDateLS
 
     let ver_quad = format!("{major}.{minor}.{patch}.{build}");
+    let filename = if cfg!(feature = "lite") { "Nhevio.exe" } else { "ctdozlite.exe" };
+    let developer = if cfg!(feature = "lite") { "Nguyễn Huy Khuê" } else { "ctdoteam1110" };
+    let description = format!("{} · Windows Native Messaging Client", branding::NAME);
     let string_pairs = [
-        ("CompanyName", "ctdoteam1110"),
-        ("FileDescription", "ctdozlite Native Desktop Client"),
+        ("CompanyName", developer),
+        ("FileDescription", description.as_str()),
         ("FileVersion", ver_quad.as_str()),
-        ("InternalName", "ctdozlite.exe"),
+        ("InternalName", filename),
         ("LegalCopyright", "Copyright (c) 2026 ctdoteam1110 (MIT OR Apache-2.0)"),
-        ("OriginalFilename", "ctdozlite.exe"),
-        ("ProductName", "ctdozlite"),
+        ("OriginalFilename", filename),
+        ("ProductName", branding::NAME),
         ("ProductVersion", pkg_ver),
     ];
 
@@ -234,11 +248,12 @@ fn build_windows_manifest(pkg_ver: &str) -> String {
     let major = parts.next().unwrap_or(0);
     let minor = parts.next().unwrap_or(0);
     let patch = parts.next().unwrap_or(0);
+    let product = branding::NAME;
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity type="win32" name="ctdoteam1110.ctdozlite" version="{major}.{minor}.{patch}.0" processorArchitecture="amd64"/>
-  <description>ctdozlite Native Desktop Client</description>
+  <description>{product} Native Desktop Client</description>
   <dependency>
     <dependentAssembly>
       <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>

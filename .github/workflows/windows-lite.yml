@@ -1,4 +1,4 @@
-name: Zalo Lite Windows x64
+name: Nhevio Windows x64
 
 on:
   push:
@@ -167,7 +167,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'PE inspection failed' }
           $system32 = Join-Path $env:WINDIR 'System32'
           $portable = (New-Item -ItemType Directory -Force 'baseline-dist/portable').FullName
-          $destExe = Join-Path $portable 'ctdozlite.exe'
+          $destExe = Join-Path $portable 'Nhevio.exe'
           Copy-Item $sourceExe $destExe
           $redist = if ($env:VCToolsRedistDir) { Join-Path $env:VCToolsRedistDir 'x64' }
           $pending = [Collections.Generic.Queue[string]]::new()
@@ -210,9 +210,17 @@ jobs:
           $process.WaitForExit()
           $version = (Get-Content $versionFile -Raw).Trim()
           $version | Set-Content baseline-logs/smoke.txt
-          if ($process.ExitCode -ne 0 -or $version -ne 'ctdozlite v0.1.7-beta') { throw 'Unexpected --version result' }
+          if ($process.ExitCode -ne 0 -or $version -ne 'Nhevio v0.1.7-rc.1') { throw 'Unexpected --version result' }
 
-          Copy-Item README.md, LICENSE-MIT, LICENSE-APACHE -Destination $portable
+          $metadata = (Get-Item -LiteralPath $destExe).VersionInfo
+          if ($metadata.ProductName -ne 'Nhevio' -or $metadata.OriginalFilename -ne 'Nhevio.exe') {
+            throw 'Expected Nhevio PE version metadata'
+          }
+          Copy-Item README.md, LICENSE-MIT, LICENSE-APACHE, CHANGELOG.md -Destination $portable
+          $branding = (New-Item -ItemType Directory -Force (Join-Path $portable 'branding')).FullName
+          Copy-Item src/assets/nhevio/logo.svg, src/assets/nhevio/app.ico -Destination $branding
+          @("Product=Nhevio", "Version=0.1.7-rc.1", "Commit=$(git rev-parse HEAD)") |
+            Set-Content (Join-Path $portable 'VERSION.txt')
           Copy-Item docs/lite/RUN_LITE_WINDOWS.md -Destination $portable
           $licenses = (New-Item -ItemType Directory -Force (Join-Path $portable 'licenses')).FullName
           Copy-Item src/assets/fonts/*.txt, src/assets/emoji/*LICENSE* -Destination $licenses
@@ -308,7 +316,7 @@ jobs:
         if: steps.package.outputs.packaged == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: baseline-dist/testkit/ZaloLite-Windows-x64-TestKit.zip
+          path: baseline-dist/testkit/Nhevio-Windows-x64-Portable.zip
           archive: false
           if-no-files-found: error
           retention-days: 7

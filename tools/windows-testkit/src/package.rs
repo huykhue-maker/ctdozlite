@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Component, Path};
 
-pub(crate) const APP: &str = "App/ctdozlite.exe";
+pub(crate) const APP: &str = "App/Nhevio.exe";
 
 pub(crate) fn hash(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;

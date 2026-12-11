@@ -452,7 +452,7 @@ mod win32_frameless {
         }
 
         // Prefer exact main window title lookup before falling back to active/size heuristics.
-        let by_title = find_thread_window_by_title("ctdozlite");
+        let by_title = find_thread_window_by_title(crate::branding::NAME);
         if by_title != 0 {
             return by_title;
         }
@@ -1481,6 +1481,8 @@ enum SettingsTab {
     Notifications,
     Messages,
     Utilities,
+    #[cfg(feature = "lite")]
+    About,
     #[cfg(feature = "full")]
     Update,
 }
@@ -3499,13 +3501,13 @@ fn push_thread_chat_notification(
             let simple_body = format_simple_tray_notification(unread_count);
             *incoming_popup = Some(IncomingPopupState::new(
                 thread.id.clone(),
-                "ctdozlite".to_string(),
+                crate::branding::NAME.to_string(),
                 simple_body.clone(),
                 None,
                 thread.is_group,
                 unread_count,
             ));
-            chat_banners.push(("ctdozlite".to_string(), simple_body));
+            chat_banners.push((crate::branding::NAME.to_string(), simple_body));
         }
         TrayBubbleMode::Full => {
             let (sender_label, preview_short) = format_incoming_notification_text(
@@ -4545,9 +4547,9 @@ impl ZaloGuiApp {
         }
         let total_unread: usize = self.unread_counts.values().sum();
         let title = if total_unread > 0 {
-            format!("({total_unread}) ctdozlite")
+            format!("({total_unread}) {}", crate::branding::NAME)
         } else {
-            "ctdozlite".to_string()
+            crate::branding::NAME.to_string()
         };
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
     }
@@ -5273,9 +5275,9 @@ impl ZaloGuiApp {
                         if notify || (parked && unread_changed) {
                             let total_unread: usize = self.unread_counts.values().sum();
                             let title = if total_unread > 0 {
-                                format!("({total_unread}) ctdozlite")
+                                format!("({total_unread}) {}", crate::branding::NAME)
                             } else {
-                                "ctdozlite".to_string()
+                                crate::branding::NAME.to_string()
                             };
                             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                         }
@@ -5912,7 +5914,7 @@ impl ZaloGuiApp {
                                 if let Some((tid, _, _, is_grp, _)) = masked_reactions.last() {
                                     self.incoming_popup = Some(IncomingPopupState::new(
                                         tid.clone(),
-                                        "ctdozlite".to_string(),
+                                        crate::branding::NAME.to_string(),
                                         simple_body.clone(),
                                         None,
                                         *is_grp,
@@ -5921,7 +5923,7 @@ impl ZaloGuiApp {
                                     ctx.request_repaint();
                                 }
                                 #[cfg(not(target_os = "windows"))]
-                                crate::os_notify::notify("ctdozlite", &simple_body);
+                                crate::os_notify::notify(crate::branding::NAME, &simple_body);
                             }
                             TrayBubbleMode::Full => {
                                 #[cfg(target_os = "windows")]
@@ -8344,7 +8346,7 @@ impl ZaloGuiApp {
 
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new("ctdozlite")
+                        RichText::new(crate::branding::NAME)
                             .color(pal.text_primary)
                             .size(13.5)
                             .strong(),
@@ -8719,7 +8721,7 @@ impl ZaloGuiApp {
                         RichText::new(if adding_account {
                             "Thêm tài khoản Zalo"
                         } else {
-                            "Đăng nhập ctdozlite"
+                            crate::branding::NAME
                         })
                         .font(FontId::new(24.0, crate::gui::theme::font_family_semibold()))
                         .color(pal.primary),
@@ -9048,7 +9050,7 @@ impl ZaloGuiApp {
                     {
                         self.incoming_popup = Some(IncomingPopupState::new(
                             String::new(),
-                            "ctdozlite".to_string(),
+                            crate::branding::NAME.to_string(),
                             simple_body,
                             None,
                             false,
@@ -9056,7 +9058,7 @@ impl ZaloGuiApp {
                         ));
                     }
                     #[cfg(not(target_os = "windows"))]
-                    crate::os_notify::notify("ctdozlite", &simple_body);
+                    crate::os_notify::notify(crate::branding::NAME, &simple_body);
                 }
                 TrayBubbleMode::Full => {
                     #[cfg(target_os = "windows")]
@@ -9811,11 +9813,11 @@ mod tray_bubble_tests {
             &mut banners,
         );
         let p = popup.expect("simple mode should populate popup");
-        assert_eq!(p.sender_name, "ctdozlite");
+        assert_eq!(p.sender_name, crate::branding::NAME);
         assert_eq!(p.preview_text, "Có 3 tin nhắn mới");
         assert_eq!(
             banners,
-            vec![("ctdozlite".to_string(), "Có 3 tin nhắn mới".to_string())]
+            vec![(crate::branding::NAME.to_string(), "Có 3 tin nhắn mới".to_string())]
         );
 
         // Full mode preserves sender and preview text.

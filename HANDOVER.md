@@ -1,75 +1,81 @@
-# Bàn giao Zalo Lite
-
-## Mốc tiếp quản
-
-| Nhánh hoặc commit | Vai trò |
-| --- | --- |
-| `main` tại `57dea0efd3f2bb57c76c3e30a7179f9b5eb13ed7` | Upstream cố định của lần tiếp quản. |
-| `lite/windows-baseline` tại `7914f34` | Baseline Windows Full và collector PowerShell 5.1. [Build và 427 test Windows](https://github.com/huykhue-maker/ctdozlite/actions/runs/48746723820) · [Smoke collector](https://github.com/huykhue-maker/ctdozlite/actions/runs/48749377506) |
-| `lite/implementation` tại `c145986` | Đầu nhánh tiếp quản với 13 commit sau `main`. CI build PE AMD64, tạo ZIP và kiểm tra FFmpeg bằng video tổng hợp. 371 test đạt và hai test lỗi. [Lượt CI cũ](https://github.com/huykhue-maker/ctdozlite/actions/runs/48754210009) |
-| `6783192` và `c3b97d3` | Khôi phục chẩn đoán lỗi cú pháp lưu trữ, kiểm tra nút tài liệu theo edition và yêu cầu test thành công để xuất bản artifact. Windows đạt 374 test. [Lượt CI Windows Lite](https://github.com/huykhue-maker/ctdozlite/actions/runs/48758404353) |
-| `5a7ba6c` | Vá RSA trong đường Sync V1 và thêm fixture offline. Windows MSVC x64 đạt 375 test, kiểm tra PE AMD64, `--version` và fixture H.264. Linux đạt 356 test Lite và 416 test Full. [CI cuối](https://github.com/huykhue-maker/ctdozlite/actions/runs/48759823455) |
-
-## Phase 3
-
-- Cargo giữ Full mặc định. Lite biên dịch riêng, giữ GUI, dữ liệu phiên, chat, tệp, gọi, thông báo và Sync V2. Graph Windows MSVC normal/build ở `5a7ba6c` có 336 crate theo cặp tên và phiên bản ở Lite và 467 ở Full.
-- Lite tránh nạp TUI, Rhai, lịch gửi, API cục bộ, xem trước tài liệu và updater. Sync V2 vẫn kéo Wasmtime 50.0.4 và Cranelift 0.137.4. Runtime cần module Wasm từ bản Zalo PC cài tại chỗ hoặc nguồn cục bộ đáng tin theo [hướng dẫn chạy Lite](docs/lite/RUN_LITE_WINDOWS.md).
-- Các commit trước đó đã nâng Tokio lên 1.54.1, serde_json lên 1.0.157, rusqlite lên 0.41.1 và SQLite bundled qua libsqlite3-sys 0.39.1. Nhánh giữ luồng đọc blob backup, giới hạn đầu vào Wasm ở 16 MiB và chuẩn hóa tên tải xuống để tránh ký tự đường dẫn và tên thiết bị Windows. Windows giữ DPAPI cho khóa dữ liệu phiên.
-- Hai lỗi CI ở suite thư viện và CLI tái hiện trên Linux Lite. Sau khi sửa, GUI mở trong Xvfb bằng hồ sơ tạm. Các cờ API của Full bị từ chối trước khi tạo thư mục dữ liệu. Sau bản vá RSA, Linux Lite đạt 356 test và 8 invariant gồm fixture tái sử dụng khóa Sync V1.
-- RustSec ở snapshot `9af89d8` báo 0 advisory dạng vulnerability cho lockfile sau khi nâng RSA từ 0.9.10 lên 0.10.0. Đường Sync V1 giữ RSA-2048, PKCS#8 và PKCS#1 v1.5. Ba cảnh báo unmaintained còn trong đồ thị Lite gồm `audiopus_sys`, `chrono` và `ttf-parser`. Cảnh báo `lru` thuộc Full. [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html)
-
-## Bằng chứng kích thước và phần còn lại
-
-| Kết quả Windows đã ghi nhận | EXE | ZIP portable |
-| --- | ---: | ---: |
-| Baseline upstream | 76.577.280 B | 34.366.400 B |
-| Lite tại `c145986` | 55.171.584 B | 26.076.280 B |
-| Lite tại `5a7ba6c` | 55.239.168 B | 26.164.479 B |
-
-Gói Windows Lite hiện tại giảm khoảng 28% dung lượng EXE và 24% dung lượng ZIP so với baseline. File `zalo-lite-0.1.7-beta-windows-x64-portable.zip` bên trong artifact có SHA-256 `f5211a3fefa720e85037a9b9c78d0668023d63a697ea31704e8ed839dae174a2`. EXE thử nghiệm chưa ký số và artifact hết hạn ngày 18/12/2026. [Tải portable x64](https://github.com/huykhue-maker/ctdozlite/actions/runs/48759823455/artifacts/16509673626)
-
-Các profile thử nghiệm cho EXE lần lượt là opt-level s 45.869.568 B, fat LTO 52.928.512 B và thin LTO 55.773.696 B. Giữ release mặc định cho đến khi đo độ trễ và tài nguyên trên ASUS. Chỉ chạy lại ma trận qua `measure_profiles` khi cần so sánh.
-
-- Trên ASUS, kiểm tra chat cá nhân và nhóm, ảnh/tệp, tray/notify, Sleep/Wake và vòng đời tiến trình thoại/video với dữ liệu được phép dùng. FFmpeg cài app-local theo hướng dẫn và checksum đã ghim.
-- Chạy collector để so cùng kịch bản, đặc biệt idle/tray, cuộc gọi và sau cuộc gọi. Chưa có số đo RAM, CPU hoặc pin trên laptop. [Hướng dẫn benchmark](docs/lite/BENCHMARK_WINDOWS.md)
-- Bắt đầu phiên tiếp theo bằng cách fetch và checkout `lite/implementation`, đọc kết quả CI của đúng SHA rồi chọn hạng mục còn thiếu. [Phạm vi](PROJECT_SPEC.md) · [Script thiết lập Windows](docs/lite/setup-windows.ps1)
-
-## Phase 4 — Windows TestKit
-
-Bản bàn giao là `ZaloLite-Windows-x64-TestKit.zip` từ `5227b92`, kích thước 31.137.479 B. SHA-256 `df4fb71c68718eb90a4e96f12bcc881af32932d929370d719872a78931971943`. Artifact hết hạn ngày 18/12/2026. [Tải ZIP TestKit trên GitHub Actions](https://github.com/huykhue-maker/ctdozlite/actions/runs/48769382248/artifacts/16515492466)
-
-- `588ac72` đưa Quick online, Offline Test, Hardware Profiler, báo cáo schema 1 và ZIP tích hợp lên Windows CI. Gói đầu tiên qua 375 test Lite và kiểm tra TestKit trong thư mục Unicode. [Artifact mốc đầu](https://github.com/huykhue-maker/ctdozlite/actions/runs/48766806471/artifacts/16513749565)
-- `538dbcd` thêm CPU efficiency classes, DXGI/D3D11, bus lưu trữ và counter I/O toàn hệ thống. `6907eb2` thêm Media H.264 và kiểm tra phần mềm bằng đúng fixture trong Windows CI. [CI Media](https://github.com/huykhue-maker/ctdozlite/actions/runs/48767851504)
-- `d61b640` thêm Real Usage, Comparison và Battery có marker. `0025a67` thêm Full với harness offline riêng. `e8eaea3` ghép cặp các workload tương tác. `d4218d6` kiểm tra và đóng gói runtime app-local. `5227b92` thêm thống kê từng pha và đề xuất theo dữ liệu máy. [CI gói đầy đủ](https://github.com/huykhue-maker/ctdozlite/actions/runs/48769382248)
-- TestKit có Cargo manifest và lockfile riêng. Tùy chọn `testkit-fixtures` chỉ mở thêm bin harness. Dependency của Lite giữ nguyên. Dashboard và `AI_HANDOFF.zip` dùng các trường đã chọn, loại các tệp hồ sơ khỏi export. [Cách dùng TestKit](tools/windows-testkit/README_VI.md)
-- Startup là thời gian đến cửa sổ đầu tiên. Kiểm tra checksum và phiên bản có thể làm ấm cache tệp, nên mốc đầu của Quick là lần mở với hồ sơ mới. Trên ASUS, chạy Quick trước, sau đó chọn Full hoặc Media theo mục tiêu. Real Usage và So sánh dùng tài khoản thử nghiệm do người dùng thao tác. Battery cần chạy trên pin với màn hình và tải nền ổn định. Kiểm tra microphone, camera, tray và độ trễ giao diện trên máy thật.
-- Các giới hạn còn lại gồm nhãn P/E/LP, WDDM hoặc codec chưa xác minh, nhiệt độ tin cậy, network/context switch/frame counters theo tiến trình và điện năng riêng của app. Báo cáo dùng `null` và lý do khi nguồn đo thiếu. Quy trình so sánh dung lượng ghi kích thước EXE. CI chỉ xác minh pipeline, quy trình nghe gọi và hiệu năng thực tế vẫn cần đo trên ASUS.
-
-## Phase 5–6 — TestKit 1.1.0
-
-- Đối chiếu 892 mẫu trong bảy gói Phase 4. Đã xác định lỗi điều kiện nhận diện tray, cách báo trùng timeout và việc ghép Working Set từ hai nguồn. Chưa có quan sát xác định nguyên nhân của mọi timeout trên ASUS. [Phân tích bộ đo](docs/lite/phase-5-6.md)
-- Bản mới đo cùng lúc Working Set và Private Working Set, lấy mẫu counter chậm ở worker, tách làm ấm và idle ổn định. Chế độ So sánh gắn vào cửa sổ Zalo đang chạy. Express và Real Usage cho phép lặp nhanh các chặng cần xác minh.
-- Snapshot JSON dùng dữ liệu mượn và ghi theo luồng. Luồng render cuộc gọi giữ khung hình mới nhất và giảm repaint khi cửa sổ cuộc gọi thu nhỏ. Chưa có phép đo ASUS sau thay đổi.
-- Dùng Express và Quick, sau đó lấy ba phút logged-in idle và post-media/post-call. Đính kèm báo cáo đã gộp nếu đo nhiều lượt. [Cách dùng TestKit 1.1](tools/windows-testkit/README_VI.md)
-
-### ZIP đã xác minh
-
-Bản `e647d46` xuất `ZaloLite-Windows-x64-TestKit.zip` (32.606.163 byte), gồm `ctdozlite.exe` 55.259.136 byte và TestKit 1.1.0. SHA-256 `72f81b2213341b78f27599141e30c7b8ccf6f6ef29ab1d8766a2559728f31296`. Artifact hết hạn ngày 18/12/2026 lúc 13:36 UTC. [Tải ZIP](https://github.com/huykhue-maker/ctdozlite/actions/runs/48791995509/artifacts/16525074864)
-
-- Windows MSVC x64 qua 377 test Lite và 8 test TestKit. Hai ca trợ giúp được fixture gọi riêng. CI xác minh PE/DLL, launcher từ thư mục Unicode, manifest, ZIP báo cáo, SQLite/render dữ liệu tổng hợp, H.264 software và cú pháp PowerShell 5.1. Pha lấy mẫu nhanh chậm nhất của fixture là 12 ms. [Windows CI cuối](https://github.com/huykhue-maker/ctdozlite/actions/runs/48791995509)
-- Mốc A `4807ccc` ghi nguồn gốc sai lệch đo. Kiểm tra giới hạn timer của CI bị lỗi ở mốc này và được sửa ở mốc B `51bdae6` cùng thay đổi snapshot và fixture. Mốc C `43c22cc` kiểm thử giảm backlog khung hình và repaint. Mốc D `a3e4967` và `e647d46` hoàn chỉnh gói TestKit. [CI mốc A](https://github.com/huykhue-maker/ctdozlite/actions/runs/48790269028) · [CI mốc B](https://github.com/huykhue-maker/ctdozlite/actions/runs/48790797816) · [CI mốc C](https://github.com/huykhue-maker/ctdozlite/actions/runs/48791076808)
-
-## Phase 6.1 — TestKit 2.0.0
-
-- Chọn Express, Standard hoặc Deep rồi nhấn Bắt đầu. Lượt mặc định hoàn thành hoặc hủy đều xuất phần kết quả đã có vào Reports/AI_HANDOFF_ALL.zip. Dashboard từng lượt vẫn được lưu riêng. [Hướng dẫn TestKit](tools/windows-testkit/README_VI.md)
-- Kế hoạch trong orchestrator điều phối phần cứng, kiểm tra gói, startup, cửa sổ và khay, fixture, codec và xuất báo cáo. GUI nhận sự kiện mẫu và kết quả theo chặng. Windows Job Object giới hạn thao tác và dọn dẹp ở cây được mở riêng. Khôi phục từ khay và thoát đi qua stdin riêng của hồ sơ tạm.
-- Fixture có 512 hội thoại, ba mức SQLite 1.000/10.000/50.000 tin nhắn, trang lịch sử 240 tin, dựng danh sách/cuộn, 16 avatar tổng hợp, decode PNG, đường cắt khung RGBA và mã hóa MP3 production. Chặng media nhả texture handle rồi đo idle. Fixture gọi H.264 khi FFmpeg app-local có sẵn.
-- Lượt fixture chạy đủ ba dataset trên Linux với màn hình ảo đã xác nhận worker kết thúc và texture handle được nhả. Windows CI dùng tuyến headless để xác minh ZIP, dữ liệu tổng hợp, FFmpeg và xuất báo cáo khi hủy. Kiểm chứng DPI, thao tác cửa sổ/tray của Lite và thời lượng từng chế độ trên laptop Windows. Phạm vi không bao gồm tài khoản, cuộc gọi thật, hoặc việc driver thực sự trả bộ nhớ GPU.
-
-### Điểm tiếp quản
-
-- **ZIP đã xác minh từ `8800868`** có 32.992.925 byte và SHA-256 `153e06c6f6163157857a14c2988e39e5b5e0c2834ffd9ba15399c509c3c86057`. GitHub ghi hết hạn ngày 18/12/2026 lúc 21:24 giờ Việt Nam. Checksum đo trên runner khớp digest của artifact. [Tải Zalo Lite và TestKit 2.0 x64](https://github.com/huykhue-maker/ctdozlite/actions/runs/48800245196/artifacts/16530553387)
-- `8800868` mặc định chọn Standard và dừng timer GUI khi lượt đo kết thúc. Báo cáo giữ các kết quả đã thu, phân biệt lỗi watchdog với tiến trình thoát bất thường và ghi SKIP cho Real Usage.
-- Windows MSVC x64 qua 377 test Lite và 8 test TestKit. Hai test trợ giúp nằm trong ca kiểm tra cây tiến trình. Pipeline kiểm tra PE/DLL, đường dẫn Unicode, dữ liệu tổng hợp, H.264 software và bàn giao khi hủy trước khi chạy hoặc sau khi xác minh gói. Lấy mẫu nhanh chậm nhất trong fixture collector là 4 ms trên runner. [Windows CI](https://github.com/huykhue-maker/ctdozlite/actions/runs/48800245196) · [Build và test logs](https://github.com/huykhue-maker/ctdozlite/actions/runs/48800245196/artifacts/16529998092)
-- Linux Cloud qua 358 test Lite, 5 test TestKit, 8 invariant và Clippy nghiêm ngặt cho mã TestKit target Windows. Fixture đồ họa trên Xvfb đi qua cả ba dataset và 16 avatar, ghi 953 lượt cập nhật, nhả texture handle và kết thúc worker. [Tái tạo Codex Cloud](docs/lite/CODEX_CLOUD.md)
-- Trên ASUS, giải nén vào thư mục có quyền ghi, mở `RUN_TEST.cmd` và chạy Standard. Gửi lại `Reports/AI_HANDOFF_ALL.zip` khi hoàn tất. Xác minh cửa sổ tương tác, khay, DPI, thời lượng, GPU và thiết bị âm thanh/video trên Windows thực. Ca gọi hoặc nhắn tin với người khác cần lượt Real Usage riêng có người tham gia đồng ý.
+`# Bàn giao Zalo Lite
+`
+`## Mốc tiếp quản
+`
+`| Nhánh hoặc commit | Vai trò |
+`| --- | --- |
+`| `main` tại `57dea0efd3f2bb57c76c3e30a7179f9b5eb13ed7` | Upstream cố định của lần tiếp quản. |
+`| `lite/windows-baseline` tại `7914f34` | Baseline Windows Full và collector PowerShell 5.1. [Build và 427 test Windows](https://github.com/huykhue-maker/ctdozlite/actions/runs/48746723820) · [Smoke collector](https://github.com/huykhue-maker/ctdozlite/actions/runs/48749377506) |
+`| `lite/implementation` tại `c145986` | Đầu nhánh tiếp quản với 13 commit sau `main`. CI build PE AMD64, tạo ZIP và kiểm tra FFmpeg bằng video tổng hợp. 371 test đạt và hai test lỗi. [Lượt CI cũ](https://github.com/huykhue-maker/ctdozlite/actions/runs/48754210009) |
+`| `6783192` và `c3b97d3` | Khôi phục chẩn đoán lỗi cú pháp lưu trữ, kiểm tra nút tài liệu theo edition và yêu cầu test thành công để xuất bản artifact. Windows đạt 374 test. [Lượt CI Windows Lite](https://github.com/huykhue-maker/ctdozlite/actions/runs/48758404353) |
+`| `5a7ba6c` | Vá RSA trong đường Sync V1 và thêm fixture offline. Windows MSVC x64 đạt 375 test, kiểm tra PE AMD64, `--version` và fixture H.264. Linux đạt 356 test Lite và 416 test Full. [CI cuối](https://github.com/huykhue-maker/ctdozlite/actions/runs/48759823455) |
+`
+`## Phase 3
+`
+`- Cargo giữ Full mặc định. Lite biên dịch riêng, giữ GUI, dữ liệu phiên, chat, tệp, gọi, thông báo và Sync V2. Graph Windows MSVC normal/build ở `5a7ba6c` có 336 crate theo cặp tên và phiên bản ở Lite và 467 ở Full.
+`- Lite tránh nạp TUI, Rhai, lịch gửi, API cục bộ, xem trước tài liệu và updater. Sync V2 vẫn kéo Wasmtime 50.0.4 và Cranelift 0.137.4. Runtime cần module Wasm từ bản Zalo PC cài tại chỗ hoặc nguồn cục bộ đáng tin theo [hướng dẫn chạy Lite](docs/lite/RUN_LITE_WINDOWS.md).
+`- Các commit trước đó đã nâng Tokio lên 1.54.1, serde_json lên 1.0.157, rusqlite lên 0.41.1 và SQLite bundled qua libsqlite3-sys 0.39.1. Nhánh giữ luồng đọc blob backup, giới hạn đầu vào Wasm ở 16 MiB và chuẩn hóa tên tải xuống để tránh ký tự đường dẫn và tên thiết bị Windows. Windows giữ DPAPI cho khóa dữ liệu phiên.
+`- Hai lỗi CI ở suite thư viện và CLI tái hiện trên Linux Lite. Sau khi sửa, GUI mở trong Xvfb bằng hồ sơ tạm. Các cờ API của Full bị từ chối trước khi tạo thư mục dữ liệu. Sau bản vá RSA, Linux Lite đạt 356 test và 8 invariant gồm fixture tái sử dụng khóa Sync V1.
+`- RustSec ở snapshot `9af89d8` báo 0 advisory dạng vulnerability cho lockfile sau khi nâng RSA từ 0.9.10 lên 0.10.0. Đường Sync V1 giữ RSA-2048, PKCS#8 và PKCS#1 v1.5. Ba cảnh báo unmaintained còn trong đồ thị Lite gồm `audiopus_sys`, `chrono` và `ttf-parser`. Cảnh báo `lru` thuộc Full. [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html)
+`
+`## Bằng chứng kích thước và phần còn lại
+`
+`| Kết quả Windows đã ghi nhận | EXE | ZIP portable |
+`| --- | ---: | ---: |
+`| Baseline upstream | 76.577.280 B | 34.366.400 B |
+`| Lite tại `c145986` | 55.171.584 B | 26.076.280 B |
+`| Lite tại `5a7ba6c` | 55.239.168 B | 26.164.479 B |
+`
+`Gói Windows Lite hiện tại giảm khoảng 28% dung lượng EXE và 24% dung lượng ZIP so với baseline. File `zalo-lite-0.1.7-beta-windows-x64-portable.zip` bên trong artifact có SHA-256 `f5211a3fefa720e85037a9b9c78d0668023d63a697ea31704e8ed839dae174a2`. EXE thử nghiệm chưa ký số và artifact hết hạn ngày 18/12/2026. [Tải portable x64](https://github.com/huykhue-maker/ctdozlite/actions/runs/48759823455/artifacts/16509673626)
+`
+`Các profile thử nghiệm cho EXE lần lượt là opt-level s 45.869.568 B, fat LTO 52.928.512 B và thin LTO 55.773.696 B. Giữ release mặc định cho đến khi đo độ trễ và tài nguyên trên ASUS. Chỉ chạy lại ma trận qua `measure_profiles` khi cần so sánh.
+`
+`- Trên ASUS, kiểm tra chat cá nhân và nhóm, ảnh/tệp, tray/notify, Sleep/Wake và vòng đời tiến trình thoại/video với dữ liệu được phép dùng. FFmpeg cài app-local theo hướng dẫn và checksum đã ghim.
+`- Chạy collector để so cùng kịch bản, đặc biệt idle/tray, cuộc gọi và sau cuộc gọi. Chưa có số đo RAM, CPU hoặc pin trên laptop. [Hướng dẫn benchmark](docs/lite/BENCHMARK_WINDOWS.md)
+`- Bắt đầu phiên tiếp theo bằng cách fetch và checkout `lite/implementation`, đọc kết quả CI của đúng SHA rồi chọn hạng mục còn thiếu. [Phạm vi](PROJECT_SPEC.md) · [Script thiết lập Windows](docs/lite/setup-windows.ps1)
+`
+`## Phase 4 — Windows TestKit
+`
+`Bản bàn giao là `ZaloLite-Windows-x64-TestKit.zip` từ `5227b92`, kích thước 31.137.479 B. SHA-256 `df4fb71c68718eb90a4e96f12bcc881af32932d929370d719872a78931971943`. Artifact hết hạn ngày 18/12/2026. [Tải ZIP TestKit trên GitHub Actions](https://github.com/huykhue-maker/ctdozlite/actions/runs/48769382248/artifacts/16515492466)
+`
+`- `588ac72` đưa Quick online, Offline Test, Hardware Profiler, báo cáo schema 1 và ZIP tích hợp lên Windows CI. Gói đầu tiên qua 375 test Lite và kiểm tra TestKit trong thư mục Unicode. [Artifact mốc đầu](https://github.com/huykhue-maker/ctdozlite/actions/runs/48766806471/artifacts/16513749565)
+`- `538dbcd` thêm CPU efficiency classes, DXGI/D3D11, bus lưu trữ và counter I/O toàn hệ thống. `6907eb2` thêm Media H.264 và kiểm tra phần mềm bằng đúng fixture trong Windows CI. [CI Media](https://github.com/huykhue-maker/ctdozlite/actions/runs/48767851504)
+`- `d61b640` thêm Real Usage, Comparison và Battery có marker. `0025a67` thêm Full với harness offline riêng. `e8eaea3` ghép cặp các workload tương tác. `d4218d6` kiểm tra và đóng gói runtime app-local. `5227b92` thêm thống kê từng pha và đề xuất theo dữ liệu máy. [CI gói đầy đủ](https://github.com/huykhue-maker/ctdozlite/actions/runs/48769382248)
+`- TestKit có Cargo manifest và lockfile riêng. Tùy chọn `testkit-fixtures` chỉ mở thêm bin harness. Dependency của Lite giữ nguyên. Dashboard và `AI_HANDOFF.zip` dùng các trường đã chọn, loại các tệp hồ sơ khỏi export. [Cách dùng TestKit](tools/windows-testkit/README_VI.md)
+`- Startup là thời gian đến cửa sổ đầu tiên. Kiểm tra checksum và phiên bản có thể làm ấm cache tệp, nên mốc đầu của Quick là lần mở với hồ sơ mới. Trên ASUS, chạy Quick trước, sau đó chọn Full hoặc Media theo mục tiêu. Real Usage và So sánh dùng tài khoản thử nghiệm do người dùng thao tác. Battery cần chạy trên pin với màn hình và tải nền ổn định. Kiểm tra microphone, camera, tray và độ trễ giao diện trên máy thật.
+`- Các giới hạn còn lại gồm nhãn P/E/LP, WDDM hoặc codec chưa xác minh, nhiệt độ tin cậy, network/context switch/frame counters theo tiến trình và điện năng riêng của app. Báo cáo dùng `null` và lý do khi nguồn đo thiếu. Quy trình so sánh dung lượng ghi kích thước EXE. CI chỉ xác minh pipeline, quy trình nghe gọi và hiệu năng thực tế vẫn cần đo trên ASUS.
+`
+`## Phase 5–6 — TestKit 1.1.0
+`
+`- Đối chiếu 892 mẫu trong bảy gói Phase 4. Đã xác định lỗi điều kiện nhận diện tray, cách báo trùng timeout và việc ghép Working Set từ hai nguồn. Chưa có quan sát xác định nguyên nhân của mọi timeout trên ASUS. [Phân tích bộ đo](docs/lite/phase-5-6.md)
+`- Bản mới đo cùng lúc Working Set và Private Working Set, lấy mẫu counter chậm ở worker, tách làm ấm và idle ổn định. Chế độ So sánh gắn vào cửa sổ Zalo đang chạy. Express và Real Usage cho phép lặp nhanh các chặng cần xác minh.
+`- Snapshot JSON dùng dữ liệu mượn và ghi theo luồng. Luồng render cuộc gọi giữ khung hình mới nhất và giảm repaint khi cửa sổ cuộc gọi thu nhỏ. Chưa có phép đo ASUS sau thay đổi.
+`- Dùng Express và Quick, sau đó lấy ba phút logged-in idle và post-media/post-call. Đính kèm báo cáo đã gộp nếu đo nhiều lượt. [Cách dùng TestKit 1.1](tools/windows-testkit/README_VI.md)
+`
+`### ZIP đã xác minh
+`
+`Bản `e647d46` xuất `ZaloLite-Windows-x64-TestKit.zip` (32.606.163 byte), gồm `ctdozlite.exe` 55.259.136 byte và TestKit 1.1.0. SHA-256 `72f81b2213341b78f27599141e30c7b8ccf6f6ef29ab1d8766a2559728f31296`. Artifact hết hạn ngày 18/12/2026 lúc 13:36 UTC. [Tải ZIP](https://github.com/huykhue-maker/ctdozlite/actions/runs/48791995509/artifacts/16525074864)
+`
+`- Windows MSVC x64 qua 377 test Lite và 8 test TestKit. Hai ca trợ giúp được fixture gọi riêng. CI xác minh PE/DLL, launcher từ thư mục Unicode, manifest, ZIP báo cáo, SQLite/render dữ liệu tổng hợp, H.264 software và cú pháp PowerShell 5.1. Pha lấy mẫu nhanh chậm nhất của fixture là 12 ms. [Windows CI cuối](https://github.com/huykhue-maker/ctdozlite/actions/runs/48791995509)
+`- Mốc A `4807ccc` ghi nguồn gốc sai lệch đo. Kiểm tra giới hạn timer của CI bị lỗi ở mốc này và được sửa ở mốc B `51bdae6` cùng thay đổi snapshot và fixture. Mốc C `43c22cc` kiểm thử giảm backlog khung hình và repaint. Mốc D `a3e4967` và `e647d46` hoàn chỉnh gói TestKit. [CI mốc A](https://github.com/huykhue-maker/ctdozlite/actions/runs/48790269028) · [CI mốc B](https://github.com/huykhue-maker/ctdozlite/actions/runs/48790797816) · [CI mốc C](https://github.com/huykhue-maker/ctdozlite/actions/runs/48791076808)
+`
+`## Phase 6.1 — TestKit 2.0.0
+`
+`- Chọn Express, Standard hoặc Deep rồi nhấn Bắt đầu. Lượt mặc định hoàn thành hoặc hủy đều xuất phần kết quả đã có vào Reports/AI_HANDOFF_ALL.zip. Dashboard từng lượt vẫn được lưu riêng. [Hướng dẫn TestKit](tools/windows-testkit/README_VI.md)
+`- Kế hoạch trong orchestrator điều phối phần cứng, kiểm tra gói, startup, cửa sổ và khay, fixture, codec và xuất báo cáo. GUI nhận sự kiện mẫu và kết quả theo chặng. Windows Job Object giới hạn thao tác và dọn dẹp ở cây được mở riêng. Khôi phục từ khay và thoát đi qua stdin riêng của hồ sơ tạm.
+`- Fixture có 512 hội thoại, ba mức SQLite 1.000/10.000/50.000 tin nhắn, trang lịch sử 240 tin, dựng danh sách/cuộn, 16 avatar tổng hợp, decode PNG, đường cắt khung RGBA và mã hóa MP3 production. Chặng media nhả texture handle rồi đo idle. Fixture gọi H.264 khi FFmpeg app-local có sẵn.
+`- Lượt fixture chạy đủ ba dataset trên Linux với màn hình ảo đã xác nhận worker kết thúc và texture handle được nhả. Windows CI dùng tuyến headless để xác minh ZIP, dữ liệu tổng hợp, FFmpeg và xuất báo cáo khi hủy. Kiểm chứng DPI, thao tác cửa sổ/tray của Lite và thời lượng từng chế độ trên laptop Windows. Phạm vi không bao gồm tài khoản, cuộc gọi thật, hoặc việc driver thực sự trả bộ nhớ GPU.
+`
+`### Điểm tiếp quản
+`
+`- **ZIP đã xác minh từ `8800868`** có 32.992.925 byte và SHA-256 `153e06c6f6163157857a14c2988e39e5b5e0c2834ffd9ba15399c509c3c86057`. GitHub ghi hết hạn ngày 18/12/2026 lúc 21:24 giờ Việt Nam. Checksum đo trên runner khớp digest của artifact. [Tải Zalo Lite và TestKit 2.0 x64](https://github.com/huykhue-maker/ctdozlite/actions/runs/48800245196/artifacts/16530553387)
+`- `8800868` mặc định chọn Standard và dừng timer GUI khi lượt đo kết thúc. Báo cáo giữ các kết quả đã thu, phân biệt lỗi watchdog với tiến trình thoát bất thường và ghi SKIP cho Real Usage.
+`- Windows MSVC x64 qua 377 test Lite và 8 test TestKit. Hai test trợ giúp nằm trong ca kiểm tra cây tiến trình. Pipeline kiểm tra PE/DLL, đường dẫn Unicode, dữ liệu tổng hợp, H.264 software và bàn giao khi hủy trước khi chạy hoặc sau khi xác minh gói. Lấy mẫu nhanh chậm nhất trong fixture collector là 4 ms trên runner. [Windows CI](https://github.com/huykhue-maker/ctdozlite/actions/runs/48800245196) · [Build và test logs](https://github.com/huykhue-maker/ctdozlite/actions/runs/48800245196/artifacts/16529998092)
+`- Linux Cloud qua 358 test Lite, 5 test TestKit, 8 invariant và Clippy nghiêm ngặt cho mã TestKit target Windows. Fixture đồ họa trên Xvfb đi qua cả ba dataset và 16 avatar, ghi 953 lượt cập nhật, nhả texture handle và kết thúc worker. [Tái tạo Codex Cloud](docs/lite/CODEX_CLOUD.md)
+`- Trên ASUS, giải nén vào thư mục có quyền ghi, mở `RUN_TEST.cmd` và chạy Standard. Gửi lại `Reports/AI_HANDOFF_ALL.zip` khi hoàn tất. Xác minh cửa sổ tương tác, khay, DPI, thời lượng, GPU và thiết bị âm thanh/video trên Windows thực. Ca gọi hoặc nhắn tin với người khác cần lượt Real Usage riêng có người tham gia đồng ý.
+`
+`## Nhevio Release Candidate
+`
+`- Tiếp quản từ HEAD `52898be` đã xác minh trên origin. Artifact ổn định trước đổi tên vẫn là `8800868` ở phần Phase 6.1.
+`- Nhevio giữ crate, thư mục dữ liệu, app ID, khóa single-instance và schema nội bộ của ctdozlite. Gói Windows đổi tên EXE ở bước staging. Launcher đặt thư mục làm việc ở gốc gói. Logo, metadata và About ghi nhận Nguyễn Huy Khuê cho bản tùy biến, cùng copyright upstream.
+`- Kiểm tra cục bộ mốc đầu qua Cargo check Lite và 8 invariant. Bảy báo cáo có sẵn đều thuộc TestKit 1.0.0. Chưa thấy ZIP TestKit 2.0 gốc trong workspace. [Baseline](PERFORMANCE_BASELINE.md) · [Lộ trình](ROADMAP.md) · [Thiết kế](DESIGN_SYSTEM.md) · [Việc còn xác minh](KNOWN_ISSUES.md)
