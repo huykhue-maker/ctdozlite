@@ -1224,6 +1224,7 @@ impl Session {
     ///
     /// Credentials are redacted; the point is the response *shape*, not the content.
     fn dump_exchange(&self, method: &str, url: &str, status: u16, body: &str) {
+        if !crate::logger::sensitive_trace_enabled() { return; }
         let dir = std::path::Path::new("dump");
         if let Err(e) = std::fs::create_dir_all(dir) {
             eprintln!("! dump dir: {e}");

@@ -6,7 +6,11 @@ const LIMIT: u64 = 16 * 1024;
 
 fn records(body: &str) -> Vec<serde_json::Value> {
     body.lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
+        .filter_map(|line| {
+            serde_json::from_str::<serde_json::Value>(line)
+                .ok()
+                .filter(|row| row.get("event").is_some())
+        })
         .collect()
 }
 
@@ -131,4 +135,50 @@ fn lite_refuses_raw_tracing_even_with_environment_opt_in() {
     assert!(output.status.success());
     assert!(dir.path().read_dir().unwrap().next().is_none());
     assert!(!String::from_utf8_lossy(&output.stderr).contains("synthetic-session-id"));
+}
+
+#[test]
+fn concurrent_producers_are_bounded_and_graceful_shutdown_drains() {
+    use zalo_rust::lifecycle_diagnostics::{Operation, Span, finish, record, start};
+    const CHILD: &str = "NHEVIO_DIAGNOSTICS_CONCURRENCY_FIXTURE";
+    if let Some(dir) = std::env::var_os(CHILD) {
+        start(std::path::Path::new(&dir));
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    for _ in 0..2_000 {
+                        record(Event::ReconnectScheduled);
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        let parent = Span::begin(Operation::HistorySnapshot, None);
+        Span::begin(Operation::SqliteCommit, parent.id()).finish(true, None);
+        parent.finish(true, Some(3));
+        finish(true);
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "concurrent_producers_are_bounded_and_graceful_shutdown_drains",
+        ])
+        .env(CHILD, dir.path())
+        .env_remove("NHEVIO_RUNTIME_LOG")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let body = std::fs::read_to_string(dir.path().join(PATH)).unwrap();
+    let rows = records(&body);
+    assert_eq!(rows.first().unwrap()["event"], "STARTUP_BEGIN");
+    assert_eq!(rows.last().unwrap()["event"], "SHUTDOWN_COMPLETE");
+    assert!(rows.len() < 16_000);
+    assert!(
+        rows.iter()
+            .any(|r| r["data"]["dropped_records"].as_u64().unwrap_or(0) > 0)
+    );
 }

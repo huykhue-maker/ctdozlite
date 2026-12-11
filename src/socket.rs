@@ -185,7 +185,7 @@ fn now_ms() -> u64 {
 
 fn trace_on() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("ZCALL_WS_TRACE").as_deref() == Ok("1"))
+    *ENABLED.get_or_init(|| crate::logger::sensitive_trace_enabled() && std::env::var("ZCALL_WS_TRACE").as_deref() == Ok("1"))
 }
 
 fn trace(msg: impl std::fmt::Display) {

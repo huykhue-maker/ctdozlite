@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     fs::{self, File, OpenOptions},
-    io::{self, Read, Seek, SeekFrom, Write},
+    io::{self, BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
         Condvar, Mutex, OnceLock,
@@ -438,6 +438,7 @@ fn writer(rt: &Runtime, mut file: LogFile) {
         let Ok(mut queue) = rt.queue.lock() else {
             return;
         };
+        let stopping = stopping || rt.shutdown.load(std::sync::atomic::Ordering::Acquire);
         let urgent = queue.iter().any(|entry| entry.event.critical());
         let flush = stopping || urgent || now.duration_since(last_flush) >= Duration::from_secs(5);
         if !flush && !due {
@@ -456,7 +457,13 @@ fn writer(rt: &Runtime, mut file: LogFile) {
         let previous_unclean = file.take_previous_unclean(rt.session).unwrap_or(false);
         for entry in pending.drain(..) {
             let fields = entry.work.map_or_else(
-                || json!({"elapsed_session_us":entry.elapsed_us}),
+                || {
+                    if entry.event == Event::StartupBegin {
+                        json!({"elapsed_session_us":entry.elapsed_us,"environment":environment()})
+                    } else {
+                        json!({"elapsed_session_us":entry.elapsed_us})
+                    }
+                },
                 |w| json!(w),
             );
             file.write_at(
@@ -534,9 +541,10 @@ fn writer(rt: &Runtime, mut file: LogFile) {
                 file.write(rt.session, Event::CrashDetected, Value::Null)
                     .ok();
             }
+            let _ = file.close_batch();
             return;
         }
-        file.batch = None;
+        let _ = file.close_batch();
         last_flush = now;
     }
 }
@@ -547,7 +555,7 @@ pub struct LogFile {
     limit: u64,
     capped: bool,
     checked_previous: bool,
-    batch: Option<(File, u64)>,
+    batch: Option<(BufWriter<File>, u64)>,
 }
 impl LogFile {
     /// Selects the path under the already resolved writable application profile.
@@ -600,8 +608,7 @@ impl LogFile {
     /// Appends one typed lifecycle event. Disk errors are returned to the writer, not the app.
     pub fn event(&mut self, session: u64, event: Event) -> io::Result<()> {
         let result = self.write(session, event, Value::Null);
-        self.batch = None;
-        result
+        result.and(self.close_batch())
     }
 
     fn write(&mut self, session: u64, event: Event, fields: Value) -> io::Result<()> {
@@ -621,12 +628,23 @@ impl LogFile {
             None => {
                 let (mut file, len) = self.open()?;
                 let len = self.separate_torn_row(&mut file, len)?;
-                (file, len)
+                (BufWriter::with_capacity(16 * 1024, file), len)
             }
         };
         let len = self.append(&mut file, len, session, event, timestamp, fields, subsystem)?;
         self.batch = Some((file, len));
         Ok(())
+    }
+
+    fn close_batch(&mut self) -> io::Result<()> {
+        let Some((mut buffer, _)) = self.batch.take() else {
+            return Ok(());
+        };
+        let result = buffer.flush();
+        if result.is_err() {
+            self.capped = false;
+        }
+        result
     }
 
     fn open(&self) -> io::Result<(File, u64)> {
@@ -678,7 +696,7 @@ impl LogFile {
     #[allow(clippy::too_many_arguments)]
     fn append(
         &mut self,
-        file: &mut File,
+        file: &mut impl Write,
         mut len: u64,
         session: u64,
         event: Event,
