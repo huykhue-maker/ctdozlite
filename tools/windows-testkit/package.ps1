@@ -101,6 +101,20 @@ try {
             throw 'The partial handoff did not preserve cancellation.'
         }
     } finally { $archive.Dispose() }
+    $cancelled = Start-Process -FilePath "$unpacked/TestKit/TestKit.exe" -ArgumentList '--ci-automatic-cancel-after-package' -PassThru -Wait
+    if ($cancelled.ExitCode -ne 0) { throw "TestKit in-progress cancellation exited $($cancelled.ExitCode)" }
+    $archive = [IO.Compression.ZipFile]::OpenRead("$unpacked/Reports/AI_HANDOFF_ALL.zip")
+    try {
+        $reader = [IO.StreamReader]::new($archive.GetEntry('BENCHMARK.json').Open())
+        try { $partial = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+        if ($partial.run_outcome -ne 'cancelled' -or $partial.sample_count -ne 0 -or
+            !($partial.steps | Where-Object { $_.name -eq 'version_runtime' -and $_.status -eq 'pass' }) -or
+            !($partial.steps | Where-Object { $_.name -eq 'real_usage' -and $_.status -eq 'skip' }) -or
+            @($partial.steps | Where-Object { $_.reason -eq 'cancelled' -and $_.status -eq 'skip' }).Count -ne 4) {
+            throw 'The partial handoff discarded completed checks or misreported skipped stages.'
+        }
+    } finally { $archive.Dispose() }
+    Write-Output '::notice title=TestKit automatic verification::Synthetic workload and handoff, cancellation before start and after package verification, Unicode extraction path'
     $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     Write-Output "TestKit ZIP SHA-256 $sha"
     if ($env:GITHUB_STEP_SUMMARY) { "TestKit ZIP SHA-256: $sha" >> $env:GITHUB_STEP_SUMMARY }

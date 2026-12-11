@@ -72,6 +72,8 @@ pub(crate) fn automatic(
                         inventory = hardware;
                         run.steps
                             .push(step(label, "pass", "hardware_probe_completed"));
+                    } else if cancel.load(Ordering::Relaxed) {
+                        run.steps.push(step(label, "skip", "cancelled"));
                     } else {
                         run.steps
                             .push(step(label, "skip", "hardware_watchdog_or_probe_failure"));
@@ -171,6 +173,11 @@ pub(crate) fn automatic(
                             "profile_excluded_from_export",
                         ));
                     }
+                    run.steps.push(step(
+                        "real_usage",
+                        "skip",
+                        "requires_user_consent_and_authenticated_participants",
+                    ));
                     let failed = run.steps.iter().any(|step| step.status == "fail");
                     inventory["run_outcome"] = json!(if stop {
                         "cancelled"

@@ -378,6 +378,9 @@ pub(crate) fn write_files(
         }) && old_bench.as_ref().is_some_and(|v| {
             v["mode"] == mode
                 && v["schema_version"] == 1
+                && [v, hardware].iter().all(|run| {
+                    run["run_outcome"].is_null() || run["run_outcome"] == "pass"
+                })
                 && v["execution_scope"] == hardware["execution_scope"]
                 && v["test_options"]["idle_seconds"] == hardware["test_options"]["idle_seconds"]
                 && v["test_options"]["fixture_seconds"]

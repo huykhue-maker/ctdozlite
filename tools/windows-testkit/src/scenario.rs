@@ -437,15 +437,18 @@ impl Runs<'_> {
         });
         let mut next = Instant::now();
         let mut last_phase = "";
-        let code;
-        loop {
-            if let Ok(Some(exit)) = child.try_wait() {
-                code = exit.code();
-                break;
+        let (code, failure_reason) = loop {
+            if self.cancel.load(Ordering::Relaxed) {
+                break (None, "cancelled");
             }
-            if started.elapsed() >= time_limit || self.cancel.load(Ordering::Relaxed) {
-                code = None;
-                break;
+            match child.try_wait() {
+                Ok(Some(exit)) if exit.success() => break (exit.code(), "fixture_completion_missing"),
+                Ok(Some(exit)) => break (exit.code(), "fixture_unexpected_exit"),
+                Ok(None) => {}
+                Err(_) => break (None, "fixture_wait_failed"),
+            }
+            if started.elapsed() >= time_limit {
+                break (None, "fixture_watchdog_timeout");
             }
             if !verify_only && Instant::now() >= next {
                 let phase = match std::fs::read_to_string(scratch.join("status")).as_deref() {
@@ -469,7 +472,7 @@ impl Runs<'_> {
                 }
             }
             std::thread::sleep(Duration::from_millis(80));
-        }
+        };
         let expected = if verify_only {
             "data_verified"
         } else {
@@ -482,10 +485,10 @@ impl Runs<'_> {
                 == Some(expected);
         let mut result = if completed {
             step("full_fixture", "pass", "synthetic_fixture_completed")
-        } else if self.cancel.load(Ordering::Relaxed) {
+        } else if failure_reason == "cancelled" {
             step("full_fixture", "skip", "cancelled")
         } else {
-            step("full_fixture", "fail", "synthetic_fixture_incomplete")
+            step("full_fixture", "fail", failure_reason)
         };
         result.exit_code = code;
         result.milliseconds = Some(started.elapsed().as_millis() as u64);

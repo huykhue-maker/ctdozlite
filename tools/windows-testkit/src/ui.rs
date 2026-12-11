@@ -80,12 +80,17 @@ fn set_running(state: &State, running: bool) {
     }
 }
 
-fn start(state: &mut State) {
+fn start(hwnd: HWND, state: &mut State) {
+    // SAFETY: This timer belongs to the current window and is removed when the run ends.
+    if unsafe { SetTimer(hwnd, TIMER, 200, None) } == 0 {
+        set(state.status, "FAIL · không thể theo dõi tiến độ benchmark");
+        return;
+    }
     let index = unsafe { SendMessageW(state.preset, CB_GETCURSEL, 0, 0) };
     let preset = Preset::ALL
         .get(index as usize)
         .copied()
-        .unwrap_or(Preset::Express);
+        .unwrap_or(Preset::Standard);
     let root = state.root.clone();
     let (tx, rx) = mpsc::channel();
     state.cancelled = Arc::new(AtomicBool::new(false));
@@ -117,7 +122,7 @@ fn start(state: &mut State) {
     });
 }
 
-fn refresh(state: &mut State) {
+fn refresh(hwnd: HWND, state: &mut State) {
     let Some(receiver) = state.receiver.as_ref() else {
         return;
     };
@@ -220,6 +225,8 @@ fn refresh(state: &mut State) {
         set(state.time, &format!("Tổng thời gian {}", clock(elapsed)));
         state.current = None;
         state.receiver = None;
+        // SAFETY: This is the timer installed on this window by start.
+        unsafe { KillTimer(hwnd, TIMER) };
         set_running(state, false);
         return;
     }
@@ -350,7 +357,7 @@ unsafe extern "system" fn event(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM
         WM_COMMAND => STATE.with_borrow_mut(|state| {
             if let Some(state) = state {
                 match wp & 0xffff {
-                    START if state.receiver.is_none() => start(state),
+                    START if state.receiver.is_none() => start(hwnd, state),
                     CANCEL
                         if state.receiver.is_some()
                             && !matches!(state.current, Some((Stage::Export, _))) =>
@@ -399,7 +406,7 @@ unsafe extern "system" fn event(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM
         WM_TIMER => {
             STATE.with_borrow_mut(|state| {
                 if let Some(state) = state {
-                    refresh(state)
+                    refresh(hwnd, state)
                 }
             });
             0
@@ -432,6 +439,9 @@ unsafe extern "system" fn event(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM
                 state.as_ref().is_some_and(|state| {
                     if state.receiver.is_none() {
                         return false;
+                    }
+                    if matches!(state.current, Some((Stage::Export, _))) {
+                        return true;
                     }
                     state.cancelled.store(true, Ordering::Relaxed);
                     set(state.status, "Đang dừng benchmark và lưu báo cáo…");
@@ -549,7 +559,7 @@ pub(crate) fn show(root: PathBuf) -> io::Result<()> {
             started: Instant::now(),
             current: None,
             completed: 0,
-            budget: Preset::Express,
+            budget: Preset::Standard,
             latest: None,
         };
         for mode in [
@@ -559,7 +569,7 @@ pub(crate) fn show(root: PathBuf) -> io::Result<()> {
         ] {
             SendMessageW(state.preset, CB_ADDSTRING, 0, wide(mode).as_ptr() as LPARAM);
         }
-        SendMessageW(state.preset, CB_SETCURSEL, 0, 0);
+        SendMessageW(state.preset, CB_SETCURSEL, 1, 0);
         set_running(&state, false);
         let dpi = GetDpiForWindow(hwnd).max(96);
         SetWindowPos(
@@ -573,7 +583,6 @@ pub(crate) fn show(root: PathBuf) -> io::Result<()> {
         );
         layout(hwnd, &mut state);
         STATE.replace(Some(state));
-        SetTimer(hwnd, TIMER, 200, None);
         ShowWindow(hwnd, SW_SHOW);
         let mut msg = MSG::default();
         loop {
