@@ -43,7 +43,8 @@ impl Drop for PhoneSyncV1Request {
 async fn persist_thread_snapshot(db_path: &str, snapshot: Thread) -> Result<usize> {
     let acc_db = db_path.to_string();
     tokio::task::spawn_blocking(move || {
-        let n = store::persist_threads(
+        // A history page can finish after the user changes read-point or vanish settings.
+        let n = store::persist_received_messages(
             &mut MessageStore::open(&acc_db)?,
             std::slice::from_ref(&snapshot),
         )?;
@@ -1051,7 +1052,7 @@ where
     let uin_for_cache = uin_str.clone();
     let (db_added, hydrated_threads) = tokio::task::spawn_blocking(move || -> Result<(usize, Vec<Thread>)> {
         let mut st = MessageStore::open(&db_path_clone)?;
-        let n = store::persist_threads(&mut st, &snapshot)?;
+        let n = store::persist_received_messages(&mut st, &snapshot)?;
         // Hydrate ngược từ SQLite để nạp toàn bộ tin nhắn 1-1 & nhóm vừa giải mã
         // từ Sync V2/V1 trước khi ghi `accounts/<uin>_threads.json`.
         let _ = st.hydrate_threads(&mut snapshot, 100);

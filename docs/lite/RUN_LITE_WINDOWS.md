@@ -33,9 +33,14 @@ try {
 
 `--version`, PE inspection và fixture FFmpeg xác minh executable/dependency cơ bản trên CI. Camera, microphone, tray, DPAPI trên hồ sơ thật, GPU, chất lượng kết nối và cuộc gọi hai chiều cần kiểm tra trên ASUS bằng tài khoản thử nghiệm. Thiết bị capture hoặc dữ liệu phiên cá nhân chỉ dùng tại chỗ.
 
-## Dữ liệu từ bản trước
+## Cập nhật và quay lại bản trước
 
-Launcher đặt thư mục làm việc ở gốc gói portable. Lựa chọn thư mục lưu đã lưu, hồ sơ cũ và tên nhận dạng nội bộ tiếp tục được dùng. Khi giải nén sang thư mục mới, có thể dùng `App\Nhevio.exe --gui --data-dir "C:\du-lieu-cu"` để trỏ vào hồ sơ hiện có sau khi đã thoát bản cũ. Giữ bản sao lưu trước khi dùng hai bản với cùng hồ sơ.
+Launcher đặt thư mục làm việc ở gốc gói portable. Thư mục dữ liệu cấu hình riêng tiếp tục được dùng. Nếu hồ sơ cần chuyển tọa độ rõ ràng, truyền thư mục bằng `--data-dir`.
+
+1. Thoát bản cũ từ menu khay. Khi tiến trình đã dừng, sao lưu toàn bộ thư mục dữ liệu, gồm `accounts`, phiên, lịch sử SQLite và các tệp đi kèm. Bảo vệ bản sao như hồ sơ gốc. Khóa DPAPI được gắn với tài khoản Windows, nên giữ cùng tài khoản và máy khi kiểm tra mở lại phiên.
+2. Giải nén ZIP mới vào thư mục riêng, giữ nguyên thư mục binary cũ. So SHA-256 và đọc `App\VERSION.txt` để xác định commit.
+3. Kiểm tra bản mới trên một bản sao hồ sơ. Từ gốc gói mới chạy `App\Nhevio.exe --gui --data-dir "C:\du-lieu-thu-nghiem"` trong Command Prompt. Chạy TestKit Standard và kiểm tra mở lại phiên, lịch sử và thoát.
+4. Nếu cần quay lại, thoát bản mới và chạy EXE cũ với bản sao lưu trước nâng cấp. Dùng thư mục riêng cho mỗi lần phục hồi. Giữ lại hồ sơ của lượt thử để đối chiếu dữ liệu mới khi cần.
 
 ## Chẩn đoán tùy chọn
 

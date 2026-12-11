@@ -115,3 +115,13 @@ Bản `e647d46` xuất `ZaloLite-Windows-x64-TestKit.zip` (32.606.163 byte), g�
 
 - Có fixture dùng widget production cho hội thoại, đính kèm, xem ảnh, cuộc gọi, Cài đặt và toast. Fixture dùng thư mục hồ sơ mới và không khởi động worker phiên. Đã chụp trên Xvfb ở cả giao diện sáng/tối và scale mô phỏng đến 180%. [Cách tái tạo](DESIGN_SYSTEM.md)
 - Ảnh chụp phát hiện thanh đính kèm bị cắt cạnh hủy, chữ sáng trên nút bạc hà, điều khiển micrô chạm mép dưới, hai nút đóng ảnh và nhóm font Settings chồng nhau. Đã sửa theo bố cục hẹp và thêm focus cho điều khiển tự vẽ. Regression tương phản của fixture đạt. Thông báo hệ điều hành, gửi tin/tệp thật, IME và thiết bị âm thanh/video cần kiểm tra trên Windows bằng hồ sơ được phép dùng.
+
+### Artifact dự phòng đã qua CI
+
+- `v0.1.7-rc.2`, commit `41f253e`, 32.893.988 byte. SHA-256 `07c48da8c760d3da33ec5026615bcaf06b93667a46326138eb7a9a03459112f7` khớp digest Actions. Windows qua 388 test Lite và 9 test TestKit. Hết hạn ngày 18/12/2026 lúc 23:33 giờ Việt Nam. [ZIP RC.2](https://github.com/huykhue-maker/ctdozlite/actions/runs/48824059979/artifacts/16544582916) · [Windows CI](https://github.com/huykhue-maker/ctdozlite/actions/runs/48824059979) · [Audit tự động](https://github.com/huykhue-maker/ctdozlite/actions/runs/48824059808)
+
+## RC.4 — Gộp giao diện, tối ưu và phân phối
+
+- Lượt Windows của RC.3 tại `16e218b` lỗi biên dịch vì nhánh rút gọn metadata ảnh trả `Cow` và nhánh còn lại trả `String`. Sửa kiểu và gộp giao diện với RC.4 để tránh đóng gói một ZIP trung gian. [Lượt RC.3](https://github.com/huykhue-maker/ctdozlite/actions/runs/48825761109)
+- Wasmtime giữ module khi đợt sync hoặc batch còn hoạt động, rồi nhả cache ở cuối. SQLite page sync giữ read-point và vanish đã lưu, còn snapshot giao diện chỉ ghi cache khi DB thành công và thế hệ tài khoản còn trùng. RTCP chế độ thường chỉ nhận diện keyframe feedback. [Phép đo và giới hạn](PERFORMANCE_BASELINE.md)
+- Gói portable xác minh trường nhà phát triển/ghi công trong PE, phát hiện phiên bản từ PE và kiểm tra với CLI. Tài liệu hướng dẫn cập nhật cạnh nhau, sao lưu và khôi phục cùng người dùng Windows. Installer per-user được hoãn đến khi portable được chấp nhận và có điều kiện kiểm chứng riêng. [Hướng dẫn](docs/lite/RUN_LITE_WINDOWS.md)

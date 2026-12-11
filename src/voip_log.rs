@@ -247,71 +247,67 @@ fn rtcp_fmt_name(pt: u8, fmt: u8) -> &'static str {
     }
 }
 
-/// One-line description of a (compound) RTCP datagram, e.g. `RR(rc=1,ssrc=..)+PSFB/PLI(rc=1,ssrc=..,media=..)`.
-/// `keyframe_req` is true when any block is a PLI or FIR.
+fn rtcp_blocks(mut remaining: &[u8]) -> impl Iterator<Item = &[u8]> {
+    std::iter::from_fn(move || {
+        let header = remaining.get(..4)?;
+        let words = usize::from(u16::from_be_bytes([header[2], header[3]]));
+        let (block, rest) = remaining.split_at(((words + 1) * 4).min(remaining.len()));
+        remaining = rest;
+        Some(block)
+    })
+}
+
+fn is_rtcp_v2(block: &[u8]) -> bool {
+    block[0] & 0xc0 == 0x80
+}
+
+fn is_keyframe_feedback(block: &[u8]) -> bool {
+    block[1] == 206 && matches!(block[0] & 0x1f, 1 | 4)
+}
+
+/// One-line description of a compound RTCP datagram and whether it requests a keyframe.
 pub fn describe_rtcp(rtcp: &[u8]) -> (String, bool) {
     let mut parts = Vec::new();
     let mut keyframe_req = false;
-    let mut i = 0usize;
-    while i + 4 <= rtcp.len() {
-        if (rtcp[i] & 0xC0) != 0x80 {
-            parts.push(format!("bad@{i}"));
+    let mut offset = 0;
+    for block in rtcp_blocks(rtcp) {
+        if !is_rtcp_v2(block) {
+            parts.push(format!("bad@{offset}"));
             break;
         }
-        let fmt = rtcp[i] & 0x1F;
-        let pt = rtcp[i + 1];
-        let words = u16::from_be_bytes([rtcp[i + 2], rtcp[i + 3]]) as usize;
-        let end = (i + (words + 1) * 4).min(rtcp.len());
-        let sender = rtcp
-            .get(i + 4..i + 8)
-            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
-        let media = rtcp
-            .get(i + 8..i + 12)
-            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+        let fmt = block[0] & 0x1f;
+        let pt = block[1];
+        let sender = block.get(4..8).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes);
+        let media = block.get(8..12).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes);
         let sub = rtcp_fmt_name(pt, fmt);
-        let name = if sub.is_empty() {
-            rtcp_pt_name(pt).to_string()
-        } else {
-            format!("{}/{sub}", rtcp_pt_name(pt))
-        };
-        if pt == 206 && (fmt == 1 || fmt == 4) {
-            keyframe_req = true;
+        let name = rtcp_pt_name(pt);
+        let mut detail = if sub.is_empty() { name.to_owned() } else { format!("{name}/{sub}") };
+        keyframe_req |= is_keyframe_feedback(block);
+        use std::fmt::Write as _;
+        let _ = write!(detail, "(pt={pt},fmt={fmt},len={}", block.len());
+        if let Some(ssrc) = sender {
+            let _ = write!(detail, ",ssrc={ssrc:#010x}");
         }
-        let mut d = format!("{name}(pt={pt},fmt={fmt},len={}", end - i);
-        if let Some(s) = sender {
-            d.push_str(&format!(",ssrc={s:#010x}"));
-        }
-        if (pt == 205 || pt == 206) && media.is_some() {
-            d.push_str(&format!(",media={:#010x}", media.unwrap_or(0)));
-        }
-        // SR (200) / RR (201): how the sender sees *our* streams (loss, highest seq, jitter).
-        if pt == 200 || pt == 201 {
-            let first = if pt == 200 { i + 28 } else { i + 8 };
-            for k in 0..(fmt as usize) {
-                let b = first + k * 24;
-                if b + 24 > end {
-                    break;
-                }
-                let u32at = |o: usize| u32::from_be_bytes([rtcp[b + o], rtcp[b + o + 1], rtcp[b + o + 2], rtcp[b + o + 3]]);
-                let cum = u32at(4) & 0x00FF_FFFF;
-                d.push_str(&format!(
-                    ",blk[ssrc={:#010x},fl={},lost={},hi={},jit={},lsr={:#x},dlsr={}]",
-                    u32at(0),
-                    rtcp[b + 4],
-                    cum,
-                    u32at(8),
-                    u32at(12),
-                    u32at(16),
-                    u32at(20),
-                ));
+        if matches!(pt, 205 | 206) {
+            if let Some(ssrc) = media {
+                let _ = write!(detail, ",media={ssrc:#010x}");
             }
         }
-        d.push(')');
-        parts.push(d);
-        if words == 0 && end <= i {
-            break;
+        // SR and RR blocks describe how the peer receives our streams.
+        if matches!(pt, 200 | 201) {
+            let first = if pt == 200 { 28 } else { 8 };
+            for report in block.get(first..).unwrap_or_default().chunks_exact(24).take(usize::from(fmt)) {
+                let word = |i: usize| u32::from_be_bytes([report[i], report[i + 1], report[i + 2], report[i + 3]]);
+                let _ = write!(
+                    detail,
+                    ",blk[ssrc={:#010x},fl={},lost={},hi={},jit={},lsr={:#x},dlsr={}]",
+                    word(0), report[4], word(4) & 0x00ff_ffff, word(8), word(12), word(16), word(20),
+                );
+            }
         }
-        i = (i + (words + 1) * 4).max(i + 4);
+        detail.push(')');
+        parts.push(detail);
+        offset += block.len();
     }
     (parts.join("+"), keyframe_req)
 }
@@ -456,10 +452,10 @@ impl WireLog {
 
     /// Record an RTCP datagram (sent `">"` or received `"<"`). Returns true if it contains PLI/FIR.
     pub fn rtcp(&mut self, dir: &str, via: Via, outer: u8, wire_len: usize, peer: &str, inner: &[u8]) -> bool {
-        let (desc, kf) = describe_rtcp(inner);
         if !crate::logger::sensitive_trace_enabled() {
-            return kf;
+            return rtcp_blocks(inner).take_while(|block| is_rtcp_v2(block)).any(is_keyframe_feedback);
         }
+        let (desc, kf) = describe_rtcp(inner);
         if dir == "<" {
             self.max_wire_rx = self.max_wire_rx.max(wire_len);
         } else {

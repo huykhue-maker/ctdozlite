@@ -62,7 +62,7 @@ pub(super) fn paint_control_focus(ui: &egui::Ui, response: &egui::Response, pal:
         ui.painter().rect_stroke(
             response.rect.shrink(1.0),
             Rounding::same(8.0),
-            Stroke::new(1.5, pal.primary),
+            Stroke::new(1.5_f32, pal.primary),
         );
     }
 }

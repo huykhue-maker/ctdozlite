@@ -3727,7 +3727,7 @@ impl ZaloGuiApp {
                                                                     painter.rect_stroke(
                                                                         card_r,
                                                                         Rounding::same(8.0),
-                                                                        Stroke::new(if selected { 2.0 } else { 1.0 }, stroke_col),
+                                                                        Stroke::new(if selected { 2.0_f32 } else { 1.0_f32 }, stroke_col),
                                                                     );
                                                                     c_resp.widget_info(|| egui::WidgetInfo::selected(
                                                                         egui::WidgetType::SelectableLabel, true, selected, label
@@ -11313,7 +11313,7 @@ impl ZaloGuiApp {
                                 let visible = if compact_toolbar {
                                     truncate_chars(&viewer.sender, 22)
                                 } else {
-                                    sub.clone()
+                                    std::borrow::Cow::Borrowed(sub.as_str())
                                 };
                                 ui.label(RichText::new(visible).size(11.0).color(pal.text_muted))
                                     .on_hover_text(sub);

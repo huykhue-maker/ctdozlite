@@ -3072,17 +3072,20 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 continue;
                             }
                             let db_path = crate::store::db_path_for_account(&uin);
+                            let activation = crate::account_manager::account_epoch();
                             tokio::task::spawn_blocking(move || {
-                                if uin != crate::account_manager::active_uin() {
+                                let current = || {
+                                    uin == crate::account_manager::active_uin()
+                                        && activation == crate::account_manager::account_epoch()
+                                };
+                                if !current() {
                                     return;
                                 }
-                                if let Ok(mut store) = crate::store::MessageStore::open(&db_path) {
-                                    let _ = crate::store::persist_threads(
-                                        &mut store,
-                                        &threads_snapshot,
-                                    );
+                                let saved = crate::store::MessageStore::open(&db_path)
+                                    .and_then(|mut store| crate::store::persist_threads(&mut store, &threads_snapshot));
+                                if saved.is_ok() && current() {
+                                    crate::chat::save_threads_cache_for(&uin, &threads_snapshot);
                                 }
-                                crate::chat::save_threads_cache_for(&uin, &threads_snapshot);
                             });
                         }
                         WorkerCmd::Logout => {
@@ -7493,6 +7496,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 // Read while PHONE_SYNC_RUNNING is still set: a new run clears
                                 // this global as soon as it starts.
                                 let phone_error = crate::history_sync::last_phone_sync_error();
+                                #[cfg(feature = "history-sync-v2")]
+                                if crate::history_sync::sync_v2_inflight_count() == 0 {
+                                    // Release compiled code before a new request can reuse the slot.
+                                    let _ = tokio::task::spawn_blocking(crate::zproto_host::release_compiled_cache).await;
+                                }
                                 if session_matches_active(&s) {
                                     match res {
                                         Ok(report) => {

@@ -1,5 +1,11 @@
 # Changelog
 
+## Nhevio 0.1.7-rc.4
+
+- Giữ module Wasmtime trong đợt đồng bộ đang chạy và giải phóng sau khi các batch đã xong.
+- Tránh tạo mô tả RTCP khi trace tắt. Đồng bộ lịch sử bảo toàn trạng thái đọc và tin tự xóa trong SQLite.
+- ZIP portable xác minh thông tin người tùy biến và ghi công upstream trong PE. Tài liệu bổ sung nâng cấp và quay lại bản trước bằng hồ sơ sao lưu.
+
 ## Nhevio 0.1.7-rc.3
 
 - Sửa độ tương phản của nút gửi và badge thông báo. Bố cục hẹp có tiêu đề tệp đính kèm ngắn và dải icon trong Cài đặt.

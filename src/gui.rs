@@ -3974,7 +3974,11 @@ impl ZaloGuiApp {
         }
         crate::mem_compact::cap_hash_set(&mut self.notified_msg_ids, 2048);
         #[cfg(feature = "history-sync-v2")]
-        crate::zproto_host::release_compiled_cache();
+        if !crate::history_sync::PHONE_SYNC_RUNNING.load(Ordering::Acquire)
+            && crate::history_sync::sync_v2_inflight_count() == 0
+        {
+            crate::zproto_host::release_compiled_cache();
+        }
         #[cfg(feature = "full")]
         crate::mem_compact::trim_process_memory(false);
     }
