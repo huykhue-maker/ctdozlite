@@ -479,12 +479,17 @@ impl Runs<'_> {
         false
     }
 
-    fn comparison(&mut self, lite: &App, profile: &Path, markers: &Markers) -> serde_json::Value {
+    fn comparison(
+        &mut self,
+        lite: &App,
+        profile: &Path,
+        markers: &Markers,
+    ) -> (serde_json::Value, serde_json::Value) {
         use serde_json::json;
         let Some(official) = App::official() else {
             self.steps
                 .push(step("comparison", "skip", "official_executable_not_found"));
-            return json!([]);
+            return (json!([]), json!([]));
         };
         let mut records = Vec::new();
         let settings_before = hardware::power_and_display();
@@ -546,7 +551,29 @@ impl Runs<'_> {
             }
             self.finish(&mut child, job, exit);
         }
-        json!(records)
+        let mut paired = Vec::new();
+        if self.await_start(markers, "So sánh tương tác là tùy chọn. Chỉ dùng tài khoản thử nghiệm và lặp cùng thao tác trên hai app. Chọn Đánh dấu để tiếp tục hoặc Bỏ qua.") {
+            let environment = hardware::power_and_display();
+            (self.progress)("Chuẩn bị lượt thao tác trên Lite.");
+            let lite_events = self.guided_usage(lite, profile, markers);
+            if self.await_start(markers, "Đóng Lite. Chuẩn bị lặp cùng thao tác bằng tài khoản thử nghiệm trên Zalo chính thức rồi chọn Đánh dấu.") {
+                let official_events = self.guided_usage(&official, profile, markers);
+                if environment.is_some() && environment == hardware::power_and_display() {
+                    for left in lite_events.as_array().into_iter().flatten().filter(|event| event["user_completed"] == true) {
+                        let right = official_events.as_array().into_iter().flatten().find(|event|
+                            event["phase"] == left["phase"] && event["user_completed"] == true);
+                        if let Some(right) = right {
+                            let (Some(l),Some(r)) = (left["duration_ms"].as_u64(),right["duration_ms"].as_u64()) else {continue};
+                            // Keep short or materially different workloads visible in the raw samples only.
+                            if l.min(r) >= 4000 && l.abs_diff(r) <= l.max(r)/5 {
+                                paired.push(json!({"phase":left["phase"],"lite":left,"official":right}));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (json!(records), json!(paired))
     }
 
     fn battery(&mut self, lite: &App, profile: &Path, markers: &Markers) -> serde_json::Value {
@@ -671,6 +698,7 @@ impl Runs<'_> {
             return json!([]);
         }
         let mut events = Vec::new();
+        let client = if app.lite { "lite" } else { "official" };
         for (key, action) in [
             ("qr_login", "Đăng nhập QR bằng tài khoản thử nghiệm nếu có."),
             ("direct_chat", "Nhắn tin cá nhân theo kịch bản thử nghiệm."),
@@ -714,6 +742,8 @@ impl Runs<'_> {
                 continue;
             }
             let start_utc = epoch_ms();
+            let before_phase = Instant::now();
+            let row_start = self.rows.len();
             let advance = markers.advance.load(Ordering::Relaxed);
             let deadline = Instant::now() + Duration::from_secs(180);
             (self.progress)(&format!(
@@ -727,7 +757,9 @@ impl Runs<'_> {
                 && matches!(child.try_wait(), Ok(None))
             {
                 if Instant::now() >= next {
-                    self.rows.push(self.collector.sample(&job, key));
+                    let mut row = self.collector.sample(&job, key);
+                    row.client = client;
+                    self.rows.push(row);
                     next += Duration::from_secs(2);
                     if next <= Instant::now() {
                         next = Instant::now() + Duration::from_secs(2);
@@ -745,9 +777,30 @@ impl Runs<'_> {
             } else {
                 step(key, "skip", "user_skipped_or_interrupted")
             });
-            events.push(json!({"phase":key,"start_unix_ms":start_utc,"end_unix_ms":end_utc,"user_completed":completed}));
+            let measured = &self.rows[row_start..];
+            let cpu = measured
+                .iter()
+                .filter_map(|s| s.cpu_seconds_delta.map(|cpu| (cpu, s.interval_ms)))
+                .fold((0.0, 0u64), |(total, ms), (cpu, delta)| {
+                    (total + cpu, ms + delta)
+                });
+            events.push(
+                json!({"phase":key,"client":client,"start_unix_ms":start_utc,"end_unix_ms":end_utc,
+                "duration_ms":before_phase.elapsed().as_millis() as u64,"user_completed":completed,
+                "peak_private_bytes":measured.iter().filter_map(|s|s.private_bytes).max(),
+                "cpu_percent_core":(cpu.1>0).then(|| cpu.0*100_000.0/cpu.1 as f64),
+                "sample_count":measured.len()}),
+            );
         }
-        self.finish(&mut child, job, "usage_exit");
+        self.finish(
+            &mut child,
+            job,
+            if app.lite {
+                "usage_exit"
+            } else {
+                "comparison_official_exit"
+            },
+        );
         json!(events)
     }
 }
@@ -833,7 +886,9 @@ pub(crate) fn run(
                     inventory["usage_markers"] = run.guided_usage(&app, &profile, markers)
                 }
                 "comparison" => {
-                    inventory["official_comparison"] = run.comparison(&app, &profile, markers)
+                    let (baseline, paired) = run.comparison(&app, &profile, markers);
+                    inventory["official_comparison"] = baseline;
+                    inventory["official_workload_comparison"] = paired;
                 }
                 _ => inventory["battery_test"] = run.battery(&app, &profile, markers),
             }

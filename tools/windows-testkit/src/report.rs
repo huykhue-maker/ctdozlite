@@ -33,6 +33,7 @@ pub(crate) struct Sample {
     pub elapsed_ms: u64,
     pub interval_ms: u64,
     pub phase: &'static str,
+    pub client: &'static str,
     pub processes: usize,
     pub cpu_processes: usize,
     pub cpu_seconds_delta: Option<f64>,
@@ -168,7 +169,7 @@ pub(crate) fn write(
         .and_then(|step| step.milliseconds);
     let mut benchmark = json!({
         "schema_version": 1, "toolkit_version": env!("CARGO_PKG_VERSION"), "mode": mode,
-        "app_sha256": app_hash, "media": hardware.get("media_benchmark"), "usage_markers": hardware.get("usage_markers"), "official_comparison": hardware.get("official_comparison"), "battery": hardware.get("battery_test"), "steps": steps, "sample_count": samples.len(),
+        "app_sha256": app_hash, "media": hardware.get("media_benchmark"), "usage_markers": hardware.get("usage_markers"), "official_comparison": hardware.get("official_comparison"), "official_workload_comparison": hardware.get("official_workload_comparison"), "battery": hardware.get("battery_test"), "steps": steps, "sample_count": samples.len(),
         "workload_scope": if mode == "full" { "production Quick then separately labelled offline synthetic harness" } else { "see mode and phase" },
         "target_interval_ms": if matches!(mode, "media" | "ci_media") { 500 } else { 2000 }, "first_window_ms": startup,
         "peak_private_bytes": private_peak, "peak_working_set_bytes": ws_peak,
@@ -220,21 +221,24 @@ pub(crate) fn write(
     }
     json_file(&path.join("BENCHMARK.json"), &benchmark)?;
 
-    if let Some(records) = hardware["official_comparison"]
+    let records = hardware["official_comparison"]
         .as_array()
         .filter(|records| {
             records.len() == 2
                 && records
                     .iter()
                     .all(|row| row["condition_matches"] == true && row["completed"] == true)
-        })
-    {
+        });
+    let pairs = hardware["official_workload_comparison"]
+        .as_array()
+        .filter(|pairs| !pairs.is_empty());
+    if records.is_some() || pairs.is_some() {
         let mut csv = File::create(path.join("COMPARISON.csv"))?;
-        writeln!(csv, "client,phase,startup_ms,peak_private_bytes,average_cpu_percent_core,executable_bytes,sample_count")?;
-        for row in records {
+        writeln!(csv, "client,phase,startup_ms,peak_private_bytes,average_cpu_percent_core,executable_bytes,sample_count,duration_ms")?;
+        for row in records.into_iter().flatten() {
             writeln!(
                 csv,
-                "{},logged_out_idle,{},{},{},{},{}",
+                "{},logged_out_idle,{},{},{},{},{},",
                 if row["client"] == "lite" {
                     "lite"
                 } else {
@@ -247,20 +251,55 @@ pub(crate) fn write(
                 cell(row["sample_count"].as_u64())
             )?;
         }
+        if let Some(pairs) = pairs {
+            const PHASES: &[&str] = &[
+                "qr_login",
+                "direct_chat",
+                "group_chat",
+                "scroll",
+                "image_transfer",
+                "file_transfer",
+                "voice_call",
+                "video_call",
+                "minimize_in_use",
+                "restore_in_use",
+                "end_call",
+            ];
+            for pair in pairs {
+                let Some(phase) = pair["phase"]
+                    .as_str()
+                    .filter(|phase| PHASES.contains(phase))
+                else {
+                    continue;
+                };
+                for client in ["lite", "official"] {
+                    let row = &pair[client];
+                    writeln!(
+                        csv,
+                        "{client},{phase},,{},{},,{},{}",
+                        cell(row["peak_private_bytes"].as_u64()),
+                        cell(row["cpu_percent_core"].as_f64()),
+                        cell(row["sample_count"].as_u64()),
+                        cell(row["duration_ms"].as_u64())
+                    )?;
+                }
+            }
+        }
     }
 
     let mut csv = File::create(path.join("METRICS.csv"))?;
-    writeln!(csv, "elapsed_ms,interval_ms,phase,processes,cpu_processes,cpu_seconds_delta,cpu_percent_core,cpu_percent_machine,memory_processes,working_set_bytes,private_bytes,private_working_set_bytes,threads,handles,transfer_read_bytes_delta,transfer_write_bytes_delta,system_commit_bytes,system_disk_read_bytes_per_second,system_disk_write_bytes_per_second,system_hard_fault_read_ops_per_second,gpu_max_engine_percent,collector_ms,collector_cpu_ms")?;
+    writeln!(csv, "elapsed_ms,interval_ms,phase,client,processes,cpu_processes,cpu_seconds_delta,cpu_percent_core,cpu_percent_machine,memory_processes,working_set_bytes,private_bytes,private_working_set_bytes,threads,handles,transfer_read_bytes_delta,transfer_write_bytes_delta,system_commit_bytes,system_disk_read_bytes_per_second,system_disk_write_bytes_per_second,system_hard_fault_read_ops_per_second,gpu_max_engine_percent,collector_ms,collector_cpu_ms")?;
     fn cell<T: ToString>(value: Option<T>) -> String {
         value.map(|value| value.to_string()).unwrap_or_default()
     }
     for s in samples {
         writeln!(
             csv,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             s.elapsed_ms,
             s.interval_ms,
             s.phase,
+            s.client,
             s.processes,
             s.cpu_processes,
             cell(s.cpu_seconds_delta),
