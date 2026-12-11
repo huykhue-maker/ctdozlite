@@ -54,15 +54,16 @@ fn main() {
             return Ok(0);
         }
         let mode = match std::env::args_os().nth(1).as_deref() {
-            Some(flag) if flag == "--ci-automatic" => {
+            Some(flag) if flag == "--ci-automatic" || flag == "--ci-automatic-cancelled" => {
+                let cancelled = flag == "--ci-automatic-cancelled";
                 let (_, passed) = scenario::automatic(
                     root,
                     orchestrator::Preset::Deep,
-                    &std::sync::atomic::AtomicBool::new(false),
+                    &std::sync::atomic::AtomicBool::new(cancelled),
                     &|_| {},
                     true,
                 )?;
-                return Ok(if passed { 0 } else { 1 });
+                return Ok(if passed != cancelled { 0 } else { 1 });
             }
             Some(flag) if flag == "--ci-preflight" => Some("ci_preflight"),
             Some(flag) if flag == "--ci-media" => Some("ci_media"),

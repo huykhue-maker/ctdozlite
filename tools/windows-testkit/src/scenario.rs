@@ -453,6 +453,7 @@ impl Runs<'_> {
                     Ok("1") => "synthetic_media",
                     Ok("2") => "synthetic_after_media",
                     Ok("3") => "synthetic_idle",
+                    _ if !last_phase.is_empty() => last_phase,
                     _ => "synthetic_sqlite_setup",
                 };
                 if phase != last_phase {

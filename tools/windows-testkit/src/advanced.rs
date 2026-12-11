@@ -43,6 +43,8 @@ const TIMER: usize = 1;
 enum Event {
     Progress(String),
     Finished(Result<PathBuf, ()>),
+    Reports(Vec<String>),
+    Official(Vec<u32>),
 }
 struct State {
     root: PathBuf,
@@ -60,6 +62,8 @@ struct State {
     bar: HWND,
     started: Option<Instant>,
     estimate: Option<u64>,
+    background: mpsc::Sender<Event>,
+    updates: mpsc::Receiver<Event>,
 }
 thread_local! { static STATE: RefCell<Option<State>> = const { RefCell::new(None) }; }
 
@@ -68,8 +72,16 @@ fn set_status(state: &State, message: &str) {
     unsafe { SetWindowTextW(state.status, wide(message).as_ptr()) };
 }
 
-fn refresh_reports(state: &mut State) {
-    state.report_names = report::completed_names(&state.root);
+fn scan_reports(state: &State) {
+    let root = state.root.clone();
+    let tx = state.background.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(Event::Reports(report::completed_names(&root)));
+    });
+}
+
+fn render_reports(state: &mut State, names: Vec<String>) {
+    state.report_names = names;
     // SAFETY: The list control belongs to this thread and copies each string.
     unsafe {
         SendMessageW(state.reports, LB_RESETCONTENT, 0, 0);
@@ -85,8 +97,15 @@ fn refresh_reports(state: &mut State) {
     }
 }
 
-fn refresh_official(state: &mut State) {
-    state.official_pids = scenario::official_windows();
+fn scan_official(state: &State) {
+    let tx = state.background.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(Event::Official(scenario::official_windows()));
+    });
+}
+
+fn render_official(state: &mut State, pids: Vec<u32>) {
+    state.official_pids = pids;
     // SAFETY: The combo box belongs to this thread and copies each string.
     unsafe {
         SendMessageW(state.official, CB_RESETCONTENT, 0, 0);
@@ -177,12 +196,16 @@ fn export_selected(state: &mut State) {
         })
         .map(|(_, name)| name.clone())
         .collect();
-    let message = if report::export_batch(&state.root, &names).is_ok() {
-        "Đã lưu Reports/AI_HANDOFF_ALL.zip. Bạn có thể gửi tệp này cho Codex."
-    } else {
-        "Không thể gộp. Hãy chọn ít nhất một báo cáo hoàn chỉnh và kiểm tra quyền ghi."
-    };
-    set_status(state, message);
+    let root = state.root.clone();
+    let tx = state.background.clone();
+    std::thread::spawn(move || {
+        let message = if report::export_batch(&root, &names).is_ok() {
+            "Đã lưu Reports/AI_HANDOFF_ALL.zip."
+        } else {
+            "Không thể gộp. Hãy chọn báo cáo hoàn chỉnh và kiểm tra quyền ghi."
+        };
+        let _ = tx.send(Event::Progress(message.into()));
+    });
 }
 
 unsafe extern "system" fn event(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -204,15 +227,21 @@ unsafe extern "system" fn event(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM
                     set_status(state, "Đang hủy và ghi dữ liệu đã đo…");
                 }
                 OPEN => {
-                    if let Some(path) = state.latest.as_ref().cloned().or_else(|| scenario::latest_other(&state.root, None)) {
-                        use std::os::windows::ffi::OsStrExt;
-                        let file: Vec<u16> = path.join("REPORT.html").as_os_str().encode_wide().chain([0]).collect();
-                        // SAFETY: Shell opens a known local report in the user's default viewer.
-                        unsafe { ShellExecuteW(hwnd, wide("open").as_ptr(), file.as_ptr(), null(), null(), SW_SHOWNORMAL) };
-                    } else { set_status(state, "Chưa có báo cáo hoàn chỉnh."); }
+                    let root = state.root.clone();
+                    let latest = state.latest.clone();
+                    let tx = state.background.clone();
+                    std::thread::spawn(move || {
+                        if let Some(path) = latest.or_else(|| scenario::latest_other(&root, None)) {
+                            use std::os::windows::ffi::OsStrExt;
+                            let file: Vec<u16> = path.join("REPORT.html").as_os_str().encode_wide().chain([0]).collect();
+                            unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), file.as_ptr(), null(), null(), SW_SHOWNORMAL) };
+                        } else {
+                            let _ = tx.send(Event::Progress("Chưa có báo cáo hoàn chỉnh.".into()));
+                        }
+                    });
                 }
                 BATCH if state.receiver.is_none() => export_selected(state),
-                FIND_ZALO if state.receiver.is_none() => refresh_official(state),
+                FIND_ZALO if state.receiver.is_none() => scan_official(state),
                 ADVANCE | SKIP | REPEAT => {
                     if let Some(markers) = &state.markers {
                         let marker = match action {
@@ -245,6 +274,14 @@ unsafe extern "system" fn event(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM
         },
         WM_TIMER => STATE.with_borrow_mut(|state| {
             let Some(state) = state.as_mut() else { return 0 };
+            while let Ok(update) = state.updates.try_recv() {
+                match update {
+                    Event::Reports(names) => render_reports(state, names),
+                    Event::Official(pids) => render_official(state, pids),
+                    Event::Progress(message) => set_status(state, &message),
+                    Event::Finished(_) => {}
+                }
+            }
             if let Some(started) = state.started {
                 let elapsed = started.elapsed().as_secs();
                 let label = state.estimate.map_or_else(
@@ -263,6 +300,7 @@ unsafe extern "system" fn event(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM
                 loop {
                     match receiver.try_recv() {
                         Ok(Event::Progress(msg)) => set_status(state, &msg),
+                        Ok(Event::Reports(_) | Event::Official(_)) => {},
                         Ok(Event::Finished(result)) => {
                             finished = true;
                             match result {
@@ -287,7 +325,7 @@ unsafe extern "system" fn event(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM
                 state.receiver = None;
                 state.markers = None;
                 state.started = None;
-                refresh_reports(state);
+                scan_reports(state);
                 unsafe { SendMessageW(state.bar, PBM_SETPOS, 100, 0) };
             }
             0
@@ -493,6 +531,7 @@ pub(crate) fn show(root: PathBuf) -> io::Result<()> {
             );
         }
         SendMessageW(duration, CB_SETCURSEL, 0, 0);
+        let (background, updates) = mpsc::channel();
         let mut state = State {
             root,
             status,
@@ -509,9 +548,12 @@ pub(crate) fn show(root: PathBuf) -> io::Result<()> {
             report_names: Vec::new(),
             started: None,
             estimate: None,
+            background,
+            updates,
         };
-        refresh_reports(&mut state);
-        refresh_official(&mut state);
+        render_official(&mut state, Vec::new());
+        scan_reports(&state);
+        scan_official(&state);
         STATE.replace(Some(state));
         let _ = SetTimer(hwnd, TIMER, 180, None);
         ShowWindow(hwnd, SW_SHOW);

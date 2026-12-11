@@ -134,6 +134,10 @@ fn refresh(state: &mut State) {
         match event {
             Event::Started(stage) => {
                 state.current = Some((stage, Instant::now()));
+                if stage == Stage::Export {
+                    // SAFETY: Export publishes the report as one operation.
+                    unsafe { EnableWindow(state.cancel_button, 0) };
+                }
                 set(state.status, stage.label());
                 set(state.metrics, "CPU —    RAM riêng —");
             }
@@ -148,7 +152,7 @@ fn refresh(state: &mut State) {
                     private.map_or("—".into(), |v| format!("{:.0} MiB", v as f64 / 1048576.0));
                 set(
                     state.metrics,
-                    &format!("CPU {cpu} toàn máy    RAM riêng {ram}"),
+                    &format!("CPU {cpu} năng lực máy    RAM riêng {ram}"),
                 );
             }
             Event::Completed(stage, steps) => {
@@ -347,7 +351,10 @@ unsafe extern "system" fn event(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM
             if let Some(state) = state {
                 match wp & 0xffff {
                     START if state.receiver.is_none() => start(state),
-                    CANCEL if state.receiver.is_some() => {
+                    CANCEL
+                        if state.receiver.is_some()
+                            && !matches!(state.current, Some((Stage::Export, _))) =>
+                    {
                         state.cancelled.store(true, Ordering::Relaxed);
                         set(state.status, "Đang hủy và dọn cây tiến trình thử nghiệm…");
                     }
