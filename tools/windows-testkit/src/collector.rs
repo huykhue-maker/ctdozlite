@@ -6,12 +6,18 @@ use std::io;
 use std::os::windows::io::AsRawHandle;
 use std::process::Child;
 use std::ptr::{null, null_mut};
-use std::time::Instant;
-use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE};
+use std::sync::mpsc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_MORE_DATA, FILETIME, HANDLE, INVALID_HANDLE_VALUE,
+};
 use windows_sys::Win32::System::{
     Diagnostics::ToolHelp::*,
     JobObjects::*,
-    ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
+    Performance::*,
+    ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2,
+    },
     Threading::*,
 };
 
@@ -58,6 +64,39 @@ impl Job {
             let _ = child.wait();
         }
         result
+    }
+
+    fn process_ids(&self) -> Option<HashSet<u32>> {
+        // The two DWORD header fields occupy one pointer-sized slot on Windows x64.
+        let mut buffer = vec![0usize; 33];
+        loop {
+            // SAFETY: The buffer is aligned for the variable-length array of ULONG_PTR.
+            let result = unsafe {
+                QueryInformationJobObject(
+                    self.0 .0,
+                    JobObjectBasicProcessIdList,
+                    buffer.as_mut_ptr().cast(),
+                    (buffer.len() * size_of::<usize>()) as u32,
+                    null_mut(),
+                )
+            };
+            if result != 0 {
+                let count = (buffer[0] >> 32) as usize;
+                return Some(
+                    buffer
+                        .get(1..1 + count)?
+                        .iter()
+                        .map(|pid| *pid as u32)
+                        .collect(),
+                );
+            }
+            if io::Error::last_os_error().raw_os_error() != Some(ERROR_MORE_DATA as i32)
+                || buffer.len() >= 4096
+            {
+                return None;
+            }
+            buffer.resize(buffer.len() * 2, 0);
+        }
     }
 
     fn accounting(&self) -> Option<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION> {
@@ -155,7 +194,8 @@ pub(crate) struct Collector {
     previous_time: Option<u64>,
     previous_phase: &'static str,
     logical: u32,
-    wmi: Option<wmi::WMIConnection>,
+    slow: Option<SlowWorker>,
+    counters_pending: bool,
 }
 
 impl Collector {
@@ -166,18 +206,21 @@ impl Collector {
             previous_time: None,
             previous_phase: "",
             logical: unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) }.max(1),
-            wmi: wmi::WMIConnection::new().ok(),
+            slow: SlowWorker::spawn(),
+            counters_pending: false,
         }
     }
 
     pub fn sample(&mut self, job: &Job, phase: &'static str) -> Sample {
         let query_start = Instant::now();
-        // SAFETY: Pseudo handle is borrowed without closing it.
-        let own_cpu = || cpu_time(unsafe { GetCurrentProcess() }).map(|p| p.1);
-        let before = own_cpu();
+        let before = thread_cpu();
         let mut sample = Sample {
             elapsed_ms: self.clock.elapsed().as_millis() as u64,
             phase,
+            unix_ms: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64,
             ..Sample::default()
         };
         sample.interval_ms = self
@@ -185,7 +228,8 @@ impl Collector {
             .map_or(0, |previous| sample.elapsed_ms - previous);
         let comparable = sample.interval_ms > 0 && self.previous_phase == phase;
         let mut this = HashMap::new();
-        let mut ids = HashSet::new();
+        let members = job.process_ids();
+        sample.expected_processes = members.as_ref().map(HashSet::len);
         // SAFETY: Toolhelp returns an independent snapshot. Every entry records its struct size.
         let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
         if snapshot != INVALID_HANDLE_VALUE {
@@ -199,6 +243,9 @@ impl Collector {
                 let pid = entry.th32ProcessID;
                 let threads = entry.cntThreads;
                 has_entry = unsafe { Process32NextW(snap.0, &mut entry) } != 0;
+                if members.as_ref().is_some_and(|ids| !ids.contains(&pid)) {
+                    continue;
+                }
                 let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
                 if raw.is_null() {
                     continue;
@@ -213,8 +260,7 @@ impl Collector {
                     continue;
                 };
                 let id = Identity { pid, creation };
-                ids.insert(pid);
-                let mut mem = PROCESS_MEMORY_COUNTERS_EX::default();
+
                 let mut handles = 0;
                 let mut io = IO_COUNTERS::default();
                 let has_io = unsafe { GetProcessIoCounters(process.0, &mut io) } != 0;
@@ -222,17 +268,14 @@ impl Collector {
                     cpu,
                     io: has_io.then_some((io.ReadTransferCount, io.WriteTransferCount)),
                 };
-                if unsafe {
-                    K32GetProcessMemoryInfo(
-                        process.0,
-                        (&mut mem as *mut PROCESS_MEMORY_COUNTERS_EX).cast(),
-                        size_of_val(&mem) as u32,
-                    )
-                } != 0
-                {
-                    *sample.working_set_bytes.get_or_insert(0) += mem.WorkingSetSize as u64;
+                if let Some((working_set, private, private_working_set)) = memory(process.0) {
+                    *sample.working_set_bytes.get_or_insert(0) += working_set;
                     sample.memory_processes += 1;
-                    *sample.private_bytes.get_or_insert(0) += mem.PrivateUsage as u64;
+                    *sample.private_bytes.get_or_insert(0) += private;
+                    if let Some(bytes) = private_working_set {
+                        *sample.private_working_set_bytes.get_or_insert(0) += bytes;
+                        sample.private_working_set_processes += 1;
+                    }
                 }
                 sample.threads = Some(sample.threads.unwrap_or_default() + u64::from(threads));
                 if unsafe { GetProcessHandleCount(process.0, &mut handles) } != 0 {
@@ -256,46 +299,37 @@ impl Collector {
                 this.insert(id, totals);
             }
         }
-        if let Some(conn) = self.wmi.as_ref().filter(|_| !ids.is_empty()) {
-            if let Some(rows) = hardware::query(
-                conn,
-                "SELECT IDProcess,WorkingSetPrivate FROM Win32_PerfFormattedData_PerfProc_Process",
-            ) {
-                let values: Vec<_> = rows
-                    .iter()
-                    .filter_map(|row| {
-                        let pid = hardware::number(row, "IDProcess")?.try_into().ok()?;
-                        ids.contains(&pid)
-                            .then(|| hardware::number(row, "WorkingSetPrivate"))
-                            .flatten()
-                    })
-                    .collect();
-                if values.len() == ids.len() {
-                    sample.private_working_set_bytes = Some(values.iter().sum());
-                }
-            }
-            if let Some(rows) = hardware::query(conn, "SELECT Name,UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine") {
-                sample.gpu_max_engine_percent = rows.iter().filter_map(|row| {
-                    let wmi::Variant::String(name) = row.get("Name")? else { return None };
-                    let pid = name.strip_prefix("pid_")?.split('_').next()?.parse().ok()?;
-                    ids.contains(&pid).then(|| hardware::number(row, "UtilizationPercentage")).flatten()
-                }).max();
-            }
+        if sample.private_working_set_processes != this.len()
+            || sample.expected_processes.is_some_and(|n| n != this.len())
+        {
+            sample.private_working_set_bytes = None;
         }
-        if let Some(conn) = self.wmi.as_ref() {
-            if let Some(rows) = hardware::query(conn, "SELECT DiskReadBytesPersec,DiskWriteBytesPersec FROM Win32_PerfFormattedData_PerfDisk_PhysicalDisk WHERE Name = '_Total'") {
-                if let Some(row) = rows.first() {
-                    sample.system_disk_read_bytes_per_second = hardware::number(row, "DiskReadBytesPersec");
-                    sample.system_disk_write_bytes_per_second = hardware::number(row, "DiskWriteBytesPersec");
+        if let Some(worker) = &self.slow {
+            if let Ok(reading) = worker.results.try_recv() {
+                self.counters_pending = false;
+                sample.counter_worker_ms = Some(reading.wall_ms);
+                sample.counter_worker_cpu_ms = reading.cpu_ms;
+                let age = reading.observed.elapsed();
+                sample.counter_age_ms = Some(age.as_millis() as u64);
+                sample.system_disk_read_bytes_per_second = reading.system[0];
+                sample.system_disk_write_bytes_per_second = reading.system[1];
+                sample.system_hard_fault_read_ops_per_second = reading.system[2];
+                if age <= Duration::from_secs(6) {
+                    sample.gpu_max_engine_percent = reading
+                        .engines
+                        .into_iter()
+                        .filter(|(id, _)| this.contains_key(id))
+                        .map(|(_, value)| value)
+                        .max();
                 }
             }
-            if let Some(rows) = hardware::query(
-                conn,
-                "SELECT PageReadsPersec FROM Win32_PerfFormattedData_PerfOS_Memory",
-            ) {
-                sample.system_hard_fault_read_ops_per_second = rows
-                    .first()
-                    .and_then(|row| hardware::number(row, "PageReadsPersec"));
+            if !self.counters_pending
+                && worker
+                    .requests
+                    .try_send(this.keys().copied().collect())
+                    .is_ok()
+            {
+                self.counters_pending = true;
             }
         }
         sample.processes = this.len();
@@ -308,13 +342,171 @@ impl Collector {
             .cpu_percent_core
             .map(|cpu| cpu / f64::from(self.logical));
         sample.collector_ms = query_start.elapsed().as_millis() as u64;
-        sample.collector_cpu_ms = own_cpu()
+        sample.collector_cpu_ms = thread_cpu()
             .zip(before)
             .map(|(after, before)| after.saturating_sub(before) as f64 / 10_000.0);
         self.previous = this;
         self.previous_phase = phase;
         self.previous_time = Some(sample.elapsed_ms);
         sample
+    }
+}
+
+fn memory(process: HANDLE) -> Option<(u64, u64, Option<u64>)> {
+    let mut extended = PROCESS_MEMORY_COUNTERS_EX2 {
+        cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
+        ..Default::default()
+    };
+    let mut legacy = PROCESS_MEMORY_COUNTERS_EX {
+        cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: Both structs have the documented PSAPI layout and are writable during the call.
+    unsafe {
+        if K32GetProcessMemoryInfo(
+            process,
+            (&mut extended as *mut PROCESS_MEMORY_COUNTERS_EX2).cast(),
+            size_of_val(&extended) as u32,
+        ) != 0
+        {
+            let working_set = extended.WorkingSetSize as u64;
+            let private_set = extended.PrivateWorkingSetSize as u64;
+            return Some((
+                working_set,
+                extended.PrivateUsage as u64,
+                (private_set <= working_set).then_some(private_set),
+            ));
+        }
+        (K32GetProcessMemoryInfo(
+            process,
+            (&mut legacy as *mut PROCESS_MEMORY_COUNTERS_EX).cast(),
+            size_of_val(&legacy) as u32,
+        ) != 0)
+            .then_some((
+                legacy.WorkingSetSize as u64,
+                legacy.PrivateUsage as u64,
+                None,
+            ))
+    }
+}
+
+struct SystemCounters {
+    query: PDH_HQUERY,
+    counters: [PDH_HCOUNTER; 3],
+}
+
+impl SystemCounters {
+    fn new() -> Option<Self> {
+        let mut query = null_mut();
+        // SAFETY: A null source selects live counters; Windows initializes the output handle.
+        if unsafe { PdhOpenQueryW(null(), 0, &mut query) } != 0 {
+            return None;
+        }
+        let mut counters = [null_mut(); 3];
+        for (counter, path) in counters.iter_mut().zip([
+            r"\PhysicalDisk(_Total)\Disk Read Bytes/sec",
+            r"\PhysicalDisk(_Total)\Disk Write Bytes/sec",
+            r"\Memory\Page Reads/sec",
+        ]) {
+            let path = crate::scenario::wide(path);
+            // SAFETY: The path lives through the call and counter is a writable handle slot.
+            unsafe { PdhAddEnglishCounterW(query, path.as_ptr(), 0, counter) };
+        }
+        Some(Self { query, counters })
+    }
+
+    fn read(&self) -> [Option<u64>; 3] {
+        // SAFETY: This query and its counters are confined to the worker thread.
+        if unsafe { PdhCollectQueryData(self.query) } != 0 {
+            return [None; 3];
+        }
+        self.counters.map(|counter| {
+            let mut value = PDH_FMT_COUNTERVALUE::default();
+            // SAFETY: PDH_FMT_LARGE selects the largeValue union member. Status 0/1 is valid data.
+            if !counter.is_null()
+                && unsafe {
+                    PdhGetFormattedCounterValue(counter, PDH_FMT_LARGE, null_mut(), &mut value)
+                } == 0
+                && value.CStatus <= 1
+            {
+                u64::try_from(unsafe { value.Anonymous.largeValue }).ok()
+            } else {
+                None
+            }
+        })
+    }
+}
+
+impl Drop for SystemCounters {
+    fn drop(&mut self) {
+        // SAFETY: Closing the query releases all the counter handles associated with it.
+        unsafe { PdhCloseQuery(self.query) };
+    }
+}
+
+struct GpuReading {
+    observed: Instant,
+    wall_ms: u64,
+    cpu_ms: Option<f64>,
+    system: [Option<u64>; 3],
+    engines: Vec<(Identity, u64)>,
+}
+
+fn thread_cpu() -> Option<u64> {
+    let mut start = FILETIME::default();
+    let mut end = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    // SAFETY: The pseudo-handle is borrowed, and each output has its own storage.
+    (unsafe {
+        GetThreadTimes(
+            GetCurrentThread(),
+            &mut start,
+            &mut end,
+            &mut kernel,
+            &mut user,
+        )
+    } != 0)
+        .then(|| ticks(kernel) + ticks(user))
+}
+
+struct SlowWorker {
+    requests: mpsc::SyncSender<Vec<Identity>>,
+    results: mpsc::Receiver<GpuReading>,
+}
+
+impl SlowWorker {
+    fn spawn() -> Option<Self> {
+        let (requests, input) = mpsc::sync_channel::<Vec<Identity>>(1);
+        let (output, results) = mpsc::sync_channel(1);
+        std::thread::Builder::new().name("benchmark-counters".into()).spawn(move || {
+            let conn = wmi::WMIConnection::new().ok();
+            let counters = SystemCounters::new();
+            while let Ok(ids) = input.recv() {
+                let observed = Instant::now();
+                let before = thread_cpu();
+                let system = counters.as_ref().map_or([None; 3], SystemCounters::read);
+                let mut engines = Vec::new();
+                if let Some(conn) = conn.as_ref().filter(|_| !ids.is_empty()) {
+                    let identities: HashMap<_, _> = ids.into_iter().map(|id| (id.pid, id)).collect();
+                    if let Some(rows) = hardware::query(conn, "SELECT Name,UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine") {
+                        engines.extend(rows.iter().filter_map(|row| {
+                            let wmi::Variant::String(name) = row.get("Name")? else { return None };
+                            let pid = name.strip_prefix("pid_")?.split('_').next()?.parse().ok()?;
+                            Some((*identities.get(&pid)?, hardware::number(row, "UtilizationPercentage")?))
+                        }));
+                    }
+                }
+                let cpu_ms = thread_cpu().zip(before)
+                    .map(|(after, before)| after.saturating_sub(before) as f64 / 10_000.0);
+                if output.send(GpuReading {
+                    observed, system, engines, cpu_ms, wall_ms: observed.elapsed().as_millis() as u64
+                }).is_err() {
+                    break;
+                }
+            }
+        }).ok()?;
+        Some(Self { requests, results })
     }
 }
 

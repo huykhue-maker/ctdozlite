@@ -32,9 +32,11 @@ pub(crate) struct Step {
 pub(crate) struct Sample {
     pub elapsed_ms: u64,
     pub interval_ms: u64,
+    pub unix_ms: u64,
     pub phase: &'static str,
     pub client: &'static str,
     pub processes: usize,
+    pub expected_processes: Option<usize>,
     pub cpu_processes: usize,
     pub cpu_seconds_delta: Option<f64>,
     pub cpu_percent_core: Option<f64>,
@@ -43,6 +45,7 @@ pub(crate) struct Sample {
     pub working_set_bytes: Option<u64>,
     pub private_bytes: Option<u64>,
     pub private_working_set_bytes: Option<u64>,
+    pub private_working_set_processes: usize,
     pub threads: Option<u64>,
     pub handles: Option<u64>,
     pub transfer_read_bytes_delta: Option<u64>,
@@ -54,6 +57,9 @@ pub(crate) struct Sample {
     pub gpu_max_engine_percent: Option<u64>,
     pub collector_ms: u64,
     pub collector_cpu_ms: Option<f64>,
+    pub counter_worker_ms: Option<u64>,
+    pub counter_worker_cpu_ms: Option<f64>,
+    pub counter_age_ms: Option<u64>,
 }
 
 pub(crate) fn create(root: &Path, utc: &str) -> io::Result<PathBuf> {
@@ -107,9 +113,51 @@ fn cpu_stats<'a>(
     json!({
         "average": (duration > 0).then(|| values.iter().map(|(v, dt)| v * *dt as f64).sum::<f64>() / duration as f64),
         "peak": values.last().unwrap().0,
+        "median": (values[(values.len()-1)/2].0 + values[values.len()/2].0) / 2.0,
         "p95": values[(values.len() * 95).div_ceil(100) - 1].0,
         "intervals": values.len(),
         "observed_ms": duration,
+    })
+}
+
+fn memory_stats(samples: &[&Sample], field: impl Fn(&Sample) -> Option<u64>) -> Value {
+    let points: Vec<_> = samples
+        .iter()
+        .filter_map(|row| {
+            field(row)
+                .filter(|_| row.expected_processes == Some(row.memory_processes))
+                .map(|value| (row.elapsed_ms, value))
+        })
+        .collect();
+    let Some((&(start, first), &(stop, last))) = points.first().zip(points.last()) else {
+        return Value::Null;
+    };
+    let mut values: Vec<_> = points.iter().map(|point| point.1).collect();
+    values.sort_unstable();
+    let n = values.len() as f64;
+    let mean_time = points
+        .iter()
+        .map(|point| (point.0 - start) as f64 / 1000.0)
+        .sum::<f64>()
+        / n;
+    let mean_bytes = values.iter().map(|value| *value as f64).sum::<f64>() / n;
+    let (cross, variance) = points
+        .iter()
+        .fold((0.0, 0.0), |(cross, variance), (time, bytes)| {
+            let dt = (*time - start) as f64 / 1000.0 - mean_time;
+            (
+                cross + dt * (*bytes as f64 - mean_bytes),
+                variance + dt * dt,
+            )
+        });
+    json!({
+        "samples": values.len(),
+        "observed_ms": stop - start,
+        "peak": values.last(),
+        "median": (values[(values.len() - 1)/2] as f64 + values[values.len()/2] as f64) / 2.0,
+        "p95": values[(values.len() * 95).div_ceil(100) - 1],
+        "growth_bytes": (values.len() >= 2).then_some(last as i64 - first as i64),
+        "slope_bytes_per_second": (values.len() >= 3 && variance > 0.0).then(|| cross / variance)
     })
 }
 
@@ -157,18 +205,15 @@ pub(crate) fn write(
     json_file(&path.join("hardware-profile.json"), &profile)?;
     let private_peak = samples.iter().filter_map(|s| s.private_bytes).max();
     let ws_peak = samples.iter().filter_map(|s| s.working_set_bytes).max();
-    let mut stability = samples
-        .iter()
-        .filter(|s| s.phase == "idle")
-        .filter_map(|s| s.private_bytes);
-    let growth = stability
-        .clone()
-        .next()
-        .zip(stability.next_back())
-        .map(|(first, last)| last as i128 - first as i128);
+    let stability: Vec<_> = samples.iter().filter(|row| row.phase == "idle").collect();
+    let growth = memory_stats(&stability, |row| row.private_bytes)["growth_bytes"].as_i64();
     let startup = steps
         .iter()
         .find(|step| step.name == "first_launch")
+        .and_then(|step| step.milliseconds);
+    let responsive = steps
+        .iter()
+        .find(|step| step.name == "first_window_responsive")
         .and_then(|step| step.milliseconds);
     let groups: std::collections::BTreeSet<_> =
         samples.iter().map(|row| (row.client, row.phase)).collect();
@@ -182,6 +227,11 @@ pub(crate) fn write(
             json!({"phase":phase,"client":client,"samples":rows.len(),
             "peak_private_bytes":rows.iter().filter_map(|s|s.private_bytes).max(),
             "peak_working_set_bytes":rows.iter().filter_map(|s|s.working_set_bytes).max(),
+            "attributed_cpu_intervals": rows.iter().filter(|row| row.cpu_processes > 0).count(),
+            "complete_memory_samples": rows.iter().filter(|row| row.expected_processes == Some(row.memory_processes)).count(),
+            "private_bytes":memory_stats(&rows,|s|s.private_bytes),
+            "working_set":memory_stats(&rows,|s|s.working_set_bytes),
+            "private_working_set":memory_stats(&rows,|s|s.private_working_set_bytes),
             "cpu_core":cpu_stats(rows.iter().copied(),|s|s.cpu_percent_core),
             "cpu_machine":cpu_stats(rows.iter().copied(),|s|s.cpu_percent_machine)})
         })
@@ -191,6 +241,7 @@ pub(crate) fn write(
         "app_sha256": app_hash, "media": hardware.get("media_benchmark"), "usage_markers": hardware.get("usage_markers"), "official_comparison": hardware.get("official_comparison"), "official_workload_comparison": hardware.get("official_workload_comparison"), "battery": hardware.get("battery_test"), "steps": steps, "sample_count": samples.len(),
         "workload_scope": if mode == "full" { "production Quick then separately labelled offline synthetic harness" } else { "see mode and phase" },
         "target_interval_ms": if matches!(mode, "media" | "ci_media") { 500 } else { 2000 }, "first_window_ms": startup,
+        "window_message_responsive_ms": responsive, "authenticated_ui_ready_ms": null,
         "phases": phase_summaries, "peak_private_bytes": private_peak, "peak_working_set_bytes": ws_peak,
         "idle_private_growth_bytes": growth,
         "cpu_seconds_observed": samples.iter().filter_map(|s| s.cpu_seconds_delta).reduce(|a,b|a+b),
@@ -198,9 +249,13 @@ pub(crate) fn write(
         "cpu_machine": cpu_stats(samples, |s| s.cpu_percent_machine),
         "collector_sampling_wall_ms": samples.iter().map(|s| s.collector_ms).sum::<u64>(),
         "collector_sampling_cpu_ms": samples.iter().filter_map(|s| s.collector_cpu_ms).reduce(|a,b|a+b),
+        "counter_worker_wall_ms_observed": samples.iter().filter_map(|s| s.counter_worker_ms).reduce(|a,b|a+b),
+        "counter_worker_cpu_ms_observed": samples.iter().filter_map(|s| s.counter_worker_cpu_ms).reduce(|a,b|a+b),
         "late_intervals": samples.iter().filter(|s| s.interval_ms > if matches!(mode, "media" | "ci_media") { 800 } else { 2500 }).count(),
         "limits": ["Working Set may count shared pages repeatedly", "Process transfer counters are not disk or network in isolation",
-            "Short-lived or inaccessible descendants can be missed", "First window is not interactive readiness",
+            "Short-lived or inaccessible descendants can be missed", "WM_NULL response verifies the window message pump only; authenticated UI readiness is unmeasured",
+            "Private Working Set and Working Set share the same PSAPI EX2 observation; invalid or incomplete private totals are blank",
+            "Slow samples are attached once with age; Windows provider CPU and final in-flight worker samples are excluded",
             "Frame counters, per-process hard faults, context switches and network counters unavailable",
             "GPU counter reports the highest observed engine instance, not a sum across engines",
             "System hard fault read ops count disk read operations, not the number of page faults"],
@@ -307,14 +362,14 @@ pub(crate) fn write(
     }
 
     let mut csv = File::create(path.join("METRICS.csv"))?;
-    writeln!(csv, "elapsed_ms,interval_ms,phase,client,processes,cpu_processes,cpu_seconds_delta,cpu_percent_core,cpu_percent_machine,memory_processes,working_set_bytes,private_bytes,private_working_set_bytes,threads,handles,transfer_read_bytes_delta,transfer_write_bytes_delta,system_commit_bytes,system_disk_read_bytes_per_second,system_disk_write_bytes_per_second,system_hard_fault_read_ops_per_second,gpu_max_engine_percent,collector_ms,collector_cpu_ms")?;
+    writeln!(csv, "elapsed_ms,interval_ms,phase,client,processes,cpu_processes,cpu_seconds_delta,cpu_percent_core,cpu_percent_machine,memory_processes,working_set_bytes,private_bytes,private_working_set_bytes,threads,handles,transfer_read_bytes_delta,transfer_write_bytes_delta,system_commit_bytes,system_disk_read_bytes_per_second,system_disk_write_bytes_per_second,system_hard_fault_read_ops_per_second,gpu_max_engine_percent,collector_ms,collector_cpu_ms,unix_ms,expected_processes,private_working_set_processes,counter_worker_ms,counter_worker_cpu_ms,counter_age_ms")?;
     fn cell<T: ToString>(value: Option<T>) -> String {
         value.map(|value| value.to_string()).unwrap_or_default()
     }
     for s in samples {
         writeln!(
             csv,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             s.elapsed_ms,
             s.interval_ms,
             s.phase,
@@ -338,7 +393,13 @@ pub(crate) fn write(
             cell(s.system_hard_fault_read_ops_per_second),
             cell(s.gpu_max_engine_percent),
             s.collector_ms,
-            cell(s.collector_cpu_ms)
+            cell(s.collector_cpu_ms),
+            s.unix_ms,
+            cell(s.expected_processes),
+            s.private_working_set_processes,
+            cell(s.counter_worker_ms),
+            cell(s.counter_worker_cpu_ms),
+            cell(s.counter_age_ms)
         )?;
     }
 
@@ -383,6 +444,23 @@ pub(crate) fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn memory_stats_require_complete_observations() {
+        let samples = [10, 30, 50, 900].map(|bytes| Sample {
+            elapsed_ms: bytes * 100,
+            private_bytes: Some(bytes),
+            expected_processes: Some(1),
+            memory_processes: usize::from(bytes < 900),
+            ..Sample::default()
+        });
+        let samples: Vec<_> = samples.iter().collect();
+        let stats = memory_stats(&samples, |s| s.private_bytes);
+        assert_eq!(stats["samples"], 3);
+        assert_eq!(stats["median"], 30.0);
+        assert_eq!(stats["growth_bytes"], 40);
+        assert_eq!(stats["slope_bytes_per_second"], 10.0);
+    }
+
     #[test]
     fn reports_allowlist_and_handle_missing_counters() {
         let path = create(

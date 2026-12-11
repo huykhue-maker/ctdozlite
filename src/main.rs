@@ -106,6 +106,16 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let data_path = data_dir::initialize(&args)?;
+    #[cfg(windows)]
+    let testkit_control = args.iter().any(|a| a == "--testkit-control")
+        && args.iter().any(|a| a == "--gui")
+        && args.windows(2).any(|pair| {
+            pair[0] == "--data-dir"
+                && std::path::Path::new(&pair[1]).is_absolute()
+                && std::path::Path::new(&pair[1]).file_name()
+                    == Some(std::ffi::OsStr::new(".temporary-profile"))
+        })
+        && data_path.file_name() == Some(std::ffi::OsStr::new(".temporary-profile"));
     if args.iter().any(|a| a == "--print-data-dir") {
         println!("{}", data_path.display());
         return Ok(());
@@ -444,6 +454,10 @@ fn main() -> Result<()> {
                 if let Some(guard) = show_target {
                     let ctx = cc.egui_ctx.clone();
                     guard.spawn_show_listener(move || single_instance::show_window(&ctx));
+                }
+                #[cfg(windows)]
+                if testkit_control {
+                    gui::listen_for_testkit_quit(cc.egui_ctx.clone());
                 }
                 Ok(Box::new(gui::ZaloGuiApp::new(
                     cc,

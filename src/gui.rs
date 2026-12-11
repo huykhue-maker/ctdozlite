@@ -2376,7 +2376,7 @@ pub struct ZaloGuiApp {
     #[cfg(windows)]
     windows_tray: Option<windows_tray::Tray>,
     #[cfg(windows)]
-    windows_quit_deadline_secs: Option<f64>,
+    windows_quit_deadline: Option<std::time::Instant>,
     #[cfg(windows)]
     windows_quit_ready: bool,
     settings_modal_open: bool,
@@ -2842,7 +2842,7 @@ impl ZaloGuiApp {
             #[cfg(windows)]
             windows_tray: None,
             #[cfg(windows)]
-            windows_quit_deadline_secs: None,
+            windows_quit_deadline: None,
             #[cfg(windows)]
             windows_quit_ready: false,
             settings_modal_open: false,
@@ -4614,8 +4614,11 @@ impl ZaloGuiApp {
         );
         while let Ok(event) = self.event_rx.try_recv() {
             #[cfg(windows)]
-            if self.windows_quit_deadline_secs.is_some()
-                && !matches!(&event, GuiEvent::SettingsSaveFailed | GuiEvent::SettingsFlushed)
+            if self.windows_quit_deadline.is_some()
+                && !matches!(
+                    &event,
+                    GuiEvent::SettingsSaveFailed | GuiEvent::SettingsFlushed
+                )
             {
                 continue;
             }
@@ -7552,6 +7555,24 @@ impl eframe::App for ZaloGuiApp {
     }
 }
 
+#[cfg(windows)]
+static TESTKIT_QUIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Request the normal Windows Quit flow from the test process's private stdin.
+#[cfg(windows)]
+pub fn listen_for_testkit_quit(ctx: egui::Context) {
+    let _ = std::thread::Builder::new()
+        .name("testkit-quit".into())
+        .spawn(move || {
+            use std::io::Read;
+            let mut command = [0];
+            if std::io::stdin().lock().read_exact(&mut command).is_ok() && command == [b'Q'] {
+                TESTKIT_QUIT.store(true, std::sync::atomic::Ordering::Release);
+                ctx.request_repaint();
+            }
+        });
+}
+
 impl ZaloGuiApp {
     fn update_frame(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         #[cfg(windows)]
@@ -9496,14 +9517,14 @@ impl ZaloGuiApp {
             }
         }
 
-        let (close_requested, ctrl_q, now_ui) = ctx.input(|i| {
+        let (close_requested, ctrl_q) = ctx.input(|i| {
             (
                 i.viewport().close_requested(),
                 i.modifiers.ctrl && i.key_pressed(Key::Q),
-                i.time,
             )
         });
-        let quit = self.allow_quit || action == Some(Action::Quit) || ctrl_q;
+        let testkit_quit = TESTKIT_QUIT.swap(false, std::sync::atomic::Ordering::AcqRel);
+        let quit = self.allow_quit || action == Some(Action::Quit) || ctrl_q || testkit_quit;
         if close_requested && !self.windows_quit_ready {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
@@ -9534,8 +9555,8 @@ impl ZaloGuiApp {
             }
         }
         if self
-            .windows_quit_deadline_secs
-            .is_some_and(|deadline| now_ui >= deadline)
+            .windows_quit_deadline
+            .is_some_and(|deadline| std::time::Instant::now() >= deadline)
         {
             self.finish_windows_quit(ctx);
         }
@@ -9544,7 +9565,7 @@ impl ZaloGuiApp {
     /// Begin Windows app shutdown with best-effort call cleanup and bounded settings flush.
     #[cfg(windows)]
     fn begin_windows_quit(&mut self, ctx: &egui::Context) {
-        if self.windows_quit_deadline_secs.is_some() {
+        if self.windows_quit_deadline.is_some() {
             return;
         }
         self.allow_quit = true;
@@ -9553,10 +9574,9 @@ impl ZaloGuiApp {
         }
         self.settings.save();
         if worker::flush_app_settings() {
-            let timeout_secs = 2.0_f64;
-            let now_ui = ctx.input(|i| i.time);
-            self.windows_quit_deadline_secs = Some(now_ui + timeout_secs);
-            ctx.request_repaint_after(Duration::from_secs_f64(timeout_secs));
+            let timeout = Duration::from_secs(2);
+            self.windows_quit_deadline = Some(std::time::Instant::now() + timeout);
+            ctx.request_repaint_after(timeout);
         } else {
             self.finish_windows_quit(ctx);
         }
@@ -9564,8 +9584,12 @@ impl ZaloGuiApp {
 
     #[cfg(windows)]
     fn finish_windows_quit(&mut self, ctx: &egui::Context) {
-        self.windows_quit_deadline_secs = None;
+        self.windows_quit_deadline = None;
         self.windows_quit_ready = true;
+        // Give winit a restored HWND when quitting from the tray's empty window region.
+        if let Some(tray) = self.windows_tray.take() {
+            tray.restore_window();
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         ctx.request_repaint();
     }

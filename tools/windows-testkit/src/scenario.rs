@@ -5,6 +5,7 @@ use crate::{
     hardware, package,
     report::{self, Sample, Step},
 };
+use std::io::Write;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -53,7 +54,10 @@ impl App {
         let mut command = self.command();
         command.creation_flags(CREATE_NO_WINDOW);
         if self.lite {
-            command.arg("--gui").arg("--data-dir").arg(profile);
+            command
+                .args(["--gui", "--testkit-control", "--data-dir"])
+                .arg(profile)
+                .stdin(Stdio::piped());
         }
         let mut child = command.spawn()?;
         let job = Job::own(&mut child)?;
@@ -100,6 +104,73 @@ fn window(pid: u32) -> Option<HWND> {
     };
     unsafe { EnumWindows(Some(visit), (&mut search as *mut Search) as LPARAM) };
     (!search.found.is_null()).then_some(search.found)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum WindowState {
+    Gone,
+    Hidden,
+    Minimized,
+    Tray,
+    Visible,
+}
+
+fn classify_window(visible: bool, minimized: bool, tool_window: bool) -> WindowState {
+    match (visible, minimized, tool_window) {
+        (_, true, true) => WindowState::Tray,
+        (false, _, _) => WindowState::Hidden,
+        (true, true, false) => WindowState::Minimized,
+        (true, false, false) => WindowState::Visible,
+        (true, false, true) => WindowState::Hidden,
+    }
+}
+
+fn window_state(hwnd: HWND, pid: u32) -> WindowState {
+    let mut actual = 0;
+    // SAFETY: Window APIs accept stale handles and return failure; validate the owner before reuse.
+    unsafe {
+        if GetWindowThreadProcessId(hwnd, &mut actual) == 0 || actual != pid {
+            return WindowState::Gone;
+        }
+        classify_window(
+            IsWindowVisible(hwnd) != 0,
+            IsIconic(hwnd) != 0,
+            GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW as isize != 0,
+        )
+    }
+}
+
+fn readiness(child: &Child, started: Instant, warm: bool, cancel: &AtomicBool) -> Step {
+    let name = if warm {
+        "warm_window_responsive"
+    } else {
+        "first_window_responsive"
+    };
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && !cancel.load(Ordering::Relaxed) {
+        if let Some(hwnd) = window(child.id()) {
+            // SAFETY: Sends a bounded no-op to the discovered window. Null discards the result.
+            if unsafe {
+                SendMessageTimeoutW(
+                    hwnd,
+                    WM_NULL,
+                    0,
+                    0,
+                    SMTO_ABORTIFHUNG,
+                    200,
+                    std::ptr::null_mut(),
+                )
+            } != 0
+            {
+                return Step {
+                    milliseconds: Some(started.elapsed().as_millis() as u64),
+                    ..step(name, "pass", "window_message_pump_responded")
+                };
+            }
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    step(name, "skip", "message_pump_response_not_observed")
 }
 
 fn wait_exit(child: &mut Child, duration: Duration) -> Option<i32> {
@@ -173,6 +244,7 @@ struct Runs<'a> {
     steps: Vec<Step>,
     cancel: &'a AtomicBool,
     progress: &'a dyn Fn(&str),
+    exit_failed: bool,
 }
 
 impl Runs<'_> {
@@ -203,14 +275,18 @@ impl Runs<'_> {
     }
 
     fn finish(&mut self, child: &mut Child, job: Job, name: &'static str) {
-        (self.progress)(if name == "comparison_official_exit" {
-            "Thoát Zalo chính thức từ khay hệ thống."
+        let sent = child
+            .stdin
+            .take()
+            .is_some_and(|mut input| input.write_all(b"Q").is_ok());
+        (self.progress)(if sent {
+            "Đang yêu cầu Lite thoát, lưu cấu hình và dọn tiến trình."
         } else {
-            "Thoát Zalo Lite bằng Ctrl+Q hoặc menu Thoát ở khay hệ thống."
+            "Chọn Thoát từ khay hoặc dùng Ctrl+Q khi cửa sổ Lite đang có tiêu điểm."
         });
         let end = Instant::now() + Duration::from_secs(25);
         let mut code = None;
-        while Instant::now() < end && !self.cancel.load(Ordering::Relaxed) {
+        while Instant::now() < end && (sent || !self.cancel.load(Ordering::Relaxed)) {
             if let Ok(Some(status)) = child.try_wait() {
                 code = status.code();
                 break;
@@ -226,6 +302,7 @@ impl Runs<'_> {
                 None => step(name, "fail", "graceful_exit_timeout"),
             }
         });
+        self.exit_failed |= code != Some(0);
         let settle = Instant::now() + Duration::from_secs(2);
         while job.active().is_some_and(|count| count > 0)
             && Instant::now() < settle
@@ -235,10 +312,13 @@ impl Runs<'_> {
         }
         self.steps.push(match job.active() {
             Some(0) => step("owned_process_cleanup", "pass", "job_empty"),
+            Some(_) if code.is_none() => {
+                step("owned_process_cleanup", "skip", "root_alive_at_cleanup")
+            }
             Some(_) => step(
                 "owned_process_cleanup",
                 "fail",
-                "job_members_remaining_before_cleanup",
+                "child_processes_remaining_after_root_exit",
             ),
             None => step("owned_process_cleanup", "skip", "job_counter_unavailable"),
         });
@@ -270,8 +350,11 @@ impl Runs<'_> {
             let _ = child.wait();
             return;
         }
+        self.steps.push(readiness(&child, start, warm, self.cancel));
         if warm {
-            (self.progress)("Đo idle 60 giây. Giữ cửa sổ mở và để ứng dụng chạy yên.");
+            (self.progress)("Làm ấm phiên mở lại trước khi đo idle.");
+            self.phase(&mut child, &job, "idle_warmup", 15);
+            (self.progress)("Đo idle ổn định. Giữ cửa sổ mở và để ứng dụng chạy yên.");
             self.phase(&mut child, &job, "idle", 60);
             if window(child.id()).is_some() {
                 self.steps.push(step("idle", "pass", "window_available"));
@@ -300,38 +383,49 @@ impl Runs<'_> {
                 (self.progress)("Kiểm tra chuyển ra khay. Giữ ứng dụng trong khay khoảng 35 giây.");
                 unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
                 let start = Instant::now();
-                while window(child.id()).is_some()
+                while window_state(hwnd, child.id()) != WindowState::Tray
+                    && matches!(child.try_wait(), Ok(None))
                     && start.elapsed() < Duration::from_secs(4)
                     && !self.cancel.load(Ordering::Relaxed)
                 {
                     std::thread::sleep(Duration::from_millis(100));
                 }
-                let hidden = window(child.id()).is_none() && matches!(child.try_wait(), Ok(None));
+                let hidden = window_state(hwnd, child.id()) == WindowState::Tray
+                    && matches!(child.try_wait(), Ok(None));
                 self.steps.push(if hidden {
-                    step("tray", "pass", "window_hidden_process_alive")
+                    step("tray", "pass", "iconic_tray_toolwindow_process_alive")
                 } else {
                     step("tray", "skip", "tray_transition_not_observed")
                 });
                 if hidden {
                     self.phase(&mut child, &job, "tray", 35);
                 }
-                (self.progress)(
-                    "Nhấp biểu tượng Zalo Lite trong khay hệ thống để khôi phục cửa sổ.",
-                );
-                let start = Instant::now();
-                while window(child.id()).is_none()
-                    && start.elapsed() < Duration::from_secs(25)
-                    && !self.cancel.load(Ordering::Relaxed)
-                    && matches!(child.try_wait(), Ok(None))
-                {
-                    std::thread::sleep(Duration::from_millis(100));
+                if hidden {
+                    (self.progress)(
+                        "Nhấp biểu tượng Zalo Lite trong khay hệ thống để khôi phục cửa sổ.",
+                    );
+                    let start = Instant::now();
+                    while window_state(hwnd, child.id()) != WindowState::Visible
+                        && start.elapsed() < Duration::from_secs(25)
+                        && !self.cancel.load(Ordering::Relaxed)
+                        && matches!(child.try_wait(), Ok(None))
+                    {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
                 }
-                let restored =
-                    window(child.id()).is_some_and(|hwnd| unsafe { IsIconic(hwnd) } == 0);
+                let restored = hidden && window_state(hwnd, child.id()) == WindowState::Visible;
                 self.steps.push(if restored {
                     step("restore", "pass", "window_visible")
                 } else {
-                    step("restore", "skip", "restore_not_observed")
+                    step(
+                        "restore",
+                        "skip",
+                        if hidden {
+                            "restore_not_observed"
+                        } else {
+                            "tray_prerequisite_missing"
+                        },
+                    )
                 });
                 if restored {
                     self.phase(&mut child, &job, "restored", 10);
@@ -821,6 +915,7 @@ pub(crate) fn run(
         rows: Vec::new(),
         cancel,
         progress,
+        exit_failed: false,
     };
     progress("Đang kiểm tra SHA-256, PE x64 và runtime.");
     let verified = package::verify(root);
@@ -903,7 +998,13 @@ pub(crate) fn run(
                 run.launch(&app, &profile, true);
             }
         }
-        if std::fs::remove_dir_all(&profile).is_err() {
+        if run.exit_failed && matches!(mode, "real_usage" | "comparison") {
+            run.steps.push(step(
+                "profile_cleanup",
+                "skip",
+                "profile_preserved_after_failed_exit_excluded_from_export",
+            ));
+        } else if std::fs::remove_dir_all(&profile).is_err() {
             run.steps.push(step(
                 "profile_cleanup",
                 "fail",
@@ -954,6 +1055,14 @@ pub(crate) fn latest_other(root: &Path, exclude: Option<&Path>) -> Option<PathBu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn distinguishes_minimized_tray_and_restored_states() {
+        assert_eq!(classify_window(true, true, false), WindowState::Minimized);
+        assert_eq!(classify_window(true, true, true), WindowState::Tray);
+        assert_eq!(classify_window(true, false, false), WindowState::Visible);
+        assert_eq!(classify_window(false, false, false), WindowState::Hidden);
+    }
+
     #[test]
     fn distinguishes_exit_status_and_deadline() {
         let mut failed = Command::new("cmd.exe")
