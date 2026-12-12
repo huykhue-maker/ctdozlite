@@ -843,6 +843,18 @@ impl std::fmt::Display for BackgroundDeferred {
 
 impl std::error::Error for BackgroundDeferred {}
 
+#[derive(Debug)]
+struct HttpResponseError(reqwest::StatusCode);
+
+impl std::fmt::Display for HttpResponseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "HTTP {}", self.0)
+    }
+}
+
+impl std::error::Error for HttpResponseError {}
+
+
 
 impl Session {
     pub fn new(verbose: bool, dump: bool, dump_raw: bool) -> Result<Self> {
@@ -1442,18 +1454,12 @@ impl Session {
     /// True only when an error is a transport failure or HTTP 404 (#27).
     /// Business / auth errors (`SessionError` with `600`, `-102`, etc.) never failover.
     pub fn should_failover_candidate(err: &anyhow::Error) -> bool {
-        if err.downcast_ref::<SessionError>().is_some() {
-            return false;
+        if let Some(response) = err.downcast_ref::<HttpResponseError>() {
+            return response.0 == reqwest::StatusCode::NOT_FOUND;
         }
-        if err.downcast_ref::<reqwest::Error>().is_some() {
-            return true;
-        }
-        let msg = err.to_string();
-        msg.starts_with("HTTP 404")
-            || msg.contains("HTTP 404 ")
-            || msg.contains("connection refused")
-            || msg.contains("timed out")
-            || msg.contains("dns error")
+        err.downcast_ref::<reqwest::Error>().is_some_and(|error| {
+            error.is_connect() || error.is_timeout() || error.is_body()
+        })
     }
 
     /// Try each candidate host for `endpoint` in priority order until one succeeds (#27).
@@ -1509,18 +1515,18 @@ impl Session {
         .await
     }
 
-    /// Perform a `POST` form request against `endpoint` with multi-candidate host failover (#27).
+    /// Send a mutation against the highest-priority endpoint once.
+    /// An ambiguous transport error can occur after the server applied the request.
     pub async fn post_endpoint_form(
         &self,
         endpoint: &str,
         path_and_query: &str,
         body: String,
     ) -> Result<Value> {
-        self.request_with_candidates(endpoint, path_and_query, |url| {
-            let b = body.clone();
-            async move { self.post_form(&url, b).await }
-        })
-        .await
+        let host = self.domains.candidates(endpoint).into_iter().next()
+            .ok_or_else(|| anyhow::anyhow!("no host candidates for endpoint {endpoint}"))?;
+        let separator = if path_and_query.starts_with('/') { "" } else { "/" };
+        self.post_form(&format!("{host}{separator}{path_and_query}"), body).await
     }
 
     /// Send an RFC 7578 `multipart/form-data` binary upload (`chunkContent` or `fileContent`)
@@ -1722,7 +1728,7 @@ impl Session {
         );
 
         if is_err {
-            bail!("HTTP {status} from {url}: {}", truncate(&text, 300));
+            return Err(HttpResponseError(status).into());
         }
         if text.trim().is_empty() {
             // Long-polling endpoints (`p4-msg-chat.zaloapp.com`) return HTTP 200 with an empty body `""`
@@ -1957,4 +1963,52 @@ mod background_access_tests {
         assert!(BackgroundAccess::from_http(429, None).unwrap().remaining() > Duration::from_secs(29));
         assert!(BackgroundAccess::from_http(503, None).is_none());
     }
+
+    #[tokio::test]
+    async fn read_refusal_and_ambiguous_mutation_do_not_fail_over() {
+        use std::time::Duration;
+
+        for is_mutation in [false, true] {
+            let first = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let alternate = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let (mut session, method) = (Session::new(false, false, false).unwrap(), if is_mutation { "POST" } else { "GET" });
+            session.http = Client::builder().no_proxy().timeout(Duration::from_millis(500)).build().unwrap();
+            session.domains.profile = format!("http://{}", alternate.local_addr().unwrap());
+            session.domains.remember_winner("profile", &format!("http://{}", first.local_addr().unwrap()));
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = first.accept().await.unwrap();
+                let mut request = Vec::new();
+                loop {
+                    let mut buffer = [0; 512];
+                    let count = stream.read(&mut buffer).await.unwrap();
+                    assert!(count > 0);
+                    request.extend_from_slice(&buffer[..count]);
+                    if request.windows(4).any(|part| part == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                assert!(request.starts_with(method.as_bytes()));
+                if is_mutation {
+                    // Let the caller time out after the server received the request.
+                    tokio::time::sleep(Duration::from_millis(600)).await;
+                } else {
+                    stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 9\r\n\r\ntimed out").await.unwrap();
+                }
+                assert!(tokio::time::timeout(Duration::from_millis(150), alternate.accept()).await.is_err());
+            });
+            let result = if is_mutation {
+                session.post_endpoint_form("profile", "/fixture", "synthetic=1".into()).await
+            } else {
+                session.get_endpoint("profile", "/fixture").await
+            };
+            let error = result.unwrap_err();
+            if is_mutation {
+                assert!(error.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_timeout));
+            } else {
+                assert_eq!(error.to_string(), "HTTP 403 Forbidden");
+            }
+            server.await.unwrap();
+        }
+    }
+
 }
