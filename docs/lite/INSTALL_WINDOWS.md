@@ -34,3 +34,17 @@ pwsh -NoProfile -File .\scripts\build-nhevio-installer.ps1
 Mặc định đọc `D:\Nhevio-Development\dist\nhevio-local\f0c211991b49-20261212T154234918Z\verified\Nhevio-Windows-x64-Portable.zip`. Có thể truyền `-PortableZip 'D:\Kho\Nhevio-Windows-x64-Portable.zip'`. Script tìm ISCC trong thư mục chuẩn, thông tin cài đặt và PATH hoặc nhận `-IsccPath 'D:\Inno Setup 7\ISCC.exe'`. Chỉ dùng công cụ tin cậy. Thêm `-VerifyOnly` để kiểm tra ZIP mà không biên dịch.
 
 Đầu vào được ghim theo [bàn giao RC.9](https://github.com/huykhue-maker/ctdozlite/blob/e5ea122b8901d9e7b52efeb83374e62db9356e63/HANDOVER.md). Mỗi lần thành công tạo thư mục mới `dist\nhevio-installer\0.1.7-rc.9-<UTC>\` gồm Setup, `SHA256SUMS.txt` và `build.json`. So sánh checksum theo từng lượt vì timestamp và phiên bản compiler có thể làm thay đổi byte của Setup. Manifest cài đặt chứa App nguyên gốc và hướng dẫn này. Không ghi vào ZIP nguồn. Hash xác nhận tính toàn vẹn, giá trị tin cậy phải đến từ nguồn độc lập.
+
+## Nghiệm thu
+
+Chạy kiểm thử đầu vào từ gốc checkout bằng `pwsh -NoProfile -File .\tests\installer-input.ps1`. Bộ này tạo ZIP tổng hợp, thử các trường hợp sai SHA-256, manifest, phiên bản, launcher, PE, tệp ngoài danh sách và rà soát tĩnh cấu hình. Không chạy EXE từ ZIP.
+
+Sau khi build, chép cả thư mục chứa Setup, `build.json`, `SHA256SUMS.txt` và checkout tương ứng sang máy ảo Windows 11 x64 hoặc tài khoản Windows thử nghiệm sạch. Dùng PowerShell 7. Đối chiếu hash với kết quả build đáng tin cậy trước khi chạy. Chọn máy ảo nếu có thể, Windows 11 Home không bắt buộc phải có Sandbox.
+
+```powershell
+pwsh -NoProfile -File .\tests\installer-windows.ps1 -Setup 'D:\Thu nghiem\Nhevio-Windows-x64-Setup.exe' -DisposableProfile -LaunchGui
+```
+
+- Script thực sự cài, cài lại, bật rồi tắt Startup và gỡ bản cài thử. Nó dừng nếu đã thấy hồ sơ hoặc lối tắt liên quan. Dùng tài khoản riêng vì script kiểm tra các thư mục Desktop, Start và Startup thật của người chạy. Hồ sơ tổng hợp được giữ lại. Nếu gián đoạn, gỡ bản cài thử từ Settings trước khi bỏ máy ảo.
+- Với `-LaunchGui`, ngắt mạng máy thử nếu cần tránh truy cập dịch vụ của ứng dụng. Không quét QR. Mỗi lần cửa sổ mở, kiểm tra icon Taskbar, không có cửa sổ CMD, nhấn Ctrl+Q hoặc chọn **Thoát** trong vòng hai phút. Script kiểm tra cửa sổ, mã thoát và commit trong Runtime Log. Bỏ `-LaunchGui` để tự chạy các bước còn lại. Kiểm tra thêm bằng tay tìm kiếm trong Start, ghim, mở lại, nhóm Taskbar, DPI, thông báo và khay trên Windows thật.
+- Xác minh thủ công nâng cấp chéo phiên bản khi có hai bộ cài đã kiểm chứng. Trên máy thử, tạo dữ liệu giả với bản cũ, thoát, sao lưu, cài bản mới cùng vị trí. Kiểm tra hash dữ liệu trước khi mở lại. Thử quay lại theo hướng dẫn trên và kiểm tra bản sao cũ. Thử nghiệm cài lại cùng phiên bản không xác nhận khả năng đọc DB của một phiên bản khác.

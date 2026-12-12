@@ -33,6 +33,10 @@ try {
 
 `--version`, PE inspection và fixture FFmpeg xác minh executable/dependency cơ bản trên CI. Camera, microphone, tray, DPAPI trên hồ sơ thật, GPU, chất lượng kết nối và cuộc gọi hai chiều cần kiểm tra trên ASUS bằng tài khoản thử nghiệm. Thiết bị capture hoặc dữ liệu phiên cá nhân chỉ dùng tại chỗ.
 
+## Bản cài riêng cho Windows
+
+Xem [đóng gói từ Portable RC.9, kiểm thử và rollback](INSTALL_WINDOWS.md). Bản cài dùng hồ sơ riêng ở `%LOCALAPPDATA%\Nhevio\Data`. Các ZIP Portable và Developer TestKit giữ nguyên.
+
 ## Cập nhật và quay lại bản trước
 
 Launcher đặt thư mục làm việc ở gốc gói portable. Thư mục dữ liệu cấu hình riêng tiếp tục được dùng. Nếu hồ sơ cần chuyển tọa độ rõ ràng, truyền thư mục bằng `--data-dir`.

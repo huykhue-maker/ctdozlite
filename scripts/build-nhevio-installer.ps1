@@ -26,7 +26,7 @@ function Find-InnoCompiler {
     foreach ($path in $paths) {
         if (!$path -or !(Test-Path -LiteralPath $path -PathType Leaf)) { continue }
         $item = Get-Item -LiteralPath $path
-        if ($item.Name -ine 'ISCC.exe' -or $item.VersionInfo.ProductName.Trim() -cne 'Inno Setup') { continue }
+        if ($item.Name -ine 'ISCC.exe' -or ([string]$item.VersionInfo.ProductName).Trim() -cne 'Inno Setup') { continue }
         # ISCC 7.1.1 reports 0.0.0.0 in the PE resource. Query the compiler engine itself.
         $engine = & $item.FullName --version 2>$null
         if ($LASTEXITCODE -eq 0 -and "$engine".Trim() -match '^7\.1\.\d+$') {
@@ -55,11 +55,7 @@ try {
         throw 'Sai metadata Nhevio.exe.'
     }
     Copy-Item -LiteralPath (Join-Path $repo 'packaging/windows/nhevio.iss') -Destination $stage
-    Copy-Item -LiteralPath (Join-Path $repo 'docs/lite/INSTALL_WINDOWS.md') -Destination "$payload/HUONG_DAN.md"
-    # The installed manifest omits the portable launcher and includes the installed-mode guide.
-    $installed = @(Get-Content -LiteralPath "$payload/SHA256SUMS.txt" | Where-Object { $_ -cmatch '  App/' })
-    $installed += (Get-FileHash -LiteralPath "$payload/HUONG_DAN.md").Hash.ToLowerInvariant() + '  HUONG_DAN.md'
-    Set-Content -LiteralPath "$payload/SHA256SUMS.txt" -Value $installed -Encoding ascii
+    New-InstalledManifest $payload (Join-Path $repo 'docs/lite/INSTALL_WINDOWS.md')
     & $iscc.Path (Join-Path $stage 'nhevio.iss')
     if ($LASTEXITCODE -ne 0) { throw "ISCC thất bại ($LASTEXITCODE)." }
     $setup = Get-Item -LiteralPath "$stage/output/Nhevio-Windows-x64-Setup.exe"
@@ -83,7 +79,7 @@ try {
     } | ConvertTo-Json | Set-Content -LiteralPath "$out/build.json" -Encoding utf8
     Write-Host "Đã tạo $dest ($($setup.Length) byte)"
     Write-Host "SHA-256 $hash"
-    Write-Host "Kiểm thử trong Windows Sandbox theo docs/lite/INSTALL_WINDOWS.md."
+    Write-Host "Kiểm thử trên Windows với tài khoản tạm theo docs/lite/INSTALL_WINDOWS.md."
 } finally {
     Remove-Item -LiteralPath $stage -Recurse -Force
 }

@@ -157,6 +157,12 @@ begin
     Result := 'Chọn vị trí khác ngoài thư mục hồ sơ Nhevio.'
   else if (Previous = '') and Occupied(Root) then
     Result := 'Chọn thư mục trống để tránh ghi đè bản Portable hoặc dữ liệu cũ.'
+  else if ((Previous = '') and FileExists(ExpandConstant('{userprograms}\Nhevio.lnk'))) or
+          (WizardIsTaskSelected('desktopicon') and (not WasSelected('desktopicon')) and
+           FileExists(ExpandConstant('{userdesktop}\Nhevio.lnk'))) or
+          (WizardIsTaskSelected('startup') and (not WasSelected('startup')) and
+           FileExists(ExpandConstant('{userstartup}\Nhevio.lnk'))) then
+    Result := 'Đã có lối tắt Nhevio khác. Hãy đổi tên lối tắt đó trước khi cài đặt.'
   else if (Previous <> '') and (CompareText(Previous, Root) <> 0) then
     Result := 'Để đổi vị trí, hãy gỡ bản cài cũ trước. Dữ liệu sẽ được giữ lại.'
   else if StrToVersion(GetPreviousData('Version', '0.0.0.0'), Installed) and

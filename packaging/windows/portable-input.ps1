@@ -18,6 +18,7 @@ function Expand-VerifiedPortable([string] $Zip, [string] $Target, [hashtable] $R
     )
     $crt = '^App/(msvcp140(_[A-Za-z0-9_]+)?|vcruntime140(_1)?|concrt140|vcomp140|vccorlib140)\.dll\z'
     # Hash and read a single open handle. Never accept a checksum supplied by the ZIP as its trust anchor.
+    $archive = $null
     $stream = [IO.File]::OpenRead((Resolve-Path -LiteralPath $Zip).Path)
     try {
         if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ine $Release.ZipHash) {
@@ -72,6 +73,7 @@ function Expand-VerifiedPortable([string] $Zip, [string] $Target, [hashtable] $R
     }
     $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($exe))
     try {
+        if ($reader.ReadUInt16() -ne 0x5a4d) { throw 'Cần MZ header.' }
         $reader.BaseStream.Position = 0x3c
         $offset = $reader.ReadUInt32()
         $reader.BaseStream.Position = $offset
@@ -85,4 +87,12 @@ function Expand-VerifiedPortable([string] $Zip, [string] $Target, [hashtable] $R
     if ($cmd -cne ('@echo off' + "`n" + 'start "" /d "%~dp0." "%~dp0App\Nhevio.exe" --gui')) {
         throw 'Launcher đã thay đổi. Cần đối chiếu lại shortcut.'
     }
+}
+
+function New-InstalledManifest([string] $Payload, [string] $Guide) {
+    Copy-Item -LiteralPath $Guide -Destination "$Payload/HUONG_DAN.md"
+    # The installed manifest omits the portable launcher and includes the installed-mode guide.
+    $installed = @(Get-Content -LiteralPath "$Payload/SHA256SUMS.txt" | Where-Object { $_ -cmatch '  App/' })
+    $installed += (Get-FileHash -LiteralPath "$Payload/HUONG_DAN.md").Hash.ToLowerInvariant() + '  HUONG_DAN.md'
+    Set-Content -LiteralPath "$Payload/SHA256SUMS.txt" -Value $installed -Encoding ascii
 }
