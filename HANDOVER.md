@@ -157,3 +157,10 @@ Bản `e647d46` xuất `ZaloLite-Windows-x64-TestKit.zip` (32.606.163 byte), g�
 - RC.6 tại `075f23d0ddc7751640438cc5c652862aaf799916` đã qua Windows CI với 393 test Lite và 9 test TestKit. Hai helper được khai báo ignored và được fixture tree gọi riêng. CI cũng xác minh H.264 software, checksum, đường dẫn Unicode và hai chặng hủy trong TestKit. [Windows CI](https://github.com/huykhue-maker/ctdozlite/actions/runs/48833757346)
 - Daily ZIP có 26.111.072 byte, SHA-256 `940384379a74d0abfeaf904330c7ce2d259a4c32da9132f214570cb9375008ec`. [Nhevio-Windows-x64-Portable.zip](https://github.com/huykhue-maker/ctdozlite/actions/runs/48833757346/artifacts/16551467134)
 - Developer TestKit ZIP có 32.952.760 byte, SHA-256 `d2cebc83c4b1eb24d93df1c297a633e0f5a7c59ef944c8936f20e59fb57294e4`. Hai artifact RC.6 này lưu tới 18/12/2026 (UTC). [Nhevio-Windows-x64-Developer-TestKit.zip](https://github.com/huykhue-maker/ctdozlite/actions/runs/48833757346/artifacts/16551661516)
+
+### RC.7 — Phân loại thoát và khôi phục ghi nhật ký
+
+- RC.6 đã có hai ZIP Windows xanh ở mục trước. Cloud thử tải artifact trực tiếp gặp HTTP 403. Digest của GitHub khớp SHA-256 do Windows runner tính sau khi xác minh manifest và giải nén.
+- RC.7 phân biệt panic đã quan sát ở worker, lỗi trả về của GUI và panic thoát khỏi GUI. Sau lỗi flush, logger bỏ phần buffer còn lại và kiểm tra đuôi tệp sau khi mở lại. Regression dùng dữ liệu giả và `/dev/full` trên Linux để kiểm tra mã ENOSPC mà không lấp đầy ổ đĩa. [Schema](RUNTIME_LOG_SPEC.md)
+- Workflow Windows xác minh opt-out bằng sáu tiến trình test riêng, mỗi tiến trình xử lý 2.048 lượt cập nhật và 64 span giả. Số đo của fixture không có renderer hoặc đăng nhập. [Windows workflow](.github/workflows/windows-lite.yml)
+- Fixture Linux bật log phát hiện median chờ `finish` là 10,09 ms do sleep mỗi 10 ms. Đổi sang tín hiệu hoàn tất giảm median xuống 1,41 ms trong fixture, vẫn có giới hạn 500 ms khi I/O kẹt. [Số đo](PERFORMANCE_BASELINE.md)

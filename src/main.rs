@@ -462,26 +462,28 @@ fn main() -> Result<()> {
         let app_session = s;
         // Borrowed, not moved: the guard (and its lock) must outlive the creator closure.
         let show_target = instance_guard.as_mut();
-        let res = eframe::run_native(
-            zalo_rust::branding::NAME,
-            native_options,
-            Box::new(move |cc| {
-                if let Some(guard) = show_target {
-                    let ctx = cc.egui_ctx.clone();
-                    guard.spawn_show_listener(move || single_instance::show_window(&ctx));
-                }
-                #[cfg(windows)]
-                if testkit_control {
-                    gui::listen_for_testkit_control(cc.egui_ctx.clone());
-                }
-                Ok(Box::new(gui::ZaloGuiApp::new(
-                    cc,
-                    app_session,
-                    dev_mode,
-                    Vec::new(),
-                )))
-            }),
-        )
+        let res = zalo_rust::lifecycle_diagnostics::observe_gui_unwind(|| {
+            eframe::run_native(
+                zalo_rust::branding::NAME,
+                native_options,
+                Box::new(move |cc| {
+                    if let Some(guard) = show_target {
+                        let ctx = cc.egui_ctx.clone();
+                        guard.spawn_show_listener(move || single_instance::show_window(&ctx));
+                    }
+                    #[cfg(windows)]
+                    if testkit_control {
+                        gui::listen_for_testkit_control(cc.egui_ctx.clone());
+                    }
+                    Ok(Box::new(gui::ZaloGuiApp::new(
+                        cc,
+                        app_session,
+                        dev_mode,
+                        Vec::new(),
+                    )))
+                }),
+            )
+        })
         .map_err(|e| anyhow::anyhow!("Không thể khởi chạy GUI: {e}"));
         if let Some(e) = res.as_ref().err().filter(|_| cfg!(feature = "full")) {
             use std::io::Write;

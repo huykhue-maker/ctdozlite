@@ -121,6 +121,17 @@ jobs:
             throw 'One or more Windows verification commands failed. See steps.tsv.'
           }
 
+          $runtimeAb = Invoke-Logged runtime-log-ab cargo @('test', '--locked', '--target', $env:MSVC_TARGET,
+            '--no-default-features', '--features', 'lite', '--lib', 'lifecycle_diagnostics::tests::runtime_log_headless_ab',
+            '--', '--exact', '--ignored', '--nocapture')
+          if ($runtimeAb -ne 0) { throw 'Runtime Log A/B fixture failed' }
+          $readings = @(Select-String -Path baseline-logs/runtime-log-ab.txt -Pattern '^NHEVIO_RUNTIME_AB ')
+          if ($readings.Count -ne 6) { throw 'Expected six Runtime Log fixture readings' }
+          foreach ($reading in $readings) {
+            $value = $reading.Line.Substring('NHEVIO_RUNTIME_AB '.Length)
+            Write-Output "::notice title=Runtime Log synthetic A/B::$value"
+          }
+
       - name: Inspect PE and package Windows portable
         id: package
         if: steps.compile.outputs.built == 'true'

@@ -69,7 +69,7 @@ fn recovery_ignores_torn_row_and_separates_builds() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join(PATH);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, b"{\"event\":\"STARTUP_BEGIN\",\"session_id\":\"ffffffffffffffff\",\"build_commit\":\"old\"}\n{\"event\":\"SHUTDOWN_COMPLETE\"}").unwrap();
+    std::fs::write(&path, b"{\"event\":\"STARTUP_BEGIN\",\"session_id\":\"ffffffffffffffff\",\"build_commit\":\"old\"}\n{\"hardware\":null}\n{\"event\":\"SHUTDOWN_COMPLETE\"}").unwrap();
     let mut log = LogFile::new(directory.path(), LIMIT);
     assert!(log.take_previous_unclean(2).unwrap());
     assert!(!log.take_previous_unclean(2).unwrap());
@@ -82,7 +82,7 @@ fn recovery_ignores_torn_row_and_separates_builds() {
         .append(true)
         .open(&path)
         .unwrap()
-        .write_all(b"{torn")
+        .write_all(b"{\"hardware\":null}\n{torn")
         .unwrap();
     assert!(
         !LogFile::new(directory.path(), LIMIT)
@@ -181,4 +181,55 @@ fn concurrent_producers_are_bounded_and_graceful_shutdown_drains() {
         rows.iter()
             .any(|r| r["data"]["dropped_records"].as_u64().unwrap_or(0) > 0)
     );
+}
+
+#[test]
+fn gui_error_and_escaping_panic_have_distinct_terminal_records() {
+    use zalo_rust::lifecycle_diagnostics::{finish, observe_gui_unwind, record, start};
+
+    const CHILD: &str = "NHEVIO_DIAGNOSTICS_GUI_EXIT_FIXTURE";
+    const FAKE_PAYLOAD: &str = "synthetic-private-panic-payload";
+    if let Ok(mode) = std::env::var(CHILD) {
+        let profile = std::env::current_dir().unwrap();
+        start(&profile);
+        std::panic::set_hook(Box::new(|_| record(Event::PanicObserved)));
+        let result = std::panic::catch_unwind(|| {
+            observe_gui_unwind(|| {
+                if mode == "panic" {
+                    std::panic::panic_any(FAKE_PAYLOAD);
+                }
+                let worker = std::thread::spawn(|| std::panic::panic_any(FAKE_PAYLOAD));
+                assert!(worker.join().is_err());
+                Err::<(), _>(FAKE_PAYLOAD)
+            })
+        });
+        match result {
+            Ok(gui_result) => finish(gui_result.is_ok()),
+            Err(payload) => assert_eq!(payload.downcast_ref::<&str>(), Some(&FAKE_PAYLOAD)),
+        }
+        return;
+    }
+
+    for (mode, terminal) in [("error", "GUI_EXIT_ERROR"), ("panic", "CRASH_DETECTED")] {
+        let directory = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "gui_error_and_escaping_panic_have_distinct_terminal_records",
+            ])
+            .current_dir(directory.path())
+            .env(CHILD, mode)
+            .env_remove("NHEVIO_RUNTIME_LOG")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let body = std::fs::read_to_string(directory.path().join(PATH)).unwrap();
+        assert_eq!(records(&body).last().unwrap()["event"], terminal);
+        assert!(!body.contains(FAKE_PAYLOAD));
+        assert!(
+            !LogFile::new(directory.path(), LIMIT)
+                .take_previous_unclean(0)
+                .unwrap()
+        );
+    }
 }

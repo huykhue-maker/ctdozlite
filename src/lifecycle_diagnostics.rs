@@ -59,6 +59,7 @@ pub enum Event {
     ShutdownBegin,
     SettingsQueueDrained,
     ShutdownComplete,
+    GuiExitError,
     AbnormalTermination,
     CrashDetected,
     PanicObserved,
@@ -77,6 +78,7 @@ impl Event {
             Self::StartupBegin
                 | Self::ShutdownBegin
                 | Self::ShutdownComplete
+                | Self::GuiExitError
                 | Self::CrashDetected
                 | Self::PanicObserved
                 | Self::LoginFailed
@@ -199,8 +201,7 @@ struct Runtime {
     wake: Condvar,
     dropping: AtomicU64,
     shutdown: AtomicBool,
-    clean: AtomicBool,
-    crashed: AtomicBool,
+    terminal: OnceLock<Event>,
     stopped: AtomicBool,
     idle: AtomicBool,
     profile: AtomicU64,
@@ -242,8 +243,7 @@ pub fn start(profile: &Path) {
             stopped: AtomicBool::new(false),
             idle: AtomicBool::new(false),
             profile: AtomicU64::new(0),
-            clean: AtomicBool::new(false),
-            crashed: AtomicBool::new(false),
+            terminal: OnceLock::new(),
         })
         .is_err()
     {
@@ -258,27 +258,29 @@ pub fn start(profile: &Path) {
         * 1024;
     record(Event::StartupBegin);
     let file = LogFile::new(profile, limit);
-    let _ = std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("nhevio-runtime-log".into())
         .spawn(move || {
             let Some(rt) = RUNTIME.get() else { return };
             writer(rt, file);
+            let _queue = rt.queue.lock();
             rt.stopped.store(true, Relaxed);
+            rt.wake.notify_all();
         });
+    if spawned.is_err() {
+        if let Some(rt) = RUNTIME.get() {
+            rt.stopped.store(true, Relaxed);
+        }
+    }
 }
 
 /// Returns whether diagnostics are active for this process.
 pub fn enabled() -> bool {
-    RUNTIME.get().is_some()
+    RUNTIME.get().is_some_and(|rt| !rt.stopped.load(Relaxed))
 }
 
 /// Enqueues an allowlisted event without waiting on file I/O.
 pub fn record(event: Event) {
-    if event == Event::PanicObserved {
-        if let Some(rt) = RUNTIME.get() {
-            rt.crashed.store(true, Relaxed);
-        }
-    }
     enqueue(event, None);
 }
 
@@ -339,20 +341,42 @@ pub fn set_profile(profile: crate::performance::Profile) {
 
 /// Stops logging after the event loop has returned. Waiting is bounded even if storage stalls.
 pub fn finish(clean: bool) {
+    finish_with(if clean {
+        Event::ShutdownComplete
+    } else {
+        Event::GuiExitError
+    });
+}
+
+/// Records a panic escaping the GUI boundary before propagating its original payload.
+pub fn observe_gui_unwind<T>(run_gui: impl FnOnce() -> T) -> T {
+    if !enabled() {
+        return run_gui();
+    }
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run_gui)) {
+        Ok(result) => result,
+        Err(payload) => {
+            finish_with(Event::CrashDetected);
+            std::panic::resume_unwind(payload);
+        }
+    }
+}
+
+fn finish_with(event: Event) {
     let Some(rt) = RUNTIME.get() else { return };
-    rt.clean.store(clean, Relaxed);
+    if rt.terminal.set(event).is_err() {
+        return;
+    }
+    let Ok(queue) = rt.queue.lock() else { return };
     rt.shutdown
         .store(true, std::sync::atomic::Ordering::Release);
-    // Try acquiring the condition lock briefly to avoid a missed notification.
-    if let Ok(guard) = rt.queue.try_lock() {
-        drop(guard);
-    }
-    rt.wake.notify_one();
-    let until = Instant::now() + Duration::from_millis(500);
-    while !rt.stopped.load(Relaxed) && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(10));
-        rt.wake.notify_one();
-    }
+    rt.wake.notify_all();
+    // The writer releases the queue lock before file I/O and signals again after flushing.
+    let _completion = rt
+        .wake
+        .wait_timeout_while(queue, Duration::from_millis(500), |_| {
+            !rt.stopped.load(Relaxed)
+        });
 }
 
 struct Aggregate {
@@ -595,12 +619,8 @@ fn writer(rt: &Runtime, mut file: LogFile) {
         }
         if stopping {
             // This is the final row so the next launch can classify the previous session from the tail.
-            if rt.clean.load(Relaxed) {
-                file.write(rt.session, Event::ShutdownComplete, Value::Null)
-                    .ok();
-            } else if rt.crashed.load(Relaxed) {
-                file.write(rt.session, Event::CrashDetected, Value::Null)
-                    .ok();
+            if let Some(event) = rt.terminal.get() {
+                file.write(rt.session, *event, Value::Null).ok();
             }
             let _ = file.close_batch();
             return;
@@ -644,9 +664,10 @@ impl LogFile {
             .is_some_and(|id| id != format!("{session:016x}"))
             && !matches!(
                 last["event"].as_str(),
-                Some("SHUTDOWN_COMPLETE" | "LOG_LIMIT_REACHED")
-            )
-            && last["event"].as_str() != Some("CRASH_DETECTED"))
+                Some(
+                    "SHUTDOWN_COMPLETE" | "GUI_EXIT_ERROR" | "CRASH_DETECTED" | "LOG_LIMIT_REACHED"
+                )
+            ))
     }
 
     fn tail(&self) -> io::Result<Option<Value>> {
@@ -663,7 +684,10 @@ impl LogFile {
         // A partial final line is ignored, including when it happens to contain valid JSON.
         let mut lines = data.split(|&b| b == b'\n').rev();
         lines.next();
-        Ok(lines.find_map(|line| serde_json::from_slice::<Value>(line).ok()))
+        Ok(lines.find_map(|line| {
+            let record = serde_json::from_slice::<Value>(line).ok()?;
+            (record["event"].is_string() && record["session_id"].is_string()).then_some(record)
+        }))
     }
 
     /// Appends one typed lifecycle event. Disk errors are returned to the writer, not the app.
@@ -692,9 +716,18 @@ impl LogFile {
                 (BufWriter::with_capacity(16 * 1024, file), len)
             }
         };
-        let len = self.append(&mut file, len, session, event, timestamp, fields, subsystem)?;
-        self.batch = Some((file, len));
-        Ok(())
+        match self.append(&mut file, len, session, event, timestamp, fields, subsystem) {
+            Ok(len) => {
+                self.batch = Some((file, len));
+                Ok(())
+            }
+            Err(error) => {
+                // After partial I/O, the next batch must reopen and inspect the actual tail.
+                let _ = file.into_parts();
+                self.capped = false;
+                Err(error)
+            }
+        }
     }
 
     fn close_batch(&mut self) -> io::Result<()> {
@@ -703,6 +736,8 @@ impl LogFile {
         };
         let result = buffer.flush();
         if result.is_err() {
+            // Drop would otherwise attempt to write the remaining buffered bytes again.
+            let _ = buffer.into_parts();
             self.capped = false;
         }
         result
@@ -1083,4 +1118,105 @@ fn process_counters() -> Counters {
         }
     }
     counters
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn full_storage_discards_failed_batch_and_allows_next_event() {
+        let profile = tempfile::tempdir().unwrap();
+        let mut log = LogFile::new(profile.path(), 64 * 1024);
+        let mut batch = BufWriter::new(OpenOptions::new().write(true).open("/dev/full").unwrap());
+        batch.write_all(b"pending diagnostic record\n").unwrap();
+        log.batch = Some((batch, 26));
+        log.capped = true;
+
+        let error = log.close_batch().unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::ENOSPC));
+        assert!(log.batch.is_none());
+        assert!(!log.capped);
+
+        log.event(1, Event::Resume).unwrap();
+        let body = fs::read_to_string(&log.path).unwrap();
+        assert!(body.contains("\"event\":\"RESUME\""));
+        assert!(!body.contains("pending diagnostic record"));
+    }
+
+    #[test]
+    #[ignore = "synthetic A/B measurement, selected explicitly by Windows CI"]
+    fn runtime_log_headless_ab() {
+        const CHILD: &str = "NHEVIO_HEADLESS_AB_CHILD";
+        const UPDATES: u64 = 2_048;
+        const MARKER: &str = "NHEVIO_RUNTIME_AB ";
+        if std::env::var_os(CHILD).is_some() {
+            let profile = std::env::current_dir().unwrap();
+            let before = process_counters();
+            let start_clock = Instant::now();
+            start(&profile);
+            let startup_us = micros(start_clock.elapsed());
+            let active = enabled();
+            let workload_clock = Instant::now();
+            for iteration in 0..UPDATES {
+                gui_update(Duration::from_micros(250));
+                if iteration % 32 == 0 {
+                    Span::begin(Operation::HistorySnapshot, None).finish(true, Some(1));
+                }
+            }
+            let workload_us = micros(workload_clock.elapsed());
+            let finish_clock = Instant::now();
+            finish(true);
+            let shutdown_us = micros(finish_clock.elapsed());
+            let after = process_counters();
+            let difference = |end: Option<u64>, start: Option<u64>| {
+                end.zip(start)
+                    .map(|(end, start)| i128::from(end) - i128::from(start))
+            };
+            let log = profile.join("logs/NHEVIO_RUNTIME.md");
+            let log_bytes = fs::metadata(log).map_or(0, |meta| meta.len());
+            assert_eq!(active, log_bytes > 0);
+            println!(
+                "{MARKER}{}",
+                json!({
+                    "enabled":active, "fixture":"headless_runtime_logger_no_renderer",
+                    "counter_updates":UPDATES, "spans":UPDATES/32,
+                    "startup_us":startup_us,"producer_us":workload_us,"shutdown_us":shutdown_us,
+                    "process_cpu_100ns":difference(after.cpu_100ns,before.cpu_100ns),
+                    "private_bytes_delta":difference(after.private_bytes,before.private_bytes),
+                    "working_set_delta":difference(after.working_set_bytes,before.working_set_bytes),
+                    "private_working_set_delta":difference(after.private_working_set_bytes,before.private_working_set_bytes),
+                    "process_write_transfer_delta":difference(after.io_write_bytes,before.io_write_bytes),
+                    "runtime_log_bytes":log_bytes
+                })
+            );
+            return;
+        }
+        let binary = std::env::current_exe().unwrap();
+        for enabled in [false, true, true, false, false, true] {
+            let profile = tempfile::tempdir().unwrap();
+            let output = std::process::Command::new(&binary)
+                .args([
+                    "--exact",
+                    "lifecycle_diagnostics::tests::runtime_log_headless_ab",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .env("NHEVIO_RUNTIME_LOG", if enabled { "on" } else { "off" })
+                .current_dir(profile.path())
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let reading = stdout
+                .lines()
+                .find_map(|line| line.strip_prefix(MARKER))
+                .unwrap();
+            let values: Value = serde_json::from_str(reading).unwrap();
+            assert_eq!(values["enabled"], enabled);
+            println!("{MARKER}{reading}");
+        }
+    }
 }

@@ -59,3 +59,7 @@ xvfb-run -a -s '-screen 0 1280x900x24' python3 scripts/benchmark-runtime-log-lin
 ```
 
 Lần thử song song với Full đã hết thời gian chờ cửa sổ Nhevio vì Cargo Full ghi đè `target/debug/ctdozlite`. Lượt trên giữ bản sao binary ngoài `target` và kiểm tra `--version` trước khi đo.
+
+## Thời gian flush Runtime Log RC.7
+
+Fixture logger trong tiến trình test riêng gửi 2.048 cập nhật bộ đếm và 64 span tổng hợp. Lượt Linux bật log có median thời gian chờ sau workload là 10,09 ms với vòng chờ cũ và 1,41 ms khi nhận tín hiệu từ writer. Mỗi cấu hình có ba mẫu, thời gian này chỉ đo lần gọi `finish`. Median thời gian gọi producer bật log lần lượt là 156 và 158 µs cho toàn bộ lượt. Số đo gồm lập lịch của tiến trình test và I/O của hệ thống runner. Các số đo này chưa đại diện cho GUI hoặc hiệu năng máy thật.

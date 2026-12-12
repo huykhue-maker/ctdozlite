@@ -1,5 +1,10 @@
 # Changelog
 
+## Nhevio 0.1.7-rc.7
+
+- Runtime Log phân loại riêng lỗi trả về của GUI và panic thoát khỏi luồng GUI.
+- Khi ghi log gặp việc lưu trữ đầy, writer bỏ batch lỗi và mở lại ở lần ghi sau. Khi thoát, ứng dụng chờ tín hiệu hoàn tất của writer với thời hạn 500 ms. Bộ nhận diện lần thoát trước chỉ đọc JSON của sự kiện có phiên.
+
 ## Nhevio 0.1.7-rc.6
 
 - Nhật ký runtime cục bộ bật mặc định, có build provenance, các mốc GUI, SQLite, mạng, Wasmtime và cleanup.
