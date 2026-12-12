@@ -1,5 +1,11 @@
 # Changelog
 
+## Nhevio 0.1.7-rc.9
+
+- Khi thoát, chặn tác vụ media mới, hủy tiến trình tạo ảnh thu nhỏ và chuyển mã đang chờ. Giới hạn thời gian dò phiên bản FFmpeg và thiết bị DirectShow.
+- SQLite tái sử dụng câu lệnh cập nhật khi nhận lại tin đã lưu. Giữ nguyên dữ liệu, schema và ranh giới giao dịch.
+- Runtime Log ghi thêm số luồng, vòng đời tiến trình media, hãng adapter màn hình chính, API đồ họa và tỷ lệ hiển thị ban đầu. Không ghi tên thiết bị, lệnh hoặc nội dung media.
+
 ## Nhevio 0.1.7-rc.8
 
 - Dừng nền khi xác thực bị từ chối hoặc máy chủ báo lỗi quyền. Dùng Retry-After cho cooldown và giữ cursor khi reconnect.

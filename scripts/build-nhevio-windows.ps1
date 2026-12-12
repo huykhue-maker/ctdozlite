@@ -111,7 +111,7 @@ try {
     Invoke-Logged 'lite-dependency-tree' $rustup ($cargo + @('tree') + $targetFlags + $lite + @('-e', 'normal,build'))
     $tree = Get-Content -LiteralPath (Join-Path $log 'lite-dependency-tree.txt') -Raw
     if ($tree -match '\b(rhai|ratatui|crossterm|calamine|hayro|resvg|pdf-extract|zip) v[0-9]' -or
-        $tree -notmatch '\bwasmtime v50\.0\.4\b') { throw 'Đồ thị dependency Lite khác yêu cầu của RC.8.' }
+        $tree -notmatch '\bwasmtime v50\.0\.4\b') { throw 'Đồ thị dependency Lite khác yêu cầu của bản Windows x64.' }
 
     Invoke-Logged 'lite-release' $rustup ($cargo + @('build', '--release', '--bin', 'ctdozlite') + $compileFlags + $lite)
     Invoke-Logged 'lite-tests' $rustup ($cargo + @('test', '--no-fail-fast') + $compileFlags + $lite)
