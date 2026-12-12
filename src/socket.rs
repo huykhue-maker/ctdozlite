@@ -33,7 +33,7 @@ use tokio_tungstenite::tungstenite::http::header::{COOKIE, ORIGIN, USER_AGENT};
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::session::Session;
+use crate::session::{BackgroundAccess, BackgroundDeferred, Session, SessionStatus};
 
 // -- command codes (`A={AUTHEN:1,PING:2,...,CTRL_*}` in the bundle) -------------
 
@@ -64,27 +64,48 @@ pub const CMD_SYNC_REQUEST: u16 = 590;
 pub const CMD_SYNC_ACK_DELETE: u16 = 591;
 pub const CMD_SYNC_MOBILE_WAKE_UP: u16 = 592;
 
-static WS_OUTBOUND_TX: std::sync::Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>> =
-    std::sync::Mutex::new(None);
+#[derive(Default)]
+struct ActiveOutbound {
+    generation: u64,
+    sender: Option<mpsc::Sender<Vec<u8>>>,
+}
+
+static WS_OUTBOUND: std::sync::Mutex<ActiveOutbound> =
+    std::sync::Mutex::new(ActiveOutbound { generation: 0, sender: None });
 static WS_ACTIVE_AUTHED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// True while the active account's `zpw_ws` WebSocket is connected and authenticated.
+/// True while the active account's socket is connected and authenticated.
 pub fn is_connected() -> bool {
     WS_ACTIVE_AUTHED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-struct ActiveConnGuard(Option<mpsc::UnboundedSender<Vec<u8>>>);
+/// Pending outbound frames on the active socket, sampled without waiting on its lock.
+pub(crate) fn outbound_queue_depth() -> Option<usize> {
+    let slot = WS_OUTBOUND.try_lock().ok()?;
+    let sender = slot.sender.as_ref()?;
+    Some(sender.max_capacity().saturating_sub(sender.capacity()))
+}
+
+fn clear_active_outbound(slot: &mut ActiveOutbound) {
+    slot.sender = None;
+    if WS_ACTIVE_AUTHED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::NetworkDisconnected);
+    }
+}
+
+struct ActiveConnGuard {
+    generation: u64,
+    sender: mpsc::Sender<Vec<u8>>,
+}
 
 impl ActiveConnGuard {
-    fn set_authenticated(&self) {
-        if let Some(owner) = &self.0 {
-            if let Ok(slot) = WS_OUTBOUND_TX.lock() {
-                if slot.as_ref().is_some_and(|tx| tx.same_channel(owner)) {
-                    if !WS_ACTIVE_AUTHED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                        crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::NetworkReconnected);
-                    }
-                }
+    fn publish(&self) {
+        if let Ok(mut slot) = WS_OUTBOUND.lock() {
+            if slot.generation == self.generation {
+                slot.sender = Some(self.sender.clone());
+                WS_ACTIVE_AUTHED.store(true, std::sync::atomic::Ordering::Relaxed);
+                crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::NetworkReconnected);
             }
         }
     }
@@ -92,25 +113,22 @@ impl ActiveConnGuard {
 
 impl Drop for ActiveConnGuard {
     fn drop(&mut self) {
-        if let Some(owner) = &self.0 {
-            if let Ok(mut slot) = WS_OUTBOUND_TX.lock() {
-                if slot.as_ref().is_some_and(|tx| tx.same_channel(owner)) {
-                    *slot = None;
-                    if WS_ACTIVE_AUTHED.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                        crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::NetworkDisconnected);
-                    }
-                }
+        if let Ok(mut slot) = WS_OUTBOUND.lock() {
+            if slot.sender.as_ref().is_some_and(|tx| tx.same_channel(&self.sender)) {
+                clear_active_outbound(&mut slot);
             }
         }
     }
 }
 
-/// Send a raw encoded frame over the active `zpw_ws` WebSocket if connected.
+/// Queues a frame only for the authenticated active socket, returning false when full.
 pub fn send_ws_frame(cmd: u16, sub_cmd: u8, version: u8, data: Option<&Value>) -> bool {
-    let frame = encode_frame(cmd, sub_cmd, version, data);
-    if let Ok(guard) = WS_OUTBOUND_TX.lock() {
-        if let Some(ref tx) = *guard {
-            return tx.send(frame).is_ok();
+    if let Ok(guard) = WS_OUTBOUND.lock() {
+        if let Some(ref tx) = guard.sender {
+            if let Ok(permit) = tx.try_reserve() {
+                permit.send(encode_frame(cmd, sub_cmd, version, data));
+                return true;
+            }
         }
     }
     false
@@ -166,6 +184,8 @@ const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
 const PING_SECS: u64 = 15;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 const AUTH_TIMEOUT: Duration = Duration::from_secs(20);
+const WS_INBOUND_TIMEOUT: Duration = Duration::from_secs(PING_SECS * 4);
+const MAX_ACTIVE_OUTBOUND: usize = 32;
 static RESUME: std::sync::LazyLock<tokio::sync::watch::Sender<()>> =
     std::sync::LazyLock::new(|| tokio::sync::watch::channel(()).0);
 
@@ -365,24 +385,31 @@ impl WsEvent {
     }
 }
 
+fn allowed_socket_endpoint(raw: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(raw) else { return false };
+    if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+        return false;
+    }
+    let Some(host) = url.host_str() else { return false };
+    #[cfg(test)]
+    if url.scheme() == "ws" && host == "127.0.0.1" {
+        return true;
+    }
+    url.scheme() == "wss" && (host == "zalo.me" || host.ends_with(".zalo.me")
+        || host == "zaloapp.com" || host.ends_with(".zaloapp.com"))
+}
+
 fn build_url(sess: &Session, endpoint_idx: usize) -> String {
     let endpoints = &sess.domains.ws;
-    let base = std::env::var("ZCALL_WS")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            if endpoints.is_empty() {
-                None
-            } else {
-                Some(endpoints[endpoint_idx % endpoints.len()].clone())
-            }
-        })
-        .unwrap_or_else(|| "wss://ws1-msg.chat.zalo.me".to_string());
+    let base = endpoint_idx.checked_rem(endpoints.len())
+        .and_then(|index| endpoints.get(index))
+        .filter(|url| allowed_socket_endpoint(url))
+        .map_or("wss://ws1-msg.chat.zalo.me", String::as_str);
     // The server's `zlpws` front end answers `501 Not Implemented` to a request line with an
     // empty path (`GET ?zpw_ver=...`), so always send an explicit `/`.
     let (host, query) = match base.split_once('?') {
         Some((h, q)) => (h, Some(q)),
-        None => (base.as_str(), None),
+        None => (base, None),
     };
     // Authority-only URLs (`wss://host`) need an explicit `/` before the query string.
     let after_scheme = host.split_once("://").map(|(_, rest)| rest).unwrap_or(host);
@@ -402,7 +429,7 @@ fn build_url(sess: &Session, endpoint_idx: usize) -> String {
 ///
 /// The auth payload lists the exact shard-local queue names (`603_1`, `610_1`, …); pulling a
 /// queue the worker does not own (e.g. `604_0`) closes the socket with `3002 NOT_FOUND_WORKER`,
-/// so only server-listed queues are used unless `ZCALL_WS_FORCE_VOIP=1` asks for `604_0`.
+/// so only server-listed queues are used.
 fn queues_from_auth(auth: &Value) -> Vec<(u16, u8)> {
     let mut out: Vec<(u16, u8)> = Vec::new();
     for key in ["ctrl_qCmds", "qCmds"] {
@@ -418,11 +445,6 @@ fn queues_from_auth(auth: &Value) -> Vec<(u16, u8)> {
                 }
             }
         }
-    }
-    if std::env::var("ZCALL_WS_FORCE_VOIP").ok().as_deref() == Some("1")
-        && !out.iter().any(|(c, _)| *c == CMD_CTRL_PULL_VOIP)
-    {
-        out.push((CMD_CTRL_PULL_VOIP, 0));
     }
     out
 }
@@ -510,9 +532,14 @@ fn pull_next_frame(
 
 /// Connect, authenticate, pull the control/voip queues, then stream events.
 ///
-/// Reconnects forever with capped backoff. Dropping the returned receiver stops the task.
+/// Retries transient failures with capped backoff and observes session access decisions.
 pub fn spawn(sess: Session) -> mpsc::UnboundedReceiver<WsEvent> {
-    spawn_with_role(sess, SocketRole::Active)
+    let Ok(mut slot) = WS_OUTBOUND.lock() else { return mpsc::unbounded_channel().1 };
+    slot.generation = slot.generation.wrapping_add(1);
+    let generation = slot.generation;
+    clear_active_outbound(&mut slot);
+    drop(slot);
+    spawn_with_role(sess, SocketRole::Active(generation))
 }
 
 /// Like [`spawn`], for an account that is signed in but not shown in the UI.
@@ -526,13 +553,14 @@ pub fn spawn_passive(sess: Session) -> mpsc::UnboundedReceiver<WsEvent> {
 /// Whether a socket carries the UI's outbound frames or only listens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SocketRole {
-    Active,
+    Active(u64),
     Passive,
 }
 
 fn spawn_with_role(sess: Session, role: SocketRole) -> mpsc::UnboundedReceiver<WsEvent> {
     let (tx, rx) = mpsc::unbounded_channel();
     let mut resume = RESUME.subscribe();
+    let mut background = sess.background.subscribe();
     tokio::spawn(async move {
         let mut backoff = 2u64;
         let mut endpoint_idx = 0usize;
@@ -540,26 +568,52 @@ fn spawn_with_role(sess: Session, role: SocketRole) -> mpsc::UnboundedReceiver<W
         let mut queue_cursors: std::collections::HashMap<(u16, u8), Value> =
             std::collections::HashMap::new();
         loop {
+            let access = *background.borrow_and_update();
+            if sess.is_expired_marked() || access.stopped() {
+                // Retain the receiver until dropped. An empty channel would make callers
+                // replace this task with another one using the same refused credentials.
+                tx.closed().await;
+                break;
+            }
+            let remaining = access.remaining();
+            if !remaining.is_zero() {
+                tokio::select! {
+                    _ = tx.closed() => break,
+                    _ = background.changed() => {}
+                    _ = tokio::time::sleep(remaining.min(Duration::from_secs(3600))) => {}
+                }
+                continue;
+            }
+            let mut authenticated_at = None;
             tokio::select! {
+                biased;
                 _ = tx.closed() => break,
+                _ = background.changed() => continue,
                 _ = resume.changed() => {
                     backoff = 2;
                     continue;
                 }
-                result = run_once(&sess, &tx, endpoint_idx, role, &mut queue_cursors) => {
+                result = run_once(&sess, &tx, endpoint_idx, role, &mut queue_cursors, &mut authenticated_at) => {
                     match result {
                         Ok(reason) => trace(format_args!("closed: {reason}")),
-                        Err(_) => trace("transport error"),
+                        Err(_) => trace("transport ended"),
                     }
                 }
             }
-            if role == SocketRole::Active {
+            if !sess.background_allowed() {
+                continue;
+            }
+            if authenticated_at.is_some_and(|stamp: tokio::time::Instant| stamp.elapsed() >= WS_INBOUND_TIMEOUT) {
+                backoff = 2;
+            }
+            if matches!(role, SocketRole::Active(_)) {
                 crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::ReconnectScheduled);
             }
-            // `3002 NOT_FOUND_WORKER` means this shard does not host the session; rotate.
             endpoint_idx = endpoint_idx.wrapping_add(1);
             tokio::select! {
+                biased;
                 _ = tx.closed() => break,
+                _ = background.changed() => continue,
                 _ = resume.changed() => {
                     backoff = 2;
                     continue;
@@ -572,12 +626,21 @@ fn spawn_with_role(sess: Session, role: SocketRole) -> mpsc::UnboundedReceiver<W
     rx
 }
 
+async fn send_with_deadline(
+    ws: &mut (impl futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin),
+    message: Message,
+) -> Result<()> {
+    tokio::time::timeout(HANDSHAKE_TIMEOUT, ws.send(message)).await??;
+    Ok(())
+}
+
 async fn run_once(
     sess: &Session,
     tx: &mpsc::UnboundedSender<WsEvent>,
     endpoint_idx: usize,
     role: SocketRole,
     queue_cursors: &mut std::collections::HashMap<(u16, u8), Value>,
+    authenticated_at: &mut Option<tokio::time::Instant>,
 ) -> Result<String> {
     let mut req = build_url(sess, endpoint_idx).into_client_request()?;
     {
@@ -596,63 +659,60 @@ async fn run_once(
     let (mut ws, resp) = match tokio::time::timeout(HANDSHAKE_TIMEOUT, connect_async(req)).await? {
         Ok(pair) => pair,
         Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => {
+            let retry_after = resp.headers().get("retry-after").and_then(|value| value.to_str().ok());
+            if let Some(access) = BackgroundAccess::from_http(resp.status().as_u16(), retry_after) {
+                sess.apply_background_access(access);
+                return Err(BackgroundDeferred.into());
+            }
             bail!("handshake status {}", resp.status());
         }
         Err(e) => return Err(e.into()),
     };
     trace(format_args!("handshake {}", resp.status()));
 
-    const MAX_PENDING_OUTBOUND: usize = 32;
     let mut cipher_key: Option<Vec<u8>> = None;
     let mut authed = false;
-    let mut pending_outbound: Vec<Vec<u8>> = Vec::new();
     let mut req_id = 0u64;
     let mut ping = tokio::time::interval(Duration::from_secs(PING_SECS));
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ping.tick().await; // consume the immediate first tick
 
-    // A passive socket keeps its sender private: `_out_tx` stays alive so `out_rx`
-    // simply never yields, and the global outbound slot keeps pointing at the active socket.
-    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Vec<u8>>();
-    let conn_guard = ActiveConnGuard((role == SocketRole::Active).then(|| out_tx.clone()));
-    if let Some(owner) = &conn_guard.0 {
-        if let Ok(mut slot) = WS_OUTBOUND_TX.lock() {
-            *slot = Some(owner.clone());
-            WS_ACTIVE_AUTHED.store(false, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
+    // Only an authenticated active socket publishes its bounded outbound sender.
+    let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(MAX_ACTIVE_OUTBOUND);
+    let conn_guard = match role {
+        SocketRole::Active(generation) => Some(ActiveConnGuard { generation, sender: out_tx.clone() }),
+        SocketRole::Passive => None,
+    };
     let _out_tx = out_tx;
     let auth_deadline = tokio::time::sleep(AUTH_TIMEOUT);
-    tokio::pin!(auth_deadline);
+    let inbound_deadline = tokio::time::sleep(WS_INBOUND_TIMEOUT);
+    tokio::pin!(auth_deadline, inbound_deadline);
     loop {
         tokio::select! {
             _ = &mut auth_deadline, if !authed => {
                 return Ok("authentication timed out".into());
             }
+            _ = &mut inbound_deadline, if authed => return Ok("inbound timed out".into()),
             _ = ping.tick() => {
                 if authed {
                     let body = json!({ "eventId": now_ms() });
                     let f = encode_frame(CMD_PING, SUB_KEEP_CONNECTION, 1, Some(&body));
-                    ws.send(Message::Binary(f.into())).await?;
+                    send_with_deadline(&mut ws, Message::Binary(f.into())).await?;
                     trace("-> ping");
                 }
             }
-            Some(frame) = out_rx.recv() => {
-                if authed {
-                    ws.send(Message::Binary(frame.into())).await?;
-                    trace("-> outbound ws frame");
-                } else if pending_outbound.len() < MAX_PENDING_OUTBOUND {
-                    pending_outbound.push(frame);
-                    trace("queued outbound ws frame until auth");
-                } else {
-                    trace("dropped outbound ws frame (pre-auth queue full)");
-                }
+            Some(frame) = out_rx.recv(), if authed => {
+                send_with_deadline(&mut ws, Message::Binary(frame.into())).await?;
+                trace("-> outbound ws frame");
             }
             incoming = ws.next() => {
                 let Some(incoming) = incoming else {
                     return Ok("eof".into());
                 };
                 let incoming = incoming?;
+                if authed {
+                    inbound_deadline.as_mut().reset(tokio::time::Instant::now() + WS_INBOUND_TIMEOUT);
+                }
                 let buf = match incoming {
                     Message::Binary(b) => b,
                     Message::Text(_) => {
@@ -660,8 +720,12 @@ async fn run_once(
                         continue;
                     }
                     Message::Ping(p) => {
-                        ws.send(Message::Pong(p)).await?;
+                        send_with_deadline(&mut ws, Message::Pong(p)).await?;
                         continue;
+                    }
+                    Message::Close(Some(close)) if close.code == tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Policy => {
+                        sess.apply_background_access(BackgroundAccess::AccessRefused);
+                        return Err(BackgroundDeferred.into());
                     }
                     Message::Close(_) => return Ok("peer closed".into()),
                     _ => continue,
@@ -690,27 +754,41 @@ async fn run_once(
                     let plain = decrypt_payload(cipher_key.as_deref(), encrypt, raw)?;
                     let auth: Value = serde_json::from_slice(&plain)?;
                     let code = auth.get("error_code").and_then(Value::as_i64);
-                    if code != Some(0) {
-                        return Err(anyhow!("authentication rejected (code {code:?})"));
+                    if let Some(code) = code.filter(|code| *code != 0) {
+                        let access = if SessionStatus::from_error_code(code) == SessionStatus::Expired {
+                            BackgroundAccess::AuthenticationRequired
+                        } else {
+                            BackgroundAccess::AccessRefused
+                        };
+                        sess.apply_background_access(access);
+                        return Err(BackgroundDeferred.into());
+                    }
+                    if code.is_none() {
+                        return Ok("missing authentication result".into());
+                    }
+                    if authed {
+                        continue;
                     }
                     authed = true;
-                    conn_guard.set_authenticated();
+                    let now = tokio::time::Instant::now();
+                    *authenticated_at = Some(now);
+                    inbound_deadline.as_mut().reset(now + WS_INBOUND_TIMEOUT);
+                    if let Some(guard) = &conn_guard { guard.publish(); }
                     let _ = tx.send(WsEvent { cmd, sub_cmd, version, payload: auth.clone() });
 
                     for (qcmd, qsub) in queues_from_auth(&auth) {
                         let id = format!("req_{req_id}");
                         req_id += 1;
                         let cursor = queue_cursors.get(&(qcmd, qsub));
-                        ws.send(Message::Binary(
+                        send_with_deadline(&mut ws, Message::Binary(
                             pull_frame_with_cursor(qcmd, qsub, &id, cursor).into(),
                         ))
                         .await?;
                         trace(format!("-> pull {qcmd}_{qsub} {id}"));
                     }
-                    for queued in pending_outbound.drain(..) {
-                        ws.send(Message::Binary(queued.into())).await?;
-                        trace("-> flushed queued outbound ws frame");
-                    }
+                    continue;
+                }
+                if !authed {
                     continue;
                 }
 
@@ -741,11 +819,9 @@ async fn run_once(
                             "lastId": "1",
                             "reqId": id,
                         });
-                        let _ = ws
-                            .send(Message::Binary(
-                                encode_frame(CMD_GET_MSG, 0, 1, Some(&get_req)).into(),
-                            ))
-                            .await;
+                        send_with_deadline(&mut ws, Message::Binary(
+                            encode_frame(CMD_GET_MSG, 0, 1, Some(&get_req)).into(),
+                        )).await?;
                         trace(format!("-> get_msg 570_0 {id}"));
                     }
                 }
@@ -762,11 +838,9 @@ async fn run_once(
                         .unwrap_or_else(|| json!([]));
                     let id = format!("req_{req_id}");
                     req_id += 1;
-                    let _ = ws
-                        .send(Message::Binary(
-                            pull_next_frame(cmd, sub_cmd, &id, last_id, pre_ids).into(),
-                        ))
-                        .await;
+                    send_with_deadline(&mut ws, Message::Binary(
+                        pull_next_frame(cmd, sub_cmd, &id, last_id, pre_ids).into(),
+                    )).await?;
                     trace(format!("-> pull next {qkey} {id}"));
                 }
                 if tx.send(WsEvent { cmd, sub_cmd, version, payload }).is_err() {
@@ -774,5 +848,101 @@ async fn run_once(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tokio::time::timeout;
+
+    const DEADLINE: Duration = Duration::from_secs(5);
+
+    fn local_session(listener: &TcpListener) -> Session {
+        let mut session = Session::new(false, false, false).unwrap();
+        session.domains.ws = vec![format!("ws://{}", listener.local_addr().unwrap())];
+        session
+    }
+
+    #[test]
+    fn allowed_hosts_require_tls_and_a_service_domain_boundary() {
+        assert!(allowed_socket_endpoint("wss://ws1-msg.chat.zalo.me/"));
+        assert!(allowed_socket_endpoint("wss://ws2.zaloapp.com/"));
+        for url in [
+            "ws://ws1-msg.chat.zalo.me/",
+            "wss://ws1-msg.chat.zalo.me.example.org/",
+            "wss://evilzalo.me/",
+            "wss://fake@zalo.me/",
+            "wss://zalo.me/#fragment",
+        ] {
+            assert!(!allowed_socket_endpoint(url), "{url}");
+        }
+    }
+
+    async fn expect_handshake_policy(status: &str, headers: &str) -> BackgroundAccess {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let session = local_session(&listener);
+        let mut policy = session.background.subscribe();
+        let receiver = spawn_passive(session);
+        let (mut stream, _) = timeout(DEADLINE, listener.accept()).await.unwrap().unwrap();
+        let mut request = [0; 4096];
+        assert!(stream.read(&mut request).await.unwrap() > 0);
+        stream
+            .write_all(format!("HTTP/1.1 {status}\r\n{headers}Content-Length: 0\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        timeout(DEADLINE, policy.changed()).await.unwrap().unwrap();
+        reconnect_after_resume();
+        assert!(timeout(Duration::from_millis(150), listener.accept()).await.is_err());
+        drop(receiver);
+        let value = *policy.borrow_and_update();
+        value
+    }
+
+    #[tokio::test]
+    async fn reconnect_uses_saved_cursor_and_respects_denial_and_cooldown() {
+        assert_eq!(expect_handshake_policy("401 Unauthorized", "").await, BackgroundAccess::AuthenticationRequired);
+        assert_eq!(expect_handshake_policy("403 Forbidden", "").await, BackgroundAccess::AccessRefused);
+        let pause = expect_handshake_policy("429 Too Many Requests", "Retry-After: 120\r\n").await;
+        assert!(pause.remaining() > Duration::from_secs(115));
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let session = local_session(&listener);
+        let mut policy = session.background.subscribe();
+        let mut events = spawn(session);
+        let (stream, _) = timeout(DEADLINE, listener.accept()).await.unwrap().unwrap();
+        let mut ws = timeout(DEADLINE, tokio_tungstenite::accept_async(stream)).await.unwrap().unwrap();
+        assert!(!send_ws_frame(CMD_SYNC_REQUEST, 0, 1, None));
+        let auth = json!({"data": json!({"error_code":0,"data":{"ctrl_qCmds":[{"cmd":603,"subCmd":1}]}}).to_string()});
+        let auth_frame = encode_frame(CMD_AUTHEN, 0, 1, Some(&auth));
+        for _ in 0..2 {
+            ws.send(Message::Binary(auth_frame.clone().into())).await.unwrap();
+        }
+        let first = timeout(DEADLINE, ws.next()).await.unwrap().unwrap().unwrap();
+        assert_eq!(decode_frame(&first.into_data()).unwrap().3["first"], true);
+        assert!(timeout(Duration::from_millis(100), ws.next()).await.is_err());
+        let cursor = json!({"data":{"lastActionId":"42"}});
+        ws.send(Message::Binary(encode_frame(CMD_CTRL_PULL_CTRL, 1, 1, Some(&cursor)).into())).await.unwrap();
+        assert_eq!(timeout(DEADLINE, events.recv()).await.unwrap().unwrap().cmd, CMD_AUTHEN);
+        assert_eq!(timeout(DEADLINE, events.recv()).await.unwrap().unwrap().cmd, CMD_CTRL_PULL_CTRL);
+
+        reconnect_after_resume();
+        let (stream, _) = timeout(DEADLINE, listener.accept()).await.unwrap().unwrap();
+        let mut ws = timeout(DEADLINE, tokio_tungstenite::accept_async(stream)).await.unwrap().unwrap();
+        ws.send(Message::Binary(auth_frame.into())).await.unwrap();
+        let next = timeout(DEADLINE, ws.next()).await.unwrap().unwrap().unwrap();
+        let body = decode_frame(&next.into_data()).unwrap().3;
+        assert_eq!(body["first"], false);
+        assert_eq!(body["lastId"], "42");
+
+        let refused = json!({"data": "{\"error_code\":600}"});
+        ws.send(Message::Binary(encode_frame(CMD_AUTHEN, 0, 1, Some(&refused)).into())).await.unwrap();
+        timeout(DEADLINE, policy.changed()).await.unwrap().unwrap();
+        assert_eq!(*policy.borrow(), BackgroundAccess::AuthenticationRequired);
+        reconnect_after_resume();
+        assert!(timeout(Duration::from_millis(150), listener.accept()).await.is_err());
+        assert!(!send_ws_frame(CMD_SYNC_REQUEST, 0, 1, None));
     }
 }

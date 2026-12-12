@@ -34,3 +34,7 @@ Hai mốc GUI có phạm vi riêng. `FIRST_WINDOW_VISIBLE` đánh dấu callback
 Writer dùng một luồng trong tiến trình, queue tối đa 256 records và tối đa khoảng 5 giây gom các record thường khi có việc. Critical có thể thay mục thường lúc queue đầy. Producer không đợi khóa hoặc ổ đĩa. Dropped counters là số bản ghi bị bỏ ở queue và không đếm lỗi ghi đĩa. Mẫu đầu, các điểm cách khoảng 60 giây hoạt động hoặc 300 giây idle và lần thoát tạo snapshot. Tệp dùng tối đa 8 KiB đuôi để nhận diện kết thúc. Không fsync mỗi dòng. Nếu tệp hay thư mục lỗi, writer tiếp tục vòng đời mà không chặn GUI.
 
 Header lấy dữ liệu kỹ thuật từ build và API hệ thống. Runtime records chỉ nhận enum, số và cờ. Không đưa thông tin chat, đăng nhập, tên hoặc đường dẫn riêng, clipboard, payload, raw error, dump, hoặc dữ liệu cuộc gọi. Không có truyền dữ liệu. [Ánh xạ mã nguồn](OBSERVABILITY_MAP.md)
+
+## Mạng nền từ RC.8
+
+`NETWORK_AUTHENTICATION_REFUSED`, `NETWORK_ACCESS_REFUSED` và `NETWORK_BACKOFF_REQUESTED` ghi quyết định cố định cho phiên nội bộ. Không ghi URL, header, mã người dùng, nội dung từ máy chủ hoặc credential. `ws_outbound_queued` là số chỗ dùng tức thời của kênh gửi socket active (tối đa 32). Trường này là `null` khi socket chưa được xác thực hoặc nguồn mẫu đang bận. Nó không đại diện hàng đợi GUI hay các hàng đợi nhận.

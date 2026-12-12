@@ -1,5 +1,11 @@
 # Changelog
 
+## Nhevio 0.1.7-rc.8
+
+- Dừng nền khi xác thực bị từ chối hoặc máy chủ báo lỗi quyền. Dùng Retry-After cho cooldown và giữ cursor khi reconnect.
+- Giới hạn hàng đợi gửi WebSocket, giữ một lần pull ban đầu sau xác thực và chặn phản hồi cũ khi đổi thế hệ phiên.
+- Thêm sự kiện quyết định retry và mẫu độ sâu hàng đợi gửi vào Runtime Log.
+
 ## Nhevio 0.1.7-rc.7
 
 - Runtime Log phân loại riêng lỗi trả về của GUI và panic thoát khỏi luồng GUI.

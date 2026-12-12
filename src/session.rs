@@ -611,6 +611,7 @@ pub struct Session {
     pub expired_at: Option<i64>,
     /// Optional outbound proxy URL (`http://`, `https://`, `socks5://`, `socks5h://`) for multi-account setups (#64).
     pub proxy_url: Option<String>,
+    pub(crate) background: tokio::sync::watch::Sender<BackgroundAccess>,
 }
 
 /// Normalize and validate a proxy URL string (`http://`, `https://`, `socks5://`, `socks5h://`, or `host:port`, #64).
@@ -778,6 +779,71 @@ impl SessionStatus {
     }
 }
 
+/// Scoped to one in-memory credential generation. Clones share this state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BackgroundAccess {
+    Open,
+    Pause { since: std::time::Instant, duration: std::time::Duration },
+    AuthenticationRequired,
+    AccessRefused,
+    Retired,
+}
+
+impl BackgroundAccess {
+    pub(crate) fn remaining(self) -> std::time::Duration {
+        match self {
+            Self::Pause { since, duration } => duration.saturating_sub(since.elapsed()),
+            _ => std::time::Duration::ZERO,
+        }
+    }
+
+    pub(crate) fn allows(self) -> bool {
+        matches!(self, Self::Open | Self::Pause { .. }) && self.remaining().is_zero()
+    }
+
+    pub(crate) fn stopped(self) -> bool {
+        matches!(self, Self::AuthenticationRequired | Self::AccessRefused | Self::Retired)
+    }
+
+    pub(crate) fn from_http(status: u16, retry_after: Option<&str>) -> Option<Self> {
+        use std::time::{Duration, Instant, SystemTime};
+        match status {
+            401 => Some(Self::AuthenticationRequired),
+            403 => Some(Self::AccessRefused),
+            429 | 503 => {
+                let delay = retry_after.and_then(|value| {
+                    let value = value.trim();
+                    if let Ok(seconds) = value.parse::<u64>() {
+                        return Some(Duration::from_secs(seconds));
+                    }
+                    let date = chrono::DateTime::parse_from_rfc2822(value).ok()?;
+                    Some(SystemTime::from(date).duration_since(SystemTime::now()).unwrap_or_default())
+                });
+                // Leave a cooldown even when a rate-limit response omits the header.
+                let duration = match (status, delay) {
+                    (429, duration) => duration.unwrap_or(Duration::from_secs(30)).max(Duration::from_secs(2)),
+                    (_, Some(duration)) => duration.max(Duration::from_secs(2)),
+                    _ => return None,
+                };
+                Some(Self::Pause { since: Instant::now(), duration })
+            }
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct BackgroundDeferred;
+
+impl std::fmt::Display for BackgroundDeferred {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Tác vụ mạng nền đang tạm dừng")
+    }
+}
+
+impl std::error::Error for BackgroundDeferred {}
+
+
 impl Session {
     pub fn new(verbose: bool, dump: bool, dump_raw: bool) -> Result<Self> {
         let jar = Arc::new(Jar::default());
@@ -801,7 +867,40 @@ impl Session {
             dump_raw,
             expired_at: None,
             proxy_url: env_proxy,
+            background: tokio::sync::watch::channel(BackgroundAccess::Open).0,
         })
+    }
+
+    pub(crate) fn background_allowed(&self) -> bool {
+        !self.is_expired_marked() && self.background.borrow().allows()
+    }
+
+    pub(crate) fn apply_background_access(&self, next: BackgroundAccess) {
+        let changed = self.background.send_if_modified(|state| {
+            if state.stopped() || (!next.stopped() && state.remaining() >= next.remaining()) {
+                return false;
+            }
+            *state = next;
+            true
+        });
+        if changed {
+            use crate::lifecycle_diagnostics::{Event, record};
+            match next {
+                BackgroundAccess::AuthenticationRequired => record(Event::NetworkAuthenticationRefused),
+                BackgroundAccess::AccessRefused => record(Event::NetworkAccessRefused),
+                BackgroundAccess::Pause { .. } => record(Event::NetworkBackoffRequested),
+                _ => {}
+            }
+        }
+    }
+
+    fn renew_background_access(&mut self) {
+        self.apply_background_access(BackgroundAccess::Retired);
+        self.background = tokio::sync::watch::channel(BackgroundAccess::Open).0;
+    }
+
+    pub(crate) fn same_background_session(&self, other: &Self) -> bool {
+        self.background.same_channel(&other.background)
     }
 
     /// Configure or clear the HTTP/HTTPS/SOCKS5 proxy for this session, rebuilding the underlying
@@ -956,6 +1055,9 @@ impl Session {
         if v.is_empty() {
             return;
         }
+        if self.zpw_sek.as_deref() != Some(v.as_str()) {
+            self.renew_background_access();
+        }
         self.seed_zpw_sek_cookies(&v);
         self.zpw_sek = Some(v.clone());
         if let Some(ref mut li) = self.login {
@@ -973,6 +1075,7 @@ impl Session {
     /// wrong — and it is only replaced once a fresh login succeeds.
     pub fn mark_expired(&mut self) {
         self.expired_at = Some(crate::login::unix_now());
+        self.apply_background_access(BackgroundAccess::AuthenticationRequired);
     }
 
     /// A fresh login succeeded: the marker must not leak into the new session.
@@ -1091,6 +1194,7 @@ impl Session {
 
     /// Clear all session credentials, tokens, keys, and cookies.
     pub fn logout(&mut self) {
+        self.renew_background_access();
         self.login = None;
         self.zpw_sek = None;
         self.secret_key = None;
@@ -1328,11 +1432,11 @@ impl Session {
     }
 
     pub async fn get(&self, url: &str) -> Result<Value> {
-        self.send(Method::GET, url, None).await
+        self.send(Method::GET, url, None, false).await
     }
 
     pub async fn post_form(&self, url: &str, body: String) -> Result<Value> {
-        self.send(Method::POST, url, Some(body)).await
+        self.send(Method::POST, url, Some(body), false).await
     }
 
     /// True only when an error is a transport failure or HTTP 404 (#27).
@@ -1488,7 +1592,23 @@ impl Session {
         Ok(v)
     }
 
-    async fn send(&self, m: Method, url: &str, body: Option<String>) -> Result<Value> {
+    pub(crate) async fn get_background(&self, url: &str) -> Result<Value> {
+        let mut background = self.background.subscribe();
+        if self.is_expired_marked() || !background.borrow().allows() {
+            return Err(BackgroundDeferred.into());
+        }
+        let result = tokio::select! {
+            biased;
+            _ = background.changed() => return Err(BackgroundDeferred.into()),
+            result = self.send(Method::GET, url, None, true) => result,
+        };
+        if result.as_ref().is_err_and(|err| SessionStatus::from_error(err) == SessionStatus::Expired) {
+            self.apply_background_access(BackgroundAccess::AuthenticationRequired);
+        }
+        result
+    }
+
+    async fn send(&self, m: Method, url: &str, body: Option<String>, background: bool) -> Result<Value> {
         let start = std::time::Instant::now();
         if is_url_blocked_by_privacy(url) {
             let method = m.as_str().to_string();
@@ -1569,6 +1689,13 @@ impl Session {
         };
 
         let status = resp.status();
+        if background {
+            let retry_after = resp.headers().get(reqwest::header::RETRY_AFTER).and_then(|value| value.to_str().ok());
+            if let Some(access) = BackgroundAccess::from_http(status.as_u16(), retry_after) {
+                self.apply_background_access(access);
+                return Err(BackgroundDeferred.into());
+            }
+        }
         let text = resp.text().await?;
         if self.verbose {
             eprintln!("← {status} {}", truncate(&text, 400));
@@ -1789,4 +1916,45 @@ pub fn truncate(s: &str, n: usize) -> String {
 /// Client-generated device id. Persisted only in memory for now — regenerate per run.
 fn random_imei() -> String {
     crate::call::official_imei()
+}
+
+#[cfg(test)]
+mod background_access_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn background_http_respects_retry_and_retired_credentials() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let mut session = Session::new(false, false, false).unwrap();
+        session.http = Client::builder().no_proxy().build().unwrap();
+        let previous = session.clone();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buffer = [0; 4096];
+            assert!(stream.read(&mut buffer).await.unwrap() > 0);
+            stream.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 90\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+            assert!(tokio::time::timeout(std::time::Duration::from_millis(150), listener.accept()).await.is_err());
+        });
+        assert!(session.get_background(&url).await.unwrap_err().is::<BackgroundDeferred>());
+        assert!(previous.background.borrow().remaining() > std::time::Duration::from_secs(85));
+        assert!(previous.get_background(&url).await.unwrap_err().is::<BackgroundDeferred>());
+        server.await.unwrap();
+        session.set_zpw_sek("synthetic-rotated-credential".into());
+        assert!(!previous.same_background_session(&session));
+        assert!(!previous.background_allowed());
+        assert!(session.background_allowed());
+    }
+
+    #[test]
+    fn server_date_and_default_retry_delays_are_respected() {
+        use std::time::Duration;
+        let date = (chrono::Utc::now() + chrono::Duration::seconds(300))
+            .format("%a, %d %b %Y %H:%M:%S GMT")
+            .to_string();
+        assert!(BackgroundAccess::from_http(503, Some(&date)).unwrap().remaining() > Duration::from_secs(295));
+        assert!(BackgroundAccess::from_http(429, None).unwrap().remaining() > Duration::from_secs(29));
+        assert!(BackgroundAccess::from_http(503, None).is_none());
+    }
 }

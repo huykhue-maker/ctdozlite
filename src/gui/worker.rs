@@ -2097,12 +2097,20 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                 // Message poll timer (HTTP `lp_chat` fallback). Match Zalo PC native behavior:
                 // when the real-time `zpw_ws` WebSocket is connected & authenticated, let WS
                 // carry live/offline pushes instead of hammering HTTP `lp_chat` every 1.2 s.
-                tokio::spawn(async {
+                let poll_session = session.clone();
+                tokio::spawn(async move {
                     let mut tick = tokio::time::interval(Duration::from_millis(1200));
                     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                     loop {
                         tick.tick().await;
                         if crate::socket::is_connected() {
+                            continue;
+                        }
+                        let can_poll = {
+                            let session = poll_session.lock().await;
+                            session.login.is_some() && session.background_allowed()
+                        };
+                        if !can_poll {
                             continue;
                         }
                         let known_threads =
@@ -2528,37 +2536,44 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         let mut ws_rx: Option<
                             tokio::sync::mpsc::UnboundedReceiver<crate::socket::WsEvent>,
                         > = None;
-                        let mut ws_sek = String::new();
-                        let mut ws_uin = String::new();
+                        let mut owner: Option<tokio::sync::watch::Sender<crate::session::BackgroundAccess>> = None;
+                        let mut reported_stop = false;
                         loop {
+                            let ws_gen = crate::account_manager::account_epoch();
                             let s_snap = s_ws.lock().await.clone();
                             if s_snap.login.is_some() {
-                                let cur_sek = s_snap.zpw_sek.clone().unwrap_or_default();
-                                let cur_uin = s_snap
-                                    .login
-                                    .as_ref()
-                                    .map(|l| l.uin.as_str())
-                                    .unwrap_or_default()
-                                    .to_string();
-                                if cur_sek.is_empty() {
+                                let eligible = s_snap.zpw_sek.as_deref().is_some_and(|sek| !sek.is_empty());
+                                if !eligible {
                                     ws_rx = None;
-                                    ws_sek.clear();
-                                    ws_uin.clear();
-                                } else if ws_rx.is_none() || ws_sek != cur_sek || ws_uin != cur_uin
-                                {
-                                    ws_sek = cur_sek;
-                                    ws_uin = cur_uin;
+                                    owner = None;
+                                } else if ws_rx.is_none() || owner.as_ref().is_none_or(|old| !old.same_channel(&s_snap.background)) {
+                                    drop(ws_rx.take());
+                                    owner = Some(s_snap.background.clone());
+                                    reported_stop = false;
                                     ws_rx = Some(crate::socket::spawn(s_snap.clone()));
                                 }
+                                if !reported_stop && session_matches_active(&s_snap) {
+                                    use crate::session::BackgroundAccess;
+                                    let message = match *s_snap.background.borrow() {
+                                        BackgroundAccess::AuthenticationRequired => Some("Máy chủ yêu cầu xác thực lại. Vui lòng đăng nhập lại khi sẵn sàng."),
+                                        BackgroundAccess::AccessRefused => Some("Máy chủ từ chối kết nối. Tác vụ mạng nền đã dừng."),
+                                        _ => None,
+                                    };
+                                    if let Some(message) = message {
+                                        reported_stop = true;
+                                        let _ = gui_tx_ws.send(GuiEvent::StatusUpdate(message.into()));
+                                        ctx_ws.request_repaint();
+                                    }
+                                }
                                 if let Some(rx) = ws_rx.as_mut() {
-                                    let ws_gen = crate::account_manager::account_epoch();
-                                    match tokio::time::timeout(
-                                        Duration::from_millis(1500),
-                                        rx.recv(),
-                                    )
-                                    .await
-                                    {
+                                    match tokio::time::timeout(Duration::from_millis(1500), rx.recv()).await {
                                         Ok(Some(ev)) => {
+                                            if !s_snap.background_allowed()
+                                                || !session_matches_active(&s_snap)
+                                                || crate::account_manager::account_epoch() != ws_gen
+                                            {
+                                                continue;
+                                            }
                                             crate::reactions::trace_ws_payload(
                                                 ev.cmd,
                                                 ev.sub_cmd,
@@ -2724,8 +2739,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             } else {
                                 ws_rx = None;
-                                ws_sek.clear();
-                                ws_uin.clear();
+                                owner = None;
                                 tokio::time::sleep(Duration::from_secs(3)).await;
                             }
                         }
@@ -2742,13 +2756,22 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                     tokio::spawn(async move {
                         let mut last_ctrl_uin = String::new();
                         let mut last_ctrl_epoch = current_poll_reset_epoch();
+                        let mut pace = tokio::time::interval(Duration::from_secs(1));
+                        pace.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                        let mut retry = 2;
                         loop {
+                            pace.tick().await;
                             let cur_epoch = current_poll_reset_epoch();
                             if cur_epoch != last_ctrl_epoch {
                                 last_ctrl_epoch = cur_epoch;
                                 last_ctrl_uin.clear();
                             }
+                            let poll_gen = crate::account_manager::account_epoch();
                             let s_snap = s_ctrl.lock().await.clone();
+                            if s_snap.login.is_some() && !s_snap.background_allowed() {
+                                tokio::time::sleep(Duration::from_secs(3)).await;
+                                continue;
+                            }
                             if s_snap.login.is_some() {
                                 let cur_uin = s_snap
                                     .login
@@ -2760,12 +2783,18 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     last_ctrl_uin = cur_uin.clone();
                                     *cps.lock().await = crate::call::CtrlPollState::default();
                                 }
-                                let poll_gen = crate::account_manager::account_epoch();
                                 let ctrl_res = {
                                     let mut st = cps.lock().await;
                                     crate::call::poll_control_events_full(&s_snap, &mut st).await
                                 };
+                                if !s_snap.background_allowed()
+                                    || !session_matches_active(&s_snap)
+                                    || crate::account_manager::account_epoch() != poll_gen
+                                {
+                                    continue;
+                                }
                                 if let Ok(batch) = ctrl_res {
+                                    retry = 2;
                                     for ev in batch.voip {
                                         cb.handle_control_event(ev);
                                     }
@@ -2846,7 +2875,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         });
                                     }
                                 } else {
-                                    tokio::time::sleep(Duration::from_secs(5)).await;
+                                    tokio::time::sleep(Duration::from_secs(retry)).await;
+                                    retry = (retry * 2).min(30);
                                 }
                             } else {
                                 last_ctrl_uin.clear();
@@ -4168,7 +4198,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
                                 let poll_epoch = crate::account_manager::account_epoch();
-                                if s.login.is_some() && session_matches_active(&s) {
+                                if s.login.is_some() && s.background_allowed() && session_matches_active(&s) {
                                     let mut temp_threads: Vec<Thread> = known_threads
                                         .into_iter()
                                         .map(|(id, name, is_group)| Thread {
@@ -4251,6 +4281,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 IS_POLLING.store(false, std::sync::atomic::Ordering::SeqCst);
                                                 return;
                                             }
+                                            if e.is::<crate::session::BackgroundDeferred>() {
+                                                IS_POLLING.store(false, std::sync::atomic::Ordering::SeqCst);
+                                                return;
+                                            }
                                             if crate::session::SessionStatus::from_error(&e)
                                                 == crate::session::SessionStatus::Expired
                                             {
@@ -4262,7 +4296,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 }
                                                 let should_request_qr = {
                                                     let mut sl = session_clone.lock().await;
-                                                    if sl.login.is_none() {
+                                                    if sl.login.is_none() || !sl.same_background_session(&s)
+                                                        || crate::account_manager::account_epoch() != poll_epoch
+                                                    {
                                                         false
                                                     } else {
                                                         sl.mark_expired();

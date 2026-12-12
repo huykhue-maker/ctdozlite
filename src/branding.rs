@@ -6,7 +6,7 @@ pub const NAME: &str = "Nhevio";
 pub const NAME: &str = "ctdozlite";
 
 #[cfg(feature = "lite")]
-pub const VERSION: &str = "0.1.7-rc.7";
+pub const VERSION: &str = "0.1.7-rc.8";
 #[cfg(not(feature = "lite"))]
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

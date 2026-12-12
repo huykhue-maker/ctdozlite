@@ -1133,8 +1133,14 @@ pub async fn poll_control_events_full(
         s.common_params(),
         state.encode_params()
     );
-    let resp = s.get(&url).await?;
+    let resp = s.get_background(&url).await?;
     let decrypted = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    if let Some(code) = decrypted.get("error_code").and_then(Value::as_i64).filter(|&code| code != 0) {
+        if crate::session::SessionStatus::from_error_code(code) == crate::session::SessionStatus::Expired {
+            s.apply_background_access(crate::session::BackgroundAccess::AuthenticationRequired);
+        }
+        return Err(crate::session::SessionError::new(code, "control polling refused").into());
+    }
     let mut data_node = decrypted.get("data").unwrap_or(&decrypted);
     if let Some(inner) = data_node.get("data").filter(|v| v.is_object()) {
         data_node = inner;
@@ -1143,7 +1149,7 @@ pub async fn poll_control_events_full(
     crate::chat::dispatch_file_done_controls(data_node);
     let decode_now = crate::login::unix_now();
     let events = decode_polled_control_events(data_node, is_initial_cursor, decode_now);
-    if !is_initial_cursor && !events.voip.is_empty() {
+    if crate::logger::sensitive_trace_enabled() && !is_initial_cursor && !events.voip.is_empty() {
         trace_line(
             "CTRL",
             format!(

@@ -8056,12 +8056,15 @@ pub async fn get_chat_from_polling(s: &Session, state: &mut PollState) -> Result
         s.common_params(),
         state.encode_params()
     );
-    let fut = s.get(&url);
+    let fut = s.get_background(&url);
     match tokio::time::timeout(std::time::Duration::from_millis(12000), fut).await {
         Ok(Ok(resp)) => {
             let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
             if let Some(code) = dec.get("error_code").and_then(Value::as_i64) {
                 if code != 0 {
+                    if crate::session::SessionStatus::from_error_code(code) == crate::session::SessionStatus::Expired {
+                        s.apply_background_access(crate::session::BackgroundAccess::AuthenticationRequired);
+                    }
                     let msg = dec
                         .get("error_message")
                         .and_then(Value::as_str)

@@ -54,6 +54,9 @@ pub enum Event {
     IdleEnd,
     Resume,
     NetworkDisconnected,
+    NetworkAuthenticationRefused,
+    NetworkAccessRefused,
+    NetworkBackoffRequested,
     NetworkReconnected,
     ReconnectScheduled,
     ShutdownBegin,
@@ -81,6 +84,8 @@ impl Event {
                 | Self::GuiExitError
                 | Self::CrashDetected
                 | Self::PanicObserved
+                | Self::NetworkAuthenticationRefused
+                | Self::NetworkAccessRefused
                 | Self::LoginFailed
                 | Self::AbnormalTermination
         )
@@ -90,7 +95,8 @@ impl Event {
         match self {
             Self::LoginBegin | Self::LoginComplete | Self::LoginFailed => "auth",
             Self::InitialSync | Self::SyncRequested | Self::SyncFallback => "sync",
-            Self::NetworkDisconnected | Self::NetworkReconnected | Self::ReconnectScheduled => {
+            Self::NetworkDisconnected | Self::NetworkReconnected | Self::ReconnectScheduled
+            | Self::NetworkAuthenticationRefused | Self::NetworkAccessRefused | Self::NetworkBackoffRequested => {
                 "network"
             }
             Self::WindowMinimized
@@ -579,6 +585,7 @@ fn writer(rt: &Runtime, mut file: LogFile) {
             file.write(rt.session, Event::ResourceSample, json!({
                 "scope":"current_process_only", "interval_ms":last_sample.map(|t| now.duration_since(t).as_millis() as u64),
                 "codec_supervisors":crate::codec_process::live_count(),
+                "ws_outbound_queued":crate::socket::outbound_queue_depth(),
                 "system_commit_bytes":counters.system_commit_bytes,
                 "system_commit_limit_bytes":counters.system_commit_limit_bytes,
                 "counters":counters, "cpu_machine_pct":cpu_pct, "cpu_one_logical_pct":cpu_core_pct, "on_ac":power.on_ac,
