@@ -79,3 +79,5 @@ Fixture SQLite trên Linux ghi 2.048 tin tổng hợp vào tệp mới. Cả hai
 | Dung lượng tệp WAL trước checkpoint | 29.111.952 byte | 712.792 byte |
 
 Mức chênh trên fixture phản ánh thời gian ghi và kích thước WAL, chưa đo I/O vật lý, pin hay hiệu năng trên ASUS. Cấu hình WAL và auto-checkpoint của ứng dụng giữ nguyên. [Fixture](src/store.rs)
+
+Fixture giao diện Linux Xvfb 35 giây đi qua 512 hội thoại với ba tập 1.000/10.000/50.000 tin và 1.178 frame. SQLite quick_check, worker join và nhả texture handle đều đạt. Quan sát từ ngoài mỗi khoảng 250 ms ghi 146 mẫu. Sau setup, fixture giữ 14 luồng, 13 file descriptor và không có tiến trình con quan sát được. Peak RSS 133,16 MiB, hai chặng cuối giữ 129,64 MiB trong các mẫu thu được. Đây là fixture tăng tốc trên Linux, chưa xác minh giải phóng bộ nhớ driver GPU, handle Windows hay thiết bị gọi.

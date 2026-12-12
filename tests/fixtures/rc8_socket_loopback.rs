@@ -131,4 +131,33 @@ async fn reconnect_uses_saved_cursor_and_respects_denial_and_cooldown() {
         .await
         .is_err());
     assert!(!send_ws_frame(CMD_SYNC_REQUEST, 0, 1, None));
+
+    // Keep this in the same test so active socket ownership is never shared by fixtures.
+    let generation = {
+        let mut slot = WS_OUTBOUND.lock().unwrap();
+        slot.generation = slot.generation.wrapping_add(1);
+        clear_active_outbound(&mut slot);
+        slot.generation
+    };
+    let (stale_sender, _stale_receiver) = mpsc::channel(1);
+    let stale = ActiveConnGuard {
+        generation: generation.wrapping_sub(1),
+        sender: stale_sender,
+    };
+    stale.publish();
+    assert!(!is_connected());
+
+    let (sender, _receiver) = mpsc::channel(MAX_ACTIVE_OUTBOUND);
+    let active = ActiveConnGuard { generation, sender };
+    active.publish();
+    assert!(is_connected());
+    for _ in 0..MAX_ACTIVE_OUTBOUND {
+        assert!(send_ws_frame(CMD_SYNC_REQUEST, 0, 1, None));
+    }
+    assert_eq!(outbound_queue_depth(), Some(MAX_ACTIVE_OUTBOUND));
+    assert!(!send_ws_frame(CMD_SYNC_REQUEST, 0, 1, None));
+    drop(stale);
+    assert!(is_connected());
+    drop(active);
+    assert!(!is_connected());
 }
