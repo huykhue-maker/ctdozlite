@@ -1186,7 +1186,7 @@ mod tests {
             let log_bytes = fs::metadata(log).map_or(0, |meta| meta.len());
             assert_eq!(active, log_bytes > 0);
             println!(
-                "{MARKER}{}",
+                "\n{MARKER}{}",
                 json!({
                     "enabled":active, "fixture":"headless_runtime_logger_no_renderer",
                     "counter_updates":UPDATES, "spans":UPDATES/32,
@@ -1224,7 +1224,7 @@ mod tests {
                 .unwrap();
             let values: Value = serde_json::from_str(reading).unwrap();
             assert_eq!(values["enabled"], enabled);
-            println!("{MARKER}{reading}");
+            println!("\n{MARKER}{reading}");
         }
     }
 }

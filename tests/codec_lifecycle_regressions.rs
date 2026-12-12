@@ -16,7 +16,8 @@ fn codec_cancel_releases_a_blocked_reader() {
     const FIXTURE: &str = "NHEVIO_STALLED_CODEC_TEST";
     if std::env::var_os(FIXTURE).is_some() {
         let mut output = std::io::stdout().lock();
-        output.write_all(b"ready\n").unwrap();
+        // Serial libtest can print the test name on the current line.
+        output.write_all(b"\nready\n").unwrap();
         output.flush().unwrap();
         std::thread::sleep(Duration::from_secs(12));
         return;
