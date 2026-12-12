@@ -2,7 +2,7 @@
 
 Bản thử nghiệm dựa trên ctdozlite v0.1.7-beta, ứng dụng độc lập của cộng đồng. Giữ README, các tệp LICENSE và notices đi kèm khi dùng bản portable. Bản này giữ phiên, chat cá nhân/nhóm, ảnh/tệp, thoại/video 1:1 và thông báo. Dữ liệu người dùng đặt ngoài ZIP. Dùng tài khoản thử nghiệm trước khi đưa dữ liệu thật vào ứng dụng.
 
-1. Tải `Nhevio-Windows-x64-Portable.zip` từ **Artifacts** của Windows CI. So SHA-256 của ZIP với giá trị trong Windows CI trước khi giải nén. Sau đó so các tệp với manifest bên trong ZIP.
+1. Lấy `Nhevio-Windows-x64-Portable.zip` từ thư mục `verified/` của lượt build cục bộ hoặc **Artifacts** của Windows CI. So SHA-256 của ZIP với `SHA256SUMS.txt` cạnh ZIP hoặc với giá trị trong Windows CI trước khi giải nén. Sau đó so các tệp với manifest bên trong ZIP.
 2. Giải nén vào thư mục người dùng có quyền ghi. Giữ các DLL app-local cùng thư mục với `Nhevio.exe`. Windows 11 cung cấp thư viện hệ điều hành và Universal CRT. Mở `START_NHEVIO.cmd` bằng quyền người dùng thường. `App/Nhevio.exe` là tệp chạy. Artifact được dùng cho smoke test và benchmark có kiểm soát. Xem kết quả test và audit trước khi dùng tài khoản thật.
 3. Muốn kiểm tra video, lấy FFmpeg từ nhà cung cấp đã ghim bên dưới. Upstream tìm `ffmpeg.exe` cạnh EXE hoặc trong thư mục con `bin`. Cài đặt cục bộ sau đây lấy FFmpeg trực tiếp từ nhà cung cấp vì quyền phân phối lại chính xác binary GPL và mã nguồn tương ứng vẫn cần xác minh.
 
@@ -66,3 +66,16 @@ Mở PowerShell x64 với Rustup, CMake, Visual Studio Build Tools (Desktop deve
 ```
 
 Script tải toolchain đã ghim và các dependency trong lockfile. Có thể bỏ hai cờ nếu chỉ thiết lập. EXE release nằm ở `target\x86_64-pc-windows-msvc\release\ctdozlite.exe`. Workflow **Nhevio Windows x64** kiểm tra PE và tạo ZIP với các DLL app-local, license và checksum. Có thể bật `measure_profiles` khi chạy workflow thủ công để đo lại ba cấu hình release.
+
+## Build và đóng gói cục bộ
+
+Từ gốc checkout sạch trên Windows x64, dùng PowerShell 7 x64 với Rustup, Rust `1.100.1`, MSVC x64, Windows SDK, CMake và Python. Xem [script thiết lập](setup-windows.ps1) để chuẩn bị toolchain đã được phê duyệt.
+
+```powershell
+pwsh -NoProfile -File .\scripts\build-nhevio-windows.ps1 -PreflightOnly
+pwsh -NoProfile -File .\scripts\build-nhevio-windows.ps1 -Jobs 1
+```
+
+Launcher dùng lockfile và cache Cargo hiện có. Lượt mặc định kiểm tra Lite, TestKit và fixture A/B của Runtime Log. Thêm `-FullRegression` để chạy bộ test Full. Truyền `-SmokeFfmpeg <ffmpeg.exe>` nếu đã có FFmpeg đúng checksum theo hướng dẫn trên. FFmpeg chỉ dùng trong kiểm tra H.264 tổng hợp.
+
+Mỗi lượt tạo `dist/nhevio-local/<commit>-<UTC>/`. Thư mục `verified/` chứa hai ZIP và `SHA256SUMS.txt` sau khi bước xác minh hoàn tất. `evidence/` chứa provenance, log kiểm thử và báo cáo headless tổng hợp. Giải nén Developer TestKit vào thư mục có quyền ghi và chạy Standard trên desktop Windows để kiểm tra cửa sổ, tray và tài nguyên theo [quy trình benchmark](BENCHMARK_WINDOWS.md).

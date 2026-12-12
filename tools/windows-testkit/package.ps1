@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string] $TestKitExe,
     [Parameter(Mandatory)][string] $FixtureExe,
     [Parameter(Mandatory)][string] $OutputDirectory,
-    [string] $SmokeFfmpeg
+    [string] $SmokeFfmpeg,
+    [string] $EvidenceDirectory
 )
 $ErrorActionPreference = 'Stop'
 $app = (Resolve-Path -LiteralPath $AppDirectory).Path
@@ -14,6 +15,9 @@ $stage = Join-Path ([IO.Path]::GetTempPath()) ('zalo-testkit-' + [Guid]::NewGuid
 $root = Join-Path $stage 'bundle'
 $zip = Join-Path $output 'Nhevio-Windows-x64-Developer-TestKit.zip'
 $dailyZip = Join-Path $output 'Nhevio-Windows-x64-Portable.zip'
+if ($EvidenceDirectory) {
+    $EvidenceDirectory = (New-Item -ItemType Directory -Path $EvidenceDirectory -Force).FullName
+}
 
 function Write-Manifest([string] $Directory) {
     Get-ChildItem -LiteralPath $Directory -Recurse -File | Sort-Object FullName | ForEach-Object {
@@ -164,6 +168,9 @@ try {
         }
         if ($SmokeFfmpeg -and $automaticReport.media.status -ne 'pass') { throw 'TestKit software H.264 fixture failed.' }
     } finally { $archive.Dispose() }
+    if ($EvidenceDirectory) {
+        Copy-Item -LiteralPath "$unpacked/Reports/AI_HANDOFF_ALL.zip" -Destination "$EvidenceDirectory/AI_HANDOFF_HEADLESS.zip"
+    }
     $cancelled = Start-Process -FilePath "$unpacked/TestKit/TestKit.exe" -ArgumentList '--ci-automatic-cancelled' -PassThru -Wait
     if ($cancelled.ExitCode -ne 0) { throw "TestKit cancellation exited $($cancelled.ExitCode)" }
     $archive = [IO.Compression.ZipFile]::OpenRead("$unpacked/Reports/AI_HANDOFF_ALL.zip")

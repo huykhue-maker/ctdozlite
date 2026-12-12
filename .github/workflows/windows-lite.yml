@@ -162,44 +162,10 @@ jobs:
             }
           }
 
-          function Get-PeDependencies {
-            param([string] $File, [string] $Report)
-            $imports = & dumpbin /nologo /dependents $File
-            if ($LASTEXITCODE -ne 0) { throw "dumpbin failed: $File" }
-            $imports | Set-Content $Report
-            foreach ($line in $imports) {
-              if ($line -match '^\s+([A-Za-z0-9_.-]+\.dll)\s*$') { $Matches[1] }
-            }
-          }
-
           $sourceExe = (Resolve-Path "target/$env:MSVC_TARGET/release/ctdozlite.exe").Path
-          Assert-Amd64Pe $sourceExe
-          dumpbin /nologo /headers $sourceExe > baseline-logs/pe-headers.txt
-          if ($LASTEXITCODE -ne 0) { throw 'PE inspection failed' }
-          $system32 = Join-Path $env:WINDIR 'System32'
-          $portable = (New-Item -ItemType Directory -Force 'baseline-dist/portable').FullName
+          & ./packaging/windows/stage-nhevio.ps1 -SourceExe $sourceExe -AppDirectory baseline-dist/portable -LogDirectory baseline-logs
+          $portable = (Resolve-Path baseline-dist/portable).Path
           $destExe = Join-Path $portable 'Nhevio.exe'
-          Copy-Item $sourceExe $destExe
-          $redist = if ($env:VCToolsRedistDir) { Join-Path $env:VCToolsRedistDir 'x64' }
-          $pending = [Collections.Generic.Queue[string]]::new()
-          $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-          @(Get-PeDependencies $destExe 'baseline-logs/exe-imports.txt') | ForEach-Object { $pending.Enqueue($_) }
-          if (!$pending.Count) { throw 'PE import list is empty' }
-          while ($pending.Count) {
-            $dll = $pending.Dequeue()
-            if (!$seen.Add($dll)) { continue }
-            if ($dll -match '^(msvcp140(?:_[A-Za-z0-9_]+)?|vcruntime140(?:_1)?|concrt140|vcomp140|vccorlib140)\.dll$') {
-              if (!$redist -or !(Test-Path $redist)) { throw "MSVC redistributable directory missing: $dll" }
-              $match = @(Get-ChildItem -LiteralPath $redist -Filter $dll -Recurse -File)
-              if ($match.Count -ne 1) { throw "Expected one x64 VS redistributable file: $dll" }
-              Assert-Amd64Pe $match[0].FullName
-              $path = Join-Path $portable $dll
-              Copy-Item -LiteralPath $match[0].FullName -Destination $path
-              @(Get-PeDependencies $path "baseline-logs/imports-$dll.txt") | ForEach-Object { $pending.Enqueue($_) }
-            } elseif ($dll -notmatch '^(api-ms-win-|ext-ms-win-)' -and !(Test-Path (Join-Path $system32 $dll))) {
-              throw "Dependency absent from Windows System32 and redistributable allowlist: $dll"
-            }
-          }
 
           $sysroot = (rustc --print sysroot).Trim()
           if ($LASTEXITCODE -ne 0) { throw 'Cannot determine Rust sysroot' }
@@ -211,44 +177,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Strip size comparison failed' }
           Assert-Amd64Pe $stripped
 
-          $versionFile = Join-Path $scratch 'version.stdout'
-          $process = Start-Process -FilePath $destExe -ArgumentList '--version' -WorkingDirectory $portable `
-            -RedirectStandardOutput $versionFile -RedirectStandardError baseline-logs/smoke.stderr -PassThru
-          if (!$process.WaitForExit(15000)) {
-            $process.Kill()
-            throw '--version smoke timed out'
-          }
-          $process.WaitForExit()
-          $version = (Get-Content $versionFile -Raw).Trim()
-          $version | Set-Content baseline-logs/smoke.txt
-          $metadata = (Get-Item -LiteralPath $destExe).VersionInfo
-          $productVersion = $metadata.ProductVersion
-          if ($process.ExitCode -ne 0 -or $productVersion -cnotmatch '^\d+\.\d+\.\d+-rc\.\d+$' -or
-              $version -cne "Nhevio v$productVersion") { throw 'Unexpected --version result' }
-          if ($metadata.ProductName -cne 'Nhevio' -or $metadata.OriginalFilename -cne 'Nhevio.exe' -or
-              $metadata.CompanyName -cne 'Nguyễn Huy Khuê' -or
-              $metadata.LegalCopyright -cnotmatch 'ctdoteam1110') {
-            throw 'Expected Nhevio PE version metadata'
-          }
-          Copy-Item README.md, LICENSE-MIT, LICENSE-APACHE, CHANGELOG.md -Destination $portable
-          $branding = (New-Item -ItemType Directory -Force (Join-Path $portable 'branding')).FullName
-          Copy-Item src/assets/nhevio/logo.svg, src/assets/nhevio/app.ico -Destination $branding
-          @("Product=Nhevio", "Version=$productVersion", "Commit=$(git rev-parse HEAD)") |
-            Set-Content (Join-Path $portable 'VERSION.txt')
-          Copy-Item docs/lite/RUN_LITE_WINDOWS.md, RUNTIME_LOG_SPEC.md, OBSERVABILITY_MAP.md -Destination $portable
-          $licenses = (New-Item -ItemType Directory -Force (Join-Path $portable 'licenses')).FullName
-          Copy-Item src/assets/fonts/*.txt, src/assets/emoji/*LICENSE* -Destination $licenses
-          $coreFiles = Get-ChildItem -LiteralPath $portable -File -Recurse | Sort-Object FullName
-          $coreFiles | ForEach-Object {
-            '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant(), [IO.Path]::GetRelativePath($portable, $_.FullName).Replace('\', '/')
-          } | Set-Content "$portable/SHA256SUMS.txt" -Encoding ascii
           $portableBytes = (Get-ChildItem -LiteralPath $portable -File -Recurse | Measure-Object Length -Sum).Sum
           $zipPath = 'baseline-dist/zalo-lite-0.1.7-beta-windows-x64-portable.zip'
           Compress-Archive -Path (Join-Path $portable '*') -DestinationPath $zipPath -Force
           $zipFile = Get-Item $zipPath
           '{0}  {1}' -f (Get-FileHash $zipPath).Hash.ToLowerInvariant(), $zipFile.Name |
             Set-Content baseline-dist/SHA256SUMS.txt -Encoding ascii
-          $coreFiles | Select-Object Name, Length | Export-Csv baseline-logs/artifact-files.csv -NoTypeInformation
           [ordered]@{
             upstreamCommit = $env:BASELINE_SHA
             releaseExeBytes = (Get-Item $destExe).Length
