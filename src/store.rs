@@ -1722,7 +1722,7 @@ impl MessageStore {
                     params![msg.msg_id, msg.thread_id],
                 )?;
             } else if !msg.raw_json.is_empty() {
-                self.conn.execute(
+                self.conn.prepare_cached(
                     "UPDATE messages
                      SET raw_json = CASE
                              WHEN json_valid(raw_json) AND json_valid(?1) THEN
@@ -1757,8 +1757,7 @@ impl MessageStore {
                          END
                      WHERE msg_id = ?3 AND thread_id = ?5
                        AND raw_json NOT LIKE '%\"vanished\":true%'",
-                    params![msg.raw_json, msg.msg_type, msg.msg_id, msg.text, msg.thread_id],
-                )?;
+                )?.execute(params![msg.raw_json, msg.msg_type, msg.msg_id, msg.text, msg.thread_id])?;
             } else if trimmed.starts_with("[Đã thu hồi]") {
                 self.conn.execute(
                     "UPDATE messages
