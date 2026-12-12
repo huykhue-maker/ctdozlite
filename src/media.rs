@@ -4,6 +4,7 @@
 //! decodes Opus, plays to speaker. Simple blocking loop with 20 ms frames.
 //! No jitter buffer / resampling / echo cancellation yet.
 
+use crate::codec_process::MediaChild;
 use anyhow::Result;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use opus::{Channels as OpusChannels, Decoder, Encoder};
@@ -311,9 +312,9 @@ pub fn run_bounded_pipe_command(
     })
     .stdout(std::process::Stdio::piped())
     .stderr(std::process::Stdio::null());
-    let mut child = cmd.spawn().ok()?;
+    let mut child = MediaChild::spawn(cmd).ok()?;
     let stdin_thread = stdin_bytes.and_then(|bytes| {
-        child.stdin.take().map(|mut stdin| {
+        child.process.stdin.take().map(|mut stdin| {
             let payload = bytes.to_vec();
             std::thread::spawn(move || {
                 let _ = stdin.write_all(&payload);
@@ -321,7 +322,7 @@ pub fn run_bounded_pipe_command(
             })
         })
     });
-    let stdout_thread = child.stdout.take().map(|stdout| {
+    let stdout_thread = child.process.stdout.take().map(|stdout| {
         std::thread::spawn(move || {
             let cap = max_output_bytes.saturating_add(1) as u64;
             let mut buf = Vec::new();
@@ -329,35 +330,14 @@ pub fn run_bounded_pipe_command(
             buf
         })
     });
-    let start = std::time::Instant::now();
-    let mut killed = false;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break Some(st),
-            Ok(None) => {
-                if start.elapsed() >= timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    killed = true;
-                    break None;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(15));
-            }
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                killed = true;
-                break None;
-            }
-        }
-    };
+    let status = child.wait_bounded(timeout);
     let output = stdout_thread
         .and_then(|h| h.join().ok())
         .unwrap_or_default();
     if let Some(h) = stdin_thread {
         let _ = h.join();
     }
-    if killed || !status.is_some_and(|s| s.success()) {
+    if !status.is_some_and(|s| s.success()) {
         return None;
     }
     if output.is_empty() || output.len() > max_output_bytes {
@@ -386,7 +366,10 @@ pub fn is_ffmpeg_available() -> bool {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let ok = cmd.status().map(|s| s.success()).unwrap_or(false);
+    let ok = MediaChild::spawn(&mut cmd)
+        .ok()
+        .and_then(|mut child| child.wait_bounded(Duration::from_secs(5)))
+        .is_some_and(|status| status.success());
     if ok {
         if let Ok(mut g) = VERIFIED_FFMPEG_EXE.lock() {
             *g = Some(exe);
@@ -468,6 +451,24 @@ pub fn list_media_devices_nonblocking(refresh: bool) -> (Vec<String>, Vec<String
     (mics, cams, DEVICES_SCANNING.load(Ordering::Acquire))
 }
 
+#[cfg(windows)]
+fn dshow_device_list(cmd: &mut std::process::Command) -> Option<Vec<u8>> {
+    use std::{io::Read, process::Stdio};
+    const LIMIT: u64 = 256 * 1024;
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut child = MediaChild::spawn(cmd).ok()?;
+    let stderr = child.process.stderr.take()?;
+    let reader = thread::Builder::new().spawn(move || {
+        let mut bytes = Vec::new();
+        stderr.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+        (bytes.len() <= LIMIT as usize).then_some(bytes)
+    }).ok()?;
+    // DirectShow can report devices on stderr with a nonzero exit for the dummy input.
+    let status = child.wait_bounded(Duration::from_secs(5));
+    let bytes = reader.join().ok()??;
+    status.map(|_| bytes)
+}
+
 fn enumerate_ffmpeg_cameras() -> Vec<String> {
     #[cfg(target_os = "windows")]
     {
@@ -481,8 +482,8 @@ fn enumerate_ffmpeg_cameras() -> Vec<String> {
             "-i",
             "dummy",
         ]);
-        if let Ok(out) = cmd.output() {
-            let stderr = String::from_utf8_lossy(&out.stderr);
+        if let Some(out) = dshow_device_list(&mut cmd) {
+            let stderr = String::from_utf8_lossy(&out);
             let mut cams = Vec::new();
             for line in stderr.lines() {
                 if line.contains("Alternative name") {
@@ -1441,11 +1442,11 @@ fn spawn_camera_capture_thread(
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
 
-                match cmd.spawn() {
+                match MediaChild::spawn(&mut cmd) {
                     Ok(mut c) => {
                         warned_missing = false;
-                        spawn_ffmpeg_stderr_logger("VCAM", c.stderr.take());
-                        let stdout = c.stdout.take();
+                        spawn_ffmpeg_stderr_logger("VCAM", c.process.stderr.take());
+                        let stdout = c.process.stdout.take();
                         let stop = stop.clone();
                         let enabled = cam_enabled.clone();
                         let codec = crate::codec_process::CodecProcess::supervise(c, move || {
@@ -1834,7 +1835,7 @@ fn run_local_preview_decoder(
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
 
-    let mut child = match cmd.spawn() {
+    let mut child = match MediaChild::spawn(&mut cmd) {
         Ok(c) => c,
         Err(e) => {
             crate::voip_log::line("LPDEC", format!("ffmpeg spawn failed: {e}"));
@@ -1842,8 +1843,8 @@ fn run_local_preview_decoder(
         }
     };
     crate::voip_log::line("LPDEC", "ffmpeg local preview decoder started");
-    spawn_ffmpeg_stderr_logger("LPDEC", child.stderr.take());
-    let pipes = child.stdin.take().zip(child.stdout.take());
+    spawn_ffmpeg_stderr_logger("LPDEC", child.process.stderr.take());
+    let pipes = child.process.stdin.take().zip(child.process.stdout.take());
     let stop_codec = stop.clone();
     let codec = crate::codec_process::CodecProcess::supervise(child, move || {
         stop_codec.load(Ordering::Relaxed)
@@ -3030,7 +3031,7 @@ pub fn crop_testkit_video_frame(rgba: &[u8], width: usize, height: usize) -> (us
     trim_black_borders(rgba, width, height)
 }
 
-/// Stop streaming codec children and wait briefly after the GUI event loop has exited.
+/// Stop media children and wait briefly after the GUI event loop has exited.
 pub fn finish_codec_shutdown() {
     let span = crate::lifecycle_diagnostics::Span::begin(crate::lifecycle_diagnostics::Operation::MediaCleanup, None);
     crate::codec_process::request_shutdown();
@@ -3038,7 +3039,7 @@ pub fn finish_codec_shutdown() {
     while !crate::codec_process::is_idle() && std::time::Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
     }
-    let remaining = crate::codec_process::live_count();
+    let remaining = crate::codec_process::active_count();
     span.finish(remaining == 0, Some(remaining as u64));
 }
 
@@ -3050,14 +3051,14 @@ fn run_h264_ffmpeg_decoder(
     tex_key: String,
 ) {
     use std::io::{Read, Write};
-    use std::process::{Child, Stdio};
+    use std::process::Stdio;
     use std::sync::atomic::AtomicU64;
 
     const VID_W: usize = 640;
     const VID_H: usize = 480;
     const FRAME_BYTES: usize = VID_W * VID_H * 4;
 
-    fn spawn_ffmpeg_h264_child() -> Option<Child> {
+    fn spawn_ffmpeg_h264_child() -> Option<MediaChild> {
         let mut cmd = ffmpeg_command();
         cmd.args([
             "-hide_banner",
@@ -3087,7 +3088,7 @@ fn run_h264_ffmpeg_decoder(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-        match cmd.spawn() {
+        match MediaChild::spawn(&mut cmd) {
             Ok(c) => Some(c),
             Err(e) => {
                 crate::voip_log::line("VDEC", format!("ffmpeg spawn failed: {e}"));
@@ -3104,8 +3105,8 @@ fn run_h264_ffmpeg_decoder(
             return;
         };
         crate::voip_log::line("VDEC", "ffmpeg decoder started");
-        let pipes = child.stdin.take().zip(child.stdout.take());
-        if let Some(mut stderr) = child.stderr.take() {
+        let pipes = child.process.stdin.take().zip(child.process.stdout.take());
+        if let Some(mut stderr) = child.process.stderr.take() {
             thread::spawn(move || {
                 let mut buf = [0u8; 512];
                 let mut lines = 0u32;

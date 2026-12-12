@@ -22,6 +22,7 @@ const COMMIT: &str = env!("NHEVIO_BUILD_SHA");
 const BRANCH: &str = env!("NHEVIO_BUILD_BRANCH");
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+static FIRST_WINDOW: OnceLock<WindowMetrics> = OnceLock::new();
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static FRAMES: Aggregate = Aggregate::new();
 static DRAIN: Aggregate = Aggregate::new();
@@ -291,6 +292,26 @@ pub fn record(event: Event) {
     enqueue(event, None);
 }
 
+#[derive(Serialize)]
+struct WindowMetrics {
+    native_scale_percent: Option<u16>,
+    backend: Option<&'static str>,
+    gl_version: Option<[u32; 2]>,
+}
+
+/// Keep only numbers and a fixed backend label from the already initialized renderer.
+pub(crate) fn first_window(scale: Option<f32>, gl: Option<&eframe::glow::Version>) {
+    let _ = FIRST_WINDOW.set(WindowMetrics {
+        native_scale_percent: scale
+            .map(|s| (s * 100.0).round())
+            .filter(|s| (1.0..=u16::MAX as f32).contains(s))
+            .map(|s| s as u16),
+        backend: gl.map(|v| if v.is_embedded { "glow_gles" } else { "glow_opengl" }),
+        gl_version: gl.map(|v| [v.major, v.minor]),
+    });
+    record(Event::FirstWindowVisible);
+}
+
 fn enqueue(event: Event, work: Option<Work>) {
     let Some(rt) = RUNTIME.get() else { return };
     let Ok(mut queue) = rt.queue.try_lock() else {
@@ -526,6 +547,8 @@ fn writer(rt: &Runtime, mut file: LogFile) {
                 || {
                     if entry.event == Event::StartupBegin {
                         json!({"elapsed_session_us":entry.elapsed_us,"environment":environment()})
+                    } else if entry.event == Event::FirstWindowVisible {
+                        json!({"elapsed_session_us":entry.elapsed_us,"window":FIRST_WINDOW.get()})
                     } else {
                         json!({"elapsed_session_us":entry.elapsed_us})
                     }
@@ -583,15 +606,19 @@ fn writer(rt: &Runtime, mut file: LogFile) {
                 0
             };
             previous_memory = memory;
+            let [started, reaped, cancelled, timeouts] = crate::codec_process::totals();
             file.write(rt.session, Event::ResourceSample, json!({
                 "scope":"current_process_only", "interval_ms":last_sample.map(|t| now.duration_since(t).as_millis() as u64),
                 "codec_supervisors":crate::codec_process::live_count(),
+                "owned_media_children":crate::codec_process::active_count(),
+                "media_children_started":started,"media_children_reaped":reaped,
+                "media_children_cancelled":cancelled,"media_children_timed_out":timeouts,
                 "ws_outbound_queued":crate::socket::outbound_queue_depth(),
                 "system_commit_bytes":counters.system_commit_bytes,
                 "system_commit_limit_bytes":counters.system_commit_limit_bytes,
                 "counters":counters, "cpu_machine_pct":cpu_pct, "cpu_one_logical_pct":cpu_core_pct, "on_ac":power.on_ac,
-                "memory_load_pct":power.memory_load_percent,"profile_code":rt.profile.load(Relaxed),
-                "idle":rt.idle.load(Relaxed)
+                "memory_load_pct":power.memory_load_percent,"profile_code":profile,
+                "idle":current_idle
             })).ok();
             let drain_budget = DRAIN_BUDGET.swap(0, Relaxed);
             let frame_buckets = FRAME_BUCKETS.each_ref().map(|slot| slot.swap(0, Relaxed));
@@ -980,7 +1007,32 @@ fn platform_environment() -> Value {
         });
     let battery_saver =
         (unsafe { GetSystemPowerStatus(&mut power) } != 0).then_some(power.SystemStatusFlag == 1);
-    json!({"os":os,"primary_display":primary,"battery_saver":battery_saver,"cpu_model":cpu_model()})
+    json!({"os":os,"primary_display":primary,"battery_saver":battery_saver,"cpu_model":cpu_model(),
+        "primary_adapter_vendor":primary_adapter_vendor()})
+}
+
+#[cfg(windows)]
+fn primary_adapter_vendor() -> Option<&'static str> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        DISPLAY_DEVICE_PRIMARY_DEVICE, DISPLAY_DEVICEW, EnumDisplayDevicesW,
+    };
+    for index in 0..16 {
+        let mut device = DISPLAY_DEVICEW {
+            cb: size_of::<DISPLAY_DEVICEW>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: A null display name enumerates adapters into the sized local structure.
+        if unsafe { EnumDisplayDevicesW(std::ptr::null(), index, &mut device, 0) } == 0 {
+            break;
+        }
+        if device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0 {
+            return [(r"PCI\VEN_8086", "intel"), (r"PCI\VEN_10DE", "nvidia"), (r"PCI\VEN_1002", "amd")]
+                .into_iter()
+                .find_map(|(prefix, vendor)| device.DeviceID.iter().copied()
+                    .take(prefix.len()).eq(prefix.encode_utf16()).then_some(vendor));
+        }
+    }
+    None
 }
 
 #[cfg(all(windows, target_arch = "x86_64"))]
@@ -1020,6 +1072,7 @@ struct Counters {
     #[serde(skip)]
     system_commit_limit_bytes: Option<u64>,
     handle_count: Option<u32>,
+    thread_count: Option<u32>,
     cpu_100ns: Option<u64>,
     page_fault_count: Option<u32>,
     io_read_bytes: Option<u64>,
@@ -1044,6 +1097,34 @@ fn system_logical_processors() -> Option<u32> {
 #[cfg(not(windows))]
 fn process_counters() -> Counters {
     Counters::default()
+}
+
+#[cfg(windows)]
+fn thread_count() -> Option<u32> {
+    use windows_sys::Win32::System::{
+        Diagnostics::ProcessSnapshotting::{
+            PSS_CAPTURE_THREADS, PSS_QUERY_THREAD_INFORMATION, PSS_THREAD_INFORMATION,
+            PssCaptureSnapshot, PssFreeSnapshot, PssQuerySnapshot,
+        },
+        Threading::GetCurrentProcess,
+    };
+    let mut snapshot = std::ptr::null_mut();
+    let mut info = PSS_THREAD_INFORMATION::default();
+    // SAFETY: Capture only this process without thread contexts. Release on both query outcomes.
+    unsafe {
+        let process = GetCurrentProcess();
+        if PssCaptureSnapshot(process, PSS_CAPTURE_THREADS, 0, &mut snapshot) != 0 {
+            return None;
+        }
+        let result = PssQuerySnapshot(
+            snapshot,
+            PSS_QUERY_THREAD_INFORMATION,
+            std::ptr::from_mut(&mut info).cast(),
+            size_of::<PSS_THREAD_INFORMATION>() as u32,
+        );
+        PssFreeSnapshot(process, snapshot);
+        (result == 0 && info.ThreadsCaptured > 0).then_some(info.ThreadsCaptured)
+    }
 }
 
 #[cfg(windows)]
@@ -1125,6 +1206,7 @@ fn process_counters() -> Counters {
             counters.io_write_operations = Some(io.WriteOperationCount);
         }
     }
+    counters.thread_count = thread_count();
     counters
 }
 

@@ -7659,7 +7659,9 @@ impl eframe::App for ZaloGuiApp {
         if started.is_some() {
             if self.runtime_first_frame {
                 self.runtime_first_frame = false;
-                log::record(log::Event::FirstWindowVisible);
+                use eframe::glow::HasContext;
+                let scale = ctx.input(|i| i.viewport().native_pixels_per_point);
+                log::first_window(scale, frame.gl().map(|gl| gl.version()));
             }
             let minimized = ctx.input(|input| input.viewport().minimized == Some(true));
             if minimized != self.runtime_minimized {

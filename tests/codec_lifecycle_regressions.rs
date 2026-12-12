@@ -23,17 +23,17 @@ fn codec_cancel_releases_a_blocked_reader() {
         return;
     }
 
-    let mut child = Command::new(std::env::current_exe().unwrap())
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
         .args([
             "--exact",
             "codec_cancel_releases_a_blocked_reader",
             "--nocapture",
         ])
         .env(FIXTURE, "1")
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stdout = child.stdout.take().unwrap();
+        .stdout(Stdio::piped());
+    let mut child = codec_process::MediaChild::spawn(&mut command).unwrap();
+    let mut stdout = child.process.stdout.take().unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let codec = codec_process::CodecProcess::supervise(child, move || flag.load(Ordering::Acquire));
@@ -53,5 +53,11 @@ fn codec_cancel_releases_a_blocked_reader() {
     drop(codec);
     assert!(started.elapsed() < Duration::from_secs(5));
     assert!(codec_process::is_idle());
+    assert_eq!(codec_process::totals(), [1, 1, 1, 0]);
+    let mut stalled = codec_process::MediaChild::spawn(&mut command).unwrap();
+    assert!(stalled.wait_bounded(Duration::from_millis(100)).is_none());
+    drop(stalled);
+    assert!(codec_process::is_idle());
+    assert_eq!(codec_process::totals(), [2, 2, 1, 1]);
     codec_process::request_shutdown();
 }
