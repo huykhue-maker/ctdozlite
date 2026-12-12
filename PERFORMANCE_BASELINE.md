@@ -66,3 +66,5 @@ Fixture logger trong tiến trình test riêng gửi 2.048 cập nhật bộ đ�
 
 
 Đối chứng GUI Xvfb cho `0597bd885148941b84be3035b9a4252880581868` lặp phương pháp RC.6 trên binary mới. Median RSS tắt/bật là 136,31/136,59 MiB, thread count 16/17, startup 87/89 ms và CPU tiến trình 55/65 ms trong cửa sổ idle 8 giây. Sáu lượt báo cáo fixture headless Windows được ghi độc lập trong CI. [Mẫu RC.7](docs/lite/examples/NHEVIO_RUNTIME.md)
+
+Windows x64 RC.7 ghi ba lượt tắt và ba lượt bật log trên cùng chương trình test headless. Mỗi lượt gửi 2.048 cập nhật bộ đếm và 64 span. Median chi phí đoạn producer tắt/bật là 49/261 µs, chờ `finish` là 0/5,524 ms và mức tăng Private Bytes của tiến trình test là 0/108 KiB. Median file log khi bật là 25.743 byte. Các mẫu Windows nằm trong job annotations. [Windows CI](https://github.com/huykhue-maker/ctdozlite/actions/runs/48902718425)
