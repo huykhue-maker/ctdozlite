@@ -8,11 +8,11 @@ Repository: https://github.com/huykhue-maker/ctdozlite
 
 Branch: lite/implementation
 
-Commit: 42cd025f1f079c24fe92d792edf2a4c7058df75f
+Commit: 0597bd885148941b84be3035b9a4252880581868
 
-Version: 0.1.7-rc.6
+Version: 0.1.7-rc.7
 
-Build Unix seconds: 1797008834
+Build Unix seconds: 1797033756
 
 Source state: clean
 
@@ -30,15 +30,15 @@ Instrumentation: 1
 
 Branch URL: https://github.com/huykhue-maker/ctdozlite/tree/lite/implementation
 
-Source: https://github.com/huykhue-maker/ctdozlite/tree/42cd025f1f079c24fe92d792edf2a4c7058df75f
+Source: https://github.com/huykhue-maker/ctdozlite/tree/0597bd885148941b84be3035b9a4252880581868
 
-- [AGENTS.md](https://github.com/huykhue-maker/ctdozlite/blob/42cd025f1f079c24fe92d792edf2a4c7058df75f/AGENTS.md)
-- [PROJECT_SPEC.md](https://github.com/huykhue-maker/ctdozlite/blob/42cd025f1f079c24fe92d792edf2a4c7058df75f/PROJECT_SPEC.md)
-- [HANDOVER.md](https://github.com/huykhue-maker/ctdozlite/blob/42cd025f1f079c24fe92d792edf2a4c7058df75f/HANDOVER.md)
-- [PERFORMANCE_BASELINE.md](https://github.com/huykhue-maker/ctdozlite/blob/42cd025f1f079c24fe92d792edf2a4c7058df75f/PERFORMANCE_BASELINE.md)
-- [KNOWN_ISSUES.md](https://github.com/huykhue-maker/ctdozlite/blob/42cd025f1f079c24fe92d792edf2a4c7058df75f/KNOWN_ISSUES.md)
-- [RUNTIME_LOG_SPEC.md](https://github.com/huykhue-maker/ctdozlite/blob/42cd025f1f079c24fe92d792edf2a4c7058df75f/RUNTIME_LOG_SPEC.md)
-- [OBSERVABILITY_MAP.md](https://github.com/huykhue-maker/ctdozlite/blob/42cd025f1f079c24fe92d792edf2a4c7058df75f/OBSERVABILITY_MAP.md)
+- [AGENTS.md](https://github.com/huykhue-maker/ctdozlite/blob/0597bd885148941b84be3035b9a4252880581868/AGENTS.md)
+- [PROJECT_SPEC.md](https://github.com/huykhue-maker/ctdozlite/blob/0597bd885148941b84be3035b9a4252880581868/PROJECT_SPEC.md)
+- [HANDOVER.md](https://github.com/huykhue-maker/ctdozlite/blob/0597bd885148941b84be3035b9a4252880581868/HANDOVER.md)
+- [PERFORMANCE_BASELINE.md](https://github.com/huykhue-maker/ctdozlite/blob/0597bd885148941b84be3035b9a4252880581868/PERFORMANCE_BASELINE.md)
+- [KNOWN_ISSUES.md](https://github.com/huykhue-maker/ctdozlite/blob/0597bd885148941b84be3035b9a4252880581868/KNOWN_ISSUES.md)
+- [RUNTIME_LOG_SPEC.md](https://github.com/huykhue-maker/ctdozlite/blob/0597bd885148941b84be3035b9a4252880581868/RUNTIME_LOG_SPEC.md)
+- [OBSERVABILITY_MAP.md](https://github.com/huykhue-maker/ctdozlite/blob/0597bd885148941b84be3035b9a4252880581868/OBSERVABILITY_MAP.md)
 
 
 ## Instructions for AI-assisted maintenance
@@ -64,17 +64,17 @@ See RUNTIME_LOG_SPEC.md for data sources and the reasons unavailable counters ar
 ## Runtime Records
 
 ```jsonl
-{"build_commit":"42cd025f1f079c24fe92d792edf2a4c7058df75f","data":{"elapsed_session_us":51,"environment":{"gpu_driver_storage_codecs":null,"logical_processors_available":4,"logical_processors_system":null,"memory_load_pct":null,"on_ac":null,"os_family":"linux","platform":null,"ram_bytes":null,"target_arch":"x86_64"}},"event":"STARTUP_BEGIN","product_version":"0.1.7-rc.6","session_id":"ae56c38784e1b8d8","subsystem":"lifecycle","unix_ms":1797009063133}
-{"build_commit":"42cd025f1f079c24fe92d792edf2a4c7058df75f","data":{"codec_supervisors":0,"counters":{"cpu_100ns":null,"handle_count":null,"io_read_bytes":null,"io_read_operations":null,"io_write_bytes":null,"io_write_operations":null,"page_fault_count":null,"peak_working_set_bytes":null,"private_bytes":null,"private_working_set_bytes":null,"working_set_bytes":null},"cpu_machine_pct":null,"cpu_one_logical_pct":null,"idle":false,"interval_ms":null,"memory_load_pct":null,"on_ac":null,"profile_code":0,"scope":"current_process_only","system_commit_bytes":null,"system_commit_limit_bytes":null},"event":"RESOURCE_SAMPLE","product_version":"0.1.7-rc.6","session_id":"ae56c38784e1b8d8","subsystem":"process","unix_ms":1797009063134}
-{"build_commit":"42cd025f1f079c24fe92d792edf2a4c7058df75f","data":{"drain":{"count":0,"items":0,"max_us":0,"mean_us":null,"total_us":0},"drain_budget_hits":0,"dropped_records":0,"frame_bucket_counts":[0,0,0,0,0,0,0,0],"frame_bucket_upper_ms":[2,4,8,16,32,64,128],"frame_p50_upper_ms":null,"frame_p95_upper_ms":null,"frame_p99_upper_ms":null,"gui_updates":{"count":0,"items":0,"max_us":0,"mean_us":null,"total_us":0},"texture_cache":null,"texture_evictions":0,"texture_uploads":{"count":0,"items":0,"max_us":0,"mean_us":null,"total_us":0},"wasm_calls":{"count":0,"items":0,"max_us":0,"mean_us":null,"total_us":0},"wasm_errors":0},"event":"AGGREGATE","product_version":"0.1.7-rc.6","session_id":"ae56c38784e1b8d8","subsystem":"gui","unix_ms":1797009063134}
-{"build_commit":"42cd025f1f079c24fe92d792edf2a4c7058df75f","data":{"elapsed_session_us":149316},"event":"LOGIN_BEGIN","product_version":"0.1.7-rc.6","session_id":"ae56c38784e1b8d8","subsystem":"auth","unix_ms":1797009063282}
-{"build_commit":"42cd025f1f079c24fe92d792edf2a4c7058df75f","data":{"elapsed_session_us":158351},"event":"FIRST_WINDOW_VISIBLE","product_version":"0.1.7-rc.6","session_id":"ae56c38784e1b8d8","subsystem":"gui","unix_ms":1797009063291}
-{"build_commit":"42cd025f1f079c24fe92d792edf2a4c7058df75f","data":{"elapsed_session_us":158363},"event":"IDLE_BEGIN","product_version":"0.1.7-rc.6","session_id":"ae56c38784e1b8d8","subsystem":"lifecycle","unix_ms":1797009063291}
-{"build_commit":"42cd025f1f079c24fe92d792edf2a4c7058df75f","data":{"elapsed_session_us":164896},"event":"APPLICATION_READY","product_version":"0.1.7-rc.6","session_id":"ae56c38784e1b8d8","subsystem":"gui","unix_ms":1797009063297}
-{"build_commit":"42cd025f1f079c24fe92d792edf2a4c7058df75f","data":{"elapsed_session_us":266604},"event":"LOGIN_FAILED","product_version":"0.1.7-rc.6","session_id":"ae56c38784e1b8d8","subsystem":"auth","unix_ms":1797009063399}
-{"build_commit":"42cd025f1f079c24fe92d792edf2a4c7058df75f","data":{"elapsed_session_us":10112358},"event":"IDLE_END","product_version":"0.1.7-rc.6","session_id":"ae56c38784e1b8d8","subsystem":"lifecycle","unix_ms":1797009073245}
-{"build_commit":"42cd025f1f079c24fe92d792edf2a4c7058df75f","data":{"elapsed_session_us":10246201},"event":"SHUTDOWN_BEGIN","product_version":"0.1.7-rc.6","session_id":"ae56c38784e1b8d8","subsystem":"lifecycle","unix_ms":1797009073379}
-{"build_commit":"42cd025f1f079c24fe92d792edf2a4c7058df75f","data":{"duration_us":1,"id":12562443197413963993,"items":0,"ok":true,"operation":"media_cleanup","parent":null},"event":"OPERATION_COMPLETE","product_version":"0.1.7-rc.6","session_id":"ae56c38784e1b8d8","subsystem":"media","unix_ms":1797009073379}
-{"build_commit":"42cd025f1f079c24fe92d792edf2a4c7058df75f","data":{"codec_supervisors":0,"counters":{"cpu_100ns":null,"handle_count":null,"io_read_bytes":null,"io_read_operations":null,"io_write_bytes":null,"io_write_operations":null,"page_fault_count":null,"peak_working_set_bytes":null,"private_bytes":null,"private_working_set_bytes":null,"working_set_bytes":null},"cpu_machine_pct":null,"cpu_one_logical_pct":null,"idle":false,"interval_ms":10245,"memory_load_pct":null,"on_ac":null,"profile_code":2,"scope":"current_process_only","system_commit_bytes":null,"system_commit_limit_bytes":null},"event":"RESOURCE_SAMPLE","product_version":"0.1.7-rc.6","session_id":"ae56c38784e1b8d8","subsystem":"process","unix_ms":1797009073379}
-{"build_commit":"42cd025f1f079c24fe92d792edf2a4c7058df75f","data":{"drain":{"count":3,"items":6,"max_us":151,"mean_us":67,"total_us":201},"drain_budget_hits":0,"dropped_records":0,"frame_bucket_counts":[8,0,1,0,0,0,0,0],"frame_bucket_upper_ms":[2,4,8,16,32,64,128],"frame_p50_upper_ms":null,"frame_p95_upper_ms":null,"frame_p99_upper_ms":null,"gui_updates":{"count":9,"items":0,"max_us":6540,"mean_us":1488,"total_us":13397},"texture_cache":{"budget_bytes":25165824,"estimated_rgba_bytes":0,"item_count":0},"texture_evictions":0,"texture_uploads":{"count":0,"items":0,"max_us":0,"mean_us":null,"total_us":0},"wasm_calls":{"count":0,"items":0,"max_us":0,"mean_us":null,"total_us":0},"wasm_errors":0},"event":"AGGREGATE","product_version":"0.1.7-rc.6","session_id":"ae56c38784e1b8d8","subsystem":"gui","unix_ms":1797009073379}
-{"build_commit":"42cd025f1f079c24fe92d792edf2a4c7058df75f","data":null,"event":"SHUTDOWN_COMPLETE","product_version":"0.1.7-rc.6","session_id":"ae56c38784e1b8d8","subsystem":"lifecycle","unix_ms":1797009073379}
+{"build_commit":"0597bd885148941b84be3035b9a4252880581868","data":{"elapsed_session_us":21,"environment":{"gpu_driver_storage_codecs":null,"logical_processors_available":4,"logical_processors_system":null,"memory_load_pct":null,"on_ac":null,"os_family":"linux","platform":null,"ram_bytes":null,"target_arch":"x86_64"}},"event":"STARTUP_BEGIN","product_version":"0.1.7-rc.7","session_id":"25ee9bc31036c58a","subsystem":"lifecycle","unix_ms":1797033936460}
+{"build_commit":"0597bd885148941b84be3035b9a4252880581868","data":{"codec_supervisors":0,"counters":{"cpu_100ns":null,"handle_count":null,"io_read_bytes":null,"io_read_operations":null,"io_write_bytes":null,"io_write_operations":null,"page_fault_count":null,"peak_working_set_bytes":null,"private_bytes":null,"private_working_set_bytes":null,"working_set_bytes":null},"cpu_machine_pct":null,"cpu_one_logical_pct":null,"idle":false,"interval_ms":null,"memory_load_pct":null,"on_ac":null,"profile_code":0,"scope":"current_process_only","system_commit_bytes":null,"system_commit_limit_bytes":null},"event":"RESOURCE_SAMPLE","product_version":"0.1.7-rc.7","session_id":"25ee9bc31036c58a","subsystem":"process","unix_ms":1797033936461}
+{"build_commit":"0597bd885148941b84be3035b9a4252880581868","data":{"drain":{"count":0,"items":0,"max_us":0,"mean_us":null,"total_us":0},"drain_budget_hits":0,"dropped_records":0,"frame_bucket_counts":[0,0,0,0,0,0,0,0],"frame_bucket_upper_ms":[2,4,8,16,32,64,128],"frame_p50_upper_ms":null,"frame_p95_upper_ms":null,"frame_p99_upper_ms":null,"gui_updates":{"count":0,"items":0,"max_us":0,"mean_us":null,"total_us":0},"texture_cache":null,"texture_evictions":0,"texture_uploads":{"count":0,"items":0,"max_us":0,"mean_us":null,"total_us":0},"wasm_calls":{"count":0,"items":0,"max_us":0,"mean_us":null,"total_us":0},"wasm_errors":0},"event":"AGGREGATE","product_version":"0.1.7-rc.7","session_id":"25ee9bc31036c58a","subsystem":"gui","unix_ms":1797033936461}
+{"build_commit":"0597bd885148941b84be3035b9a4252880581868","data":{"elapsed_session_us":89072},"event":"LOGIN_BEGIN","product_version":"0.1.7-rc.7","session_id":"25ee9bc31036c58a","subsystem":"auth","unix_ms":1797033936549}
+{"build_commit":"0597bd885148941b84be3035b9a4252880581868","data":{"elapsed_session_us":96379},"event":"FIRST_WINDOW_VISIBLE","product_version":"0.1.7-rc.7","session_id":"25ee9bc31036c58a","subsystem":"gui","unix_ms":1797033936556}
+{"build_commit":"0597bd885148941b84be3035b9a4252880581868","data":{"elapsed_session_us":96384},"event":"IDLE_BEGIN","product_version":"0.1.7-rc.7","session_id":"25ee9bc31036c58a","subsystem":"lifecycle","unix_ms":1797033936556}
+{"build_commit":"0597bd885148941b84be3035b9a4252880581868","data":{"elapsed_session_us":102368},"event":"APPLICATION_READY","product_version":"0.1.7-rc.7","session_id":"25ee9bc31036c58a","subsystem":"gui","unix_ms":1797033936562}
+{"build_commit":"0597bd885148941b84be3035b9a4252880581868","data":{"elapsed_session_us":183777},"event":"LOGIN_FAILED","product_version":"0.1.7-rc.7","session_id":"25ee9bc31036c58a","subsystem":"auth","unix_ms":1797033936643}
+{"build_commit":"0597bd885148941b84be3035b9a4252880581868","data":{"elapsed_session_us":10088149},"event":"IDLE_END","product_version":"0.1.7-rc.7","session_id":"25ee9bc31036c58a","subsystem":"lifecycle","unix_ms":1797033946548}
+{"build_commit":"0597bd885148941b84be3035b9a4252880581868","data":{"elapsed_session_us":10219920},"event":"SHUTDOWN_BEGIN","product_version":"0.1.7-rc.7","session_id":"25ee9bc31036c58a","subsystem":"lifecycle","unix_ms":1797033946680}
+{"build_commit":"0597bd885148941b84be3035b9a4252880581868","data":{"duration_us":0,"id":2733293285953422731,"items":0,"ok":true,"operation":"media_cleanup","parent":null},"event":"OPERATION_COMPLETE","product_version":"0.1.7-rc.7","session_id":"25ee9bc31036c58a","subsystem":"media","unix_ms":1797033946680}
+{"build_commit":"0597bd885148941b84be3035b9a4252880581868","data":{"codec_supervisors":0,"counters":{"cpu_100ns":null,"handle_count":null,"io_read_bytes":null,"io_read_operations":null,"io_write_bytes":null,"io_write_operations":null,"page_fault_count":null,"peak_working_set_bytes":null,"private_bytes":null,"private_working_set_bytes":null,"working_set_bytes":null},"cpu_machine_pct":null,"cpu_one_logical_pct":null,"idle":false,"interval_ms":10219,"memory_load_pct":null,"on_ac":null,"profile_code":2,"scope":"current_process_only","system_commit_bytes":null,"system_commit_limit_bytes":null},"event":"RESOURCE_SAMPLE","product_version":"0.1.7-rc.7","session_id":"25ee9bc31036c58a","subsystem":"process","unix_ms":1797033946680}
+{"build_commit":"0597bd885148941b84be3035b9a4252880581868","data":{"drain":{"count":3,"items":6,"max_us":142,"mean_us":72,"total_us":218},"drain_budget_hits":0,"dropped_records":0,"frame_bucket_counts":[8,0,1,0,0,0,0,0],"frame_bucket_upper_ms":[2,4,8,16,32,64,128],"frame_p50_upper_ms":null,"frame_p95_upper_ms":null,"frame_p99_upper_ms":null,"gui_updates":{"count":9,"items":0,"max_us":5984,"mean_us":1441,"total_us":12975},"texture_cache":{"budget_bytes":25165824,"estimated_rgba_bytes":0,"item_count":0},"texture_evictions":0,"texture_uploads":{"count":0,"items":0,"max_us":0,"mean_us":null,"total_us":0},"wasm_calls":{"count":0,"items":0,"max_us":0,"mean_us":null,"total_us":0},"wasm_errors":0},"event":"AGGREGATE","product_version":"0.1.7-rc.7","session_id":"25ee9bc31036c58a","subsystem":"gui","unix_ms":1797033946680}
+{"build_commit":"0597bd885148941b84be3035b9a4252880581868","data":null,"event":"SHUTDOWN_COMPLETE","product_version":"0.1.7-rc.7","session_id":"25ee9bc31036c58a","subsystem":"lifecycle","unix_ms":1797033946680}

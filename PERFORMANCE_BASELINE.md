@@ -47,7 +47,7 @@ Balanced mặc định giữ ngân sách texture 24 MiB khi hệ thống không 
 | Process write bytes trong riêng cửa sổ idle | 0 | 0 |
 | File runtime sau khởi động và thoát | 0 byte | 8.874 byte |
 
-Mức chênh RSS quan sát được là 0,29 MiB. Mẫu nhỏ và startup dao động, nên chưa quy mức chênh khởi động hoặc CPU cho riêng logger. I/O không có write trong cửa sổ idle tám giây, ngoài các batch khi mở và thoát. Thử nghiệm không đo wakeups, frame pacing của compositor, logged-in workload, power hoặc mức overhead trên Windows. TestKit Standard trên ASUS cho phép chạy hai lượt với mặc định và `NHEVIO_RUNTIME_LOG=off`. [Log mẫu từ hồ sơ tổng hợp](docs/lite/examples/NHEVIO_RUNTIME.md)
+Mức chênh RSS quan sát được là 0,29 MiB. Mẫu nhỏ và startup dao động, nên chưa quy mức chênh khởi động hoặc CPU cho riêng logger. I/O không có write trong cửa sổ idle tám giây, ngoài các batch khi mở và thoát. Thử nghiệm không đo wakeups, frame pacing của compositor, logged-in workload, power hoặc mức overhead trên Windows. TestKit Standard trên ASUS cho phép chạy hai lượt với mặc định và `NHEVIO_RUNTIME_LOG=off`. [Log mẫu RC.6 từ hồ sơ tổng hợp](https://github.com/huykhue-maker/ctdozlite/blob/075f23d0ddc7751640438cc5c652862aaf799916/docs/lite/examples/NHEVIO_RUNTIME.md)
 
 Tái tạo đối chứng trên Linux dev với Xvfb, X11/XTest và `xwininfo` đã cài.
 
@@ -63,3 +63,6 @@ Lần thử song song với Full đã hết thời gian chờ cửa sổ Nhevio 
 ## Thời gian flush Runtime Log RC.7
 
 Fixture logger trong tiến trình test riêng gửi 2.048 cập nhật bộ đếm và 64 span tổng hợp. Lượt Linux bật log có median thời gian chờ sau workload là 10,09 ms với vòng chờ cũ và 1,41 ms khi nhận tín hiệu từ writer. Mỗi cấu hình có ba mẫu, thời gian này chỉ đo lần gọi `finish`. Median thời gian gọi producer bật log lần lượt là 156 và 158 µs cho toàn bộ lượt. Số đo gồm lập lịch của tiến trình test và I/O của hệ thống runner. Các số đo này chưa đại diện cho GUI hoặc hiệu năng máy thật.
+
+
+Đối chứng GUI Xvfb cho `0597bd885148941b84be3035b9a4252880581868` lặp phương pháp RC.6 trên binary mới. Median RSS tắt/bật là 136,31/136,59 MiB, thread count 16/17, startup 87/89 ms và CPU tiến trình 55/65 ms trong cửa sổ idle 8 giây. Sáu lượt báo cáo fixture headless Windows được ghi độc lập trong CI. [Mẫu RC.7](docs/lite/examples/NHEVIO_RUNTIME.md)
