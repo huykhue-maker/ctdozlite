@@ -35,6 +35,6 @@ What we will do, in one paragraph, present tense.
 
 | ADR | Title | Status |
 | :--- | :--- | :--- |
-| — | No decisions recorded yet | — |
+| [0004](0004-nhevio-user-setup.md) | Bộ cài Nhevio theo người dùng | Đề xuất |
 
 Related domain language lives in [`/GLOSSARY.md`](../../GLOSSARY.md).
