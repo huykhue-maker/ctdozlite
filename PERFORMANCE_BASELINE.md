@@ -81,3 +81,14 @@ Fixture SQLite trên Linux ghi 2.048 tin tổng hợp vào tệp mới. Cả hai
 Mức chênh trên fixture phản ánh thời gian ghi và kích thước WAL, chưa đo I/O vật lý, pin hay hiệu năng trên ASUS. Cấu hình WAL và auto-checkpoint của ứng dụng giữ nguyên. [Fixture](src/store.rs)
 
 Fixture giao diện Linux Xvfb 35 giây đi qua 512 hội thoại với ba tập 1.000/10.000/50.000 tin và 1.178 frame. SQLite quick_check, worker join và nhả texture handle đều đạt. Quan sát từ ngoài mỗi khoảng 250 ms ghi 146 mẫu. Sau setup, fixture giữ 14 luồng, 13 file descriptor và không có tiến trình con quan sát được. Peak RSS 133,16 MiB, hai chặng cuối giữ 129,64 MiB trong các mẫu thu được. Đây là fixture tăng tốc trên Linux, chưa xác minh giải phóng bộ nhớ driver GPU, handle Windows hay thiết bị gọi.
+
+### Đối chứng SQLite độc lập trên ASUS ngày 12/12/2026
+
+Windows 11 Home Single Language x64 build 26300.9974, Core Ultra 5 125H (14 nhân, 18 luồng) và NVMe Samsung 512 GB. Phép đo dùng Python 3.15.2 x64 với SQLite 3.53.4. Lấy schema bảng, index, cột snapshot và câu INSERT từ `src/store.rs` tại `8c49004`. Dùng 2.048 tin tổng hợp theo fixture RC.8, một DB mới mỗi lượt, WAL, `synchronous=NORMAL`, `wal_autocheckpoint=0` và cùng câu lệnh đã cache ở cả hai biến thể. Mỗi biến thể có ba lượt xen kẽ. Mỗi DB đạt đủ 2.048 hàng và `PRAGMA quick_check(1)` trả `ok`.
+
+| Median | Autocommit mỗi tin | 256 tin mỗi transaction |
+| --- | ---: | ---: |
+| Thời gian ghi | 57,617 ms | 6,545 ms |
+| WAL trước checkpoint | 29.111.952 byte | 712.792 byte |
+
+Tệp cục bộ `dist/nhevio-local/sqlite-cpython-20261212T135731410851Z/SQLITE_AB.json` lưu cả sáu mẫu. Phép đo có phạm vi SQLite qua CPython. Baseline Windows của binary RC.8, Runtime Log và TestKit Standard vẫn cần chạy. [Fixture Rust để đối chiếu](tests/fixtures/rc8_sqlite_batch.rs)

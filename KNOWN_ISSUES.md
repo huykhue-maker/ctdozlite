@@ -9,3 +9,5 @@
 
 - RC.8 cần Windows MSVC và Independent Audit CI. Khi kiểm tra lại tại `d596669`, API dispatch của cả hai workflow vẫn trả HTTP 422 `Actions has been disabled for this repository`. Hai workflow thuộc nhánh `lite/implementation` và chưa có trên nhánh mặc định `main`. [Mốc đã xác minh và bước tiếp](HANDOVER.md)
 - Các tuyến mạng nền RC.8 đã có fixture Loopback cho WS, lp_chat/lp_control dùng chung gate và retry theo HTTP. Login/sync thực tế, quota theo nhiều API, hoạt động với thiết bị media thật và DPAPI migration RC.7 → RC.8 vẫn cần kiểm tra ở Windows. Thread count, GPU/backend và CPU/RAM codec theo tiến trình con chưa được thêm vào Runtime Log.
+
+- Lượt ASUS ngày 12/12/2026 đã có launcher Windows x64 cục bộ và phép đối chứng SQLite độc lập. Lượt cài Rust `1.100.1` gặp timeout khi tải các thành phần ghim. Cần chạy launcher sau khi toolchain sẵn sàng để xác minh hai ZIP, regression và Runtime Log A/B, rồi lấy TestKit Standard trước khi điều chỉnh profile. [Bàn giao](HANDOVER.md) · [Baseline](PERFORMANCE_BASELINE.md)
