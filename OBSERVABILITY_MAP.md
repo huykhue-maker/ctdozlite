@@ -16,7 +16,6 @@ Các chuỗi event và operation là API báo cáo. Duy trì bảng khi đổi h
 | AGGREGATE.gui_updates, drain, texture_uploads, frame buckets | `src/gui.rs` `update`, `check_events`, `upload_decoded_texture` | Callback wall time, đếm event, budget hits, ước tính RGBA đã tải, tổng kích thước LRU, ngân sách và eviction. Fixture GUI độc lập, không đo VRAM. |
 | RESOURCE_SAMPLE, media_cleanup | `src/lifecycle_diagnostics.rs`, `src/codec_process.rs`, `src/media.rs` | Current-process counters theo Windows API. `LIVE` theo các supervisor streaming. Media cleanup app shutdown và regression child có ống bị block. |
 | PANIC_OBSERVED, GUI_EXIT_ERROR, CRASH_DETECTED, ABNORMAL_TERMINATION, LOG_RECREATED, LOG_LIMIT_REACHED, ANOMALY | `src/main.rs`, `src/lifecycle_diagnostics.rs` | Fixed enum, ký hiệu bounded tail, cap và batch. Test phân loại lỗi GUI và panic, lỗi lưu trữ, phục hồi, cap và dữ liệu giả nhạy cảm. |
+| NETWORK_AUTHENTICATION_REFUSED, NETWORK_ACCESS_REFUSED, NETWORK_BACKOFF_REQUESTED, ws_outbound_queued | `src/session.rs`, `src/socket.rs` | Quyết định mạng nền theo thế hệ phiên và độ sâu hàng đợi gửi active. Fixture HTTP/WebSocket loopback xác minh từ chối, cooldown, resume và cursor. |
 
 Instrumentation chưa có trong bảng cần được kiểm chứng trước khi thêm. Ưu tiên cache tin/ảnh ngoài LRU texture, media theo phiên, độ phủ cây tiến trình, SQLite contention và các phép đo resource theo từng trạng thái.
-
-| NETWORK_AUTHENTICATION_REFUSED, NETWORK_ACCESS_REFUSED, NETWORK_BACKOFF_REQUESTED, ws_outbound_queued | `src/session.rs`, `src/socket.rs` | Quyết định mạng nền theo thế hệ phiên và độ sâu hàng đợi gửi active. Fixture HTTP/WebSocket loopback xác minh từ chối, cooldown, resume và cursor. |
