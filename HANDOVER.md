@@ -206,6 +206,28 @@ Bản `e647d46` xuất `ZaloLite-Windows-x64-TestKit.zip` (32.606.163 byte), g�
 
 - Clone công khai và fetch xác nhận `origin/lite/implementation` tại `14be5e2c919381f93d558d7719889487deb7d79c`. Commit tooling cục bộ `8c49004` thêm [launcher Windows x64](scripts/build-nhevio-windows.ps1), dùng chung bước staging PE/DLL với workflow và giữ báo cáo TestKit headless trong evidence. Tám invariant repo và kiểm tra cú pháp PowerShell của launcher, script gói và bước staging đều đạt.
 - ASUS Vivobook S16 S5606MA có Core Ultra 5 125H (14 nhân, 18 luồng), RAM 16 GB, NVMe Samsung 512 GB và Intel Arc driver `32.0.101.6127`. Windows 11 Home Single Language x64 báo build `26300.9974`, màn hình 3200 × 2000 tại 119 Hz và DPI 200%. Lúc kiểm tra đầu, C: còn 73,3 GiB, D: 43,6 GiB và RAM khả dụng khoảng 2,9 GiB. Dùng `-Jobs 1` khi build lần đầu.
-- Rustup x64 đã cài sau khi xác minh SHA-256 từ nguồn chính thức. Các gói Rust `1.100.1` tải chậm hoặc timeout, kể cả thử tải từng đoạn qua IPv4. Visual Studio Build Tools 2022 đã bắt đầu cài MSVC v143, Windows SDK 26100 và CMake theo phê duyệt. Chạy [preflight và launcher](docs/lite/RUN_LITE_WINDOWS.md#build-và-đóng-gói-cục-bộ) sau khi cài xong.
+- Rustup x64 đã cài sau khi xác minh SHA-256 từ nguồn chính thức. Các gói Rust `1.100.1` ban đầu gặp timeout. Đã hoàn tất Rust, MSVC v143, Windows SDK 26100 và CMake. [Preflight và launcher](docs/lite/RUN_LITE_WINDOWS.md#build-và-đóng-gói-cục-bộ) đã chạy thành công.
 - Windows đã có phép đo đối chứng SQLite 2.048 tin tổng hợp ở lớp SQL. Median 57,617 → 6,545 ms và WAL 29.111.952 → 712.792 byte. Xem phương pháp, phạm vi và đường dẫn số liệu trong [baseline](PERFORMANCE_BASELINE.md#đối-chứng-sqlite-độc-lập-trên-asus-ngày-12122026).
 - Hai artifact RC.7 phía trên vẫn có metadata và digest công khai, API tải ZIP ẩn danh trả HTTP 401. Sau khi có bản cục bộ đã xác minh, giữ riêng mỗi build và checksum trong thư mục `verified/` theo commit. Khôi phục bản cũ từ thư mục riêng và bản sao hồ sơ tương ứng dưới cùng người dùng Windows. [Cách quay lại bản trước](docs/lite/RUN_LITE_WINDOWS.md#cập-nhật-và-quay-lại-bản-trước)
+
+## Bàn giao ASUS RC.9 ngày 12/12/2026
+
+- Mốc phục hồi RC.8 `c1b1960198098f646b2ef0163f518f64c21ce2cd` đã được xác minh lại. Lỗi timeout Rust ở ghi chú tháng 12 phía trên đã được xử lý. Dùng Rust 1.100.1, MSVC 14.44.35207, SDK 10.0.26100.0 và cache có sẵn. Không ghi đè gói cũ. [Launcher](scripts/build-nhevio-windows.ps1) chạy offline với `-Jobs 1 -SmokeFfmpeg <đường dẫn FFmpeg>`.
+- `1eca374` cache câu lệnh cho tin trùng. `d057f12` quản lý child media, thêm số liệu Runtime Log. `f0c211991b4924f4d105e432b3dbdedbff2ad273` là commit đóng gói RC.9. Không thay giao thức, app ID, DPAPI, schema SQLite, profile mặc định hoặc backend codec.
+- RC.8 vượt qua 402 Lite và 9 TestKit. RC.9 vượt qua 403 Lite và 9 TestKit trên Windows x64. Kiểm tra gói gồm PE AMD64, DLL app-local, Unicode, lựa chọn hồ sơ phục hồi, FFmpeg tổng hợp, headless tự động, hủy trước chạy và sau khi kiểm tra gói. Hai ZIP mỗi mốc có cùng Nhevio.exe. RC.9 có EXE 55.222.272 byte, SHA-256 `66e43b26f83edeb30e69fa666031aba15707052b9e4aa4e42eee87c7afdc57b9`. Chữ ký số và FFmpeg không nằm trong gói.
+- Dưới `D:\Nhevio-Development\dist\nhevio-local\`, giữ `c1b196019809-20261212T150100800Z\verified\` và `f0c211991b49-20261212T154234918Z\verified\`. Tệp `SHA256SUMS.txt` cùng cấp ZIP. Manifest từng tệp ở bên trong ZIP.
+
+| Mốc | ZIP | SHA-256 |
+| --- | --- | --- |
+| RC.8 | Nhevio-Windows-x64-Portable.zip | `d87a04e7e3d51a560d8749412748c1db5a800db1726d18108fb2b53946306882` |
+| RC.8 | Nhevio-Windows-x64-Developer-TestKit.zip | `a7db258ef5464626759312a7d70a2ae9b206032d55c252116c2aee77b2c6b218` |
+| RC.9 | Nhevio-Windows-x64-Portable.zip | `b17d8841591eb961e27e4e8090bca72567d9e3e4f8ffb4b396e4f65522dbcb51` |
+| RC.9 | Nhevio-Windows-x64-Developer-TestKit.zip | `5db67ae061f32b90f89fb701f35d1b34e96558cf52d8adfd0a071732c36cd0e3` |
+
+[Kiểm toán và phương pháp](docs/lite/ASUS_RC9_AUDIT.md) · [Baseline](PERFORMANCE_BASELINE.md) · [Tồn tại](KNOWN_ISSUES.md). Bằng chứng thô trong `audit-asus-rc8-rc9/` chỉ giữ cục bộ. Để [quay lại](docs/lite/RUN_LITE_WINDOWS.md#cập-nhật-và-quay-lại-bản-trước), thoát hẳn RC.9, xác nhận đã dừng, giải nén Portable RC.8 vào thư mục khác và dùng bản sao dữ liệu trước cập nhật trên cùng máy và cùng tài khoản Windows. Giữ riêng dữ liệu phát sinh sau cập nhật. Không chép đè một DB đang mở.
+
+### Kết luận đối chứng
+
+Cả hai Standard đã hoàn tất, mỗi lượt 210 mẫu, 18 bước đạt, bỏ qua real_usage. Các tệp `RC8-standard/Reports/AI_HANDOFF_ALL.zip` và `RC9-standard/Reports/AI_HANDOFF_ALL.zip` trong thư mục audit có SHA-256 lần lượt `be52c5f639ea856179f4ea66cd5fb09ade523654c4b8223bc57f203c9dc4db11` và `50f2928f733ea721b51d8a0253f294876f98eda2fd95b7aac96d18d438da1208`. Xem `COMPARISON.json`, `IDLE_FOCUS.json`, `REPLAY_FINAL_AB.json`, `MEDIA_STOP_FINAL_AB.json`, `RUNTIME_WAL_AB.json`, `DPI.json` và `SYNTHETIC_RUNTIME.md` trong từng lượt Standard. Các tệp này chỉ có ở máy thử nghiệm.
+
+Giữ RC.9 làm ứng viên thử nghiệm trên ASUS nhờ sửa lỗi hủy chuyển mã và giảm chi phí xử lý tin trùng. CPU toàn pha idle 0,1300% vượt mục tiêu, cần lặp với focus cố định và kiểm tra các đợt tải khi đổi focus. Chưa thay đổi chính sách mặc định. IME, Sleep/Wake, đăng nhập, đồng bộ, thiết bị thật và soak dài cần đợt có người tham gia. Không dùng hồ sơ cá nhân để tự động kiểm thử.

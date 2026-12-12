@@ -1,13 +1,14 @@
 # Việc còn xác minh
 
-- Đã đối chiếu ZIP TestKit 2.0 gốc với bản build `8800868`. Cần báo cáo mới cùng điều kiện khi thử RC và các lượt riêng sau đăng nhập, sau media và sau cuộc gọi. [Baseline](PERFORMANCE_BASELINE.md)
-- Cần kiểm tra Windows desktop ở DPI 125–200%, màn hình 120 Hz, IME tiếng Việt, tray, Sleep/Wake, QR, Sync V1/V2 và thiết bị nghe gọi trên hồ sơ thử nghiệm. Fixture kiểm tra luồng tổng hợp ở phạm vi riêng.
+## RC.9 trên ASUS
+
+- CPU idle toàn pha RC.9 là 0,1300%, cao hơn mục tiêu 0,1%. Khoảng nền ổn định cùng điều kiện có CPU tương đương RC.8. Cần lặp lại với focus cố định và đo các đợt CPU khi đổi focus. Mở lại phản hồi WM_NULL sau 345 ms so với 38 ms ở RC.8, cần lặp lại để đánh giá.
+
+- Standard dùng hồ sơ tạm chưa đăng nhập. Còn chờ IME tiếng Việt, bố cục hẹp ở các DPI khác, màn hình phụ, Sleep/Wake, thao tác trực tiếp trên icon khay, khởi động lại Explorer, tài khoản thử nghiệm, QR, đồng bộ V1/V2, pin và chạy dài ngày. TestKit điều khiển cửa sổ sở hữu qua PID, HWND và stdin.
+- Trên cửa sổ RC.9, `GetDpiForWindow` cho 192 DPI và egui ghi 200%. Cả hai probe Standard cho `primary_scale_percent=180`. Giữ nguyên nguồn đo, chưa kết luận nguyên nhân. Không dùng trường probe đó để suy ra scale từng cửa sổ hoặc độ mượt 120 fps.
+- Các đường WS, lp_chat/lp_control và retry có fixture loopback. Chưa đo quota nhiều API đồng thời, mất mạng dài, tải sau đăng nhập, nhắn tin hoặc gọi thật. Không dùng session cá nhân. Fixture Windows xác minh DPAPI tổng hợp và nâng cấp plaintext. Chưa xác minh chuyển hồ sơ từ bản RC.7 thật.
+- Dò máy ảnh khi cache lạnh có đoạn đồng bộ trên UI. Kênh lệnh worker chưa có giới hạn tổng. Cần đo queue, thời gian chờ Tokio và đường camera thực trên tài khoản thử nghiệm trước khi đổi hành vi. Chưa thử camera, microphone, audio hai chiều hoặc FFmpeg không chịu dừng ở mức driver.
+- [Runtime Log](RUNTIME_LOG_SPEC.md) đã có số luồng, hãng adapter, backend GL và số child media. Chưa tách CPU/RAM từng child, GPU render thực tế, công suất, wakeup, context switch, VRAM, thời gian lock SQLite thuần hoặc riêng phần transform/ghi của Sync V2. Không suy diễn pin từ CPU. [Đối chứng codec](PERFORMANCE_BASELINE.md) chưa đủ cơ sở để thay backend hoặc profile.
+- Windows MSVC và các regression Lite đã chạy cục bộ. GitHub Actions từng trả HTTP 422 ở `d596669`. Chưa có kết quả CI mới, RustSec mới, Clippy hoặc Full cho RC.9. [Bàn giao](HANDOVER.md) · [Kiểm toán](docs/lite/ASUS_RC9_AUDIT.md)
 - Chưa thực hiện tra cứu nhãn hiệu bên ngoài dự án. Tên Nhevio chưa xuất hiện trong checkout trước mốc đổi tên.
 - Artifact thử nghiệm chưa ký số. Giữ cơ chế bảo vệ mặc định của Windows.
-- Hiệu quả GPU, codec và pin cần đủ lượt đo trên phần cứng thật. FFmpeg cài cạnh EXE theo hướng dẫn tiếng Việt. [Chạy trên Windows](docs/lite/RUN_LITE_WINDOWS.md)
-- Runtime Log schema 1 đo tiến trình chính, GUI, snapshot SQLite, WebSocket, Wasmtime và các supervisor codec. GPU, power attribution, bộ nhớ cây tiến trình, SQLite lock waits và media theo phiên lưu `null` hoặc chưa có hook. Thời gian Sync V2 transform và ghi SQLite hiện được đo chung. Xem bảng nguồn và giới hạn trước khi dùng các con số. [Runtime Log Spec](RUNTIME_LOG_SPEC.md)
-
-- RC.8 cần Windows MSVC và Independent Audit CI. Khi kiểm tra lại tại `d596669`, API dispatch của cả hai workflow vẫn trả HTTP 422 `Actions has been disabled for this repository`. Hai workflow thuộc nhánh `lite/implementation` và chưa có trên nhánh mặc định `main`. [Mốc đã xác minh và bước tiếp](HANDOVER.md)
-- Các tuyến mạng nền RC.8 đã có fixture Loopback cho WS, lp_chat/lp_control dùng chung gate và retry theo HTTP. Login/sync thực tế, quota theo nhiều API, hoạt động với thiết bị media thật và DPAPI migration RC.7 → RC.8 vẫn cần kiểm tra ở Windows. Thread count, GPU/backend và CPU/RAM codec theo tiến trình con chưa được thêm vào Runtime Log.
-
-- Lượt ASUS ngày 12/12/2026 đã có launcher Windows x64 cục bộ và phép đối chứng SQLite độc lập. Lượt cài Rust `1.100.1` gặp timeout khi tải các thành phần ghim. Cần chạy launcher sau khi toolchain sẵn sàng để xác minh hai ZIP, regression và Runtime Log A/B, rồi lấy TestKit Standard trước khi điều chỉnh profile. [Bàn giao](HANDOVER.md) · [Baseline](PERFORMANCE_BASELINE.md)

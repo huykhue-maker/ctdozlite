@@ -91,4 +91,61 @@ Windows 11 Home Single Language x64 build 26300.9974, Core Ultra 5 125H (14 nhâ
 | Thời gian ghi | 57,617 ms | 6,545 ms |
 | WAL trước checkpoint | 29.111.952 byte | 712.792 byte |
 
-Tệp cục bộ `dist/nhevio-local/sqlite-cpython-20261212T135731410851Z/SQLITE_AB.json` lưu cả sáu mẫu. Phép đo có phạm vi SQLite qua CPython. Baseline Windows của binary RC.8, Runtime Log và TestKit Standard vẫn cần chạy. [Fixture Rust để đối chiếu](tests/fixtures/rc8_sqlite_batch.rs)
+Tệp cục bộ `dist/nhevio-local/sqlite-cpython-20261212T135731410851Z/SQLITE_AB.json` lưu cả sáu mẫu. Phép đo có phạm vi SQLite qua CPython. Kết quả Windows với Rust và Standard được ghi ở phần tiếp theo. [Fixture Rust để đối chiếu](tests/fixtures/rc8_sqlite_batch.rs)
+
+## Standard và đối chứng RC.8 → RC.9 trên ASUS
+
+[Kiểm toán cục bộ](docs/lite/ASUS_RC9_AUDIT.md) ghi phạm vi, nguồn và giới hạn. Gốc số liệu là `dist/nhevio-local/audit-asus-rc8-rc9/`. Hai lượt Standard dùng cùng trình chạy thử, Balanced mặc định, bật Runtime Log, hồ sơ tổng hợp riêng, nguồn AC và FFmpeg 9.1 app-local. Chỉ số bộ nhớ là median của các mẫu đủ tiến trình. CPU là trung bình có trọng số theo thời gian, quy về 18 luồng logic của máy. Không dùng tổng trung bình của các pha khác nhau.
+
+Mỗi lượt có 210 hàng, 0 khoảng trễ theo ngưỡng TestKit, 18 bước đạt và chỉ bỏ qua real_usage. Phần cứng ASUS S5606MA, iGPU Intel Arc driver 32.0.101.6127, Core Ultra 5 125H, 16 GB, Windows 11 build 26300. Màn hình 3200 × 2000 ở 120 Hz theo EnumDisplaySettingsW. Hai probe báo scale 180%, còn GetDpiForWindow trên HWND RC.9 trả 192 DPI, GetScaleFactorForMonitor từ probe độc lập trả 200% và cả hai callback egui ghi 200%. Không thay đổi cấu hình màn hình. Cả hai lượt có nguồn AC, pin 79%. Probe không xác định power plan. Kiểm tra GUID ngoài lượt chạy khớp Windows Balanced. Lúc bắt đầu còn 2,26 và 3,37 GiB RAM khả dụng.
+
+| Chỉ số | RC.8 c1b1960 | RC.9 f0c2119 |
+| --- | ---: | ---: |
+| Mở đầu, cửa sổ / phản hồi WM_NULL (ms) | 37 / 606 | 37 / 594 |
+| Mở lại, cửa sổ / phản hồi WM_NULL (ms) | 36 / 38 | 37 / 345 |
+| APPLICATION_READY từ lúc khởi tạo logger, đầu / lại (ms) | 498 / 260 | 519 / 266 |
+| Idle, số mẫu bộ nhớ / số khoảng CPU | 45 / 44 | 45 / 44 |
+| Idle, thời gian CPU quan sát (s) | 88,757 | 88,822 |
+| CPU idle toàn pha | 0,05281% | 0,12998% |
+| CPU mất focus ổn định, 21 khoảng | 0,01229% | 0,01228% |
+| CPU thu nhỏ / khay | 0,01794% / 0,01519% | 0,01434% / 0,00505% |
+| Private Bytes idle (MiB) | 77,22 | 70,32 |
+| Working Set idle (MiB) | 125,86 | 122,17 |
+| Private Working Set idle (MiB) | 49,32 | 45,55 |
+| Private Working Set thu nhỏ / khay (MiB) | 52,02 / 52,05 | 55,74 / 55,86 |
+| Thread / handle idle, median TestKit | 19 / 345 | 19 / 345 |
+| Thread / handle khay, median TestKit | 13 / 340 | 13 / 340 |
+| EXE (byte) | 54.968.320 | 55.222.272 |
+| Fixture egui, số callback | 9.362 | 9.238 |
+| Fixture media / sau media, Private Bytes (MiB) | 111,26 / 67,90 | 110,82 / 67,71 |
+
+RC.9 vượt mục tiêu CPU idle 0,1% ở toàn pha. TestKit giữ nhãn idle kể cả lúc đổi focus. Lượt RC.8 có một lần mất focus trong pha, RC.9 có hai lần mất và một lần lấy lại. Ba khoảng tốn CPU nhất của RC.9 kết thúc ở giây 39,55, 41,57 và 51,66 quanh các chuyển trạng thái. Không xác định được nguyên nhân từ tương quan này. Phân tích bổ sung sau khi xem sự kiện chọn cùng cửa sổ từ giây 60 đến trước 105 của phiên mở lại, chỉ lấy khoảng nằm trọn bên trong và không có chuyển focus hay minimize. Mỗi bản dùng 0,09375 giây CPU trên 42,363 và 42,407 giây. Xem `IDLE_FOCUS.json`. Không thay số toàn pha bằng số của đoạn con.
+
+Mỗi bản chỉ có một Standard. Khác biệt tải máy, focus và thời điểm WM_NULL có thể ảnh hưởng kết quả. Chưa đủ căn cứ nói RC.9 tiết kiệm RAM/CPU desktop hoặc mở nhanh hơn. Cả hai phiên mỗi bản có SETTINGS_QUEUE_DRAINED và SHUTDOWN_COMPLETE, exit code 0 và Job Object rỗng. Cả hai fixture 512 hội thoại đều qua quick_check, peak 27 image texture, nhả handle và join worker. Không kết luận về rò VRAM hay thời gian frame hiển thị từ các số này.
+
+### Runtime Log và SQLite WAL
+
+- `RUNTIME_WAL_AB.json` đo binary test của mỗi mốc theo thứ tự ABBA hai lần khi không biên dịch. Mỗi tổ hợp có 12 mẫu. Fixture logger không có renderer, 2.048 cập nhật và 64 span. Khi tắt, median producer đều 19 µs và file 0 byte. Khi bật, producer 123,5 → 127,5 µs, khởi tạo 118 → 129 µs, chờ kết thúc 11,527 → 11,575 ms, Private Bytes tăng 132 → 138 KiB, file median 23.265,5 → 24.278 byte. Độ phân giải CPU chưa đủ để tách chi phí này. Không kết luận về wakeup hoặc điện.
+- Log desktop tổng hợp hai phiên ghi 19.260 → 20.974 byte, không có queue drop. RC.9 có 5 mẫu thread hợp lệ, 0 child media ở màn hình chưa đăng nhập, vendor intel và glow_opengl 3.3. Cận bucket 2 ms chứa 124/128 và 363/365 callback của ứng dụng. Mỗi bản có một callback trên 16 ms. Số callback khác nhau, không có timestamp trình bày từ compositor.
+- Phép ghi 2.048 tin mới chia lô 256, WAL auto-checkpoint tắt trong fixture, cho median 12,501 → 12,159 ms, WAL 712.792 byte ở cả hai. Autocommit đối chứng 82,275 → 81,897 ms, WAL 29.111.952 byte mỗi bản. Việc gộp giao dịch đã có ở RC.8. Không ghi nhận cải thiện write amplification từ thay đổi RC.9.
+
+### Đối chứng chức năng và hiệu năng
+
+- Phép đối chứng trong `REPLAY_FINAL_AB.json` chạy hai binary test Lite MSVC debug liên tiếp theo thứ tự ABBA lặp 3 lần. Mỗi lần tạo một `MessageStore` SQLite trong RAM, chèn 2.048 hàng rồi phát lại 5 lần cùng dữ liệu. So sánh đủ số hàng và nội dung. Không có wal hoặc I/O đĩa trong phép đo này. Đối chứng RC.8 dùng test mới trên nguồn c1b1960, RC.9 dùng test binary từ launcher tại f0c2119. [Tái tạo workload](tests/sqlite_replay_benchmark.rs)
+- Nhánh tin trùng có `raw_json` trước đây biên dịch lại câu UPDATE có nhiều CASE và hàm JSON cho mỗi tin. RC.9 giữ nguyên SQL và tham số, chuyển một câu này sang `prepare_cached`. Với 30 mẫu mỗi bản, median 166,658 → 23,470 ms, P95 210,429 → 25,330 ms. Phép chèn mới có 6 mẫu mỗi bản với median 16,134 → 16,114 ms. Không suy rộng thành tốc độ đồng bộ mạng.
+- `MEDIA_STOP_FINAL_AB.json` dùng [fixture chuyển mã](tests/owned_media_regressions.rs) thay FFmpeg bằng tiến trình con đánh dấu sẵn sàng, chặn ghi stdin và ngủ 4 giây. Đo từ khi yêu cầu thoát đến join, 3 mẫu mỗi bản. RC.8 báo hoàn tất cleanup sau median 13 µs, nhưng child vẫn chạy và trả dữ liệu sau median 4.007,251 ms. RC.9 hủy và join sau median 20,399 ms, từ chối việc mới và báo 0 child còn giữ. Đây là lỗi tái hiện riêng, không phải phép đo thời gian thoát thông thường.
+
+### Media tổng hợp và lựa chọn backend
+
+Thư mục `Media/Reports/` lưu ba lượt độc lập của chế độ Media trong TestKit 2.0. Runner tạm gọi `scenario::run` với mode `media`, dùng FFmpeg 9.1, 240 frame H.264 tổng hợp, 1280 × 720, 30 fps, không mở thiết bị thật. Mỗi dòng đạt 3/3, đủ 240 frame và 0 tiến trình trong job khi kết thúc. Wall time có cả chi phí khởi động. CPU time cộng các luồng của job.
+
+| Tác vụ | Backend | Median wall ms | Median CPU giây |
+| --- | --- | ---: | ---: |
+| Decode | software | 273 | 0,484 |
+| Decode | D3D11VA với hwdownload | 372 | 0,172 |
+| Decode | QSV | 1.022 | 1,016 |
+| Encode | libx264 | 738 | 5,875 |
+| Encode | QSV | 960 | 1,094 |
+| Encode | Media Foundation | 1.091 | 0,828 |
+
+D3D11VA, QSV encode và Media Foundation giảm CPU time nhưng đều tăng wall time trong workload này. Không có phép đo năng lượng, dropped frame hay tải gọi liên tục. Giữ đường software và chính sách Eco, Balanced, Performance hiện có. TestKit không cung cấp đối chứng về độ trễ chat đã đăng nhập hoặc hit rate texture theo từng profile.
