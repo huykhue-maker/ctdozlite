@@ -3170,6 +3170,9 @@ async fn import_sync_v2_message_phases(
     is_last: bool,
     parent: Option<u64>,
 ) -> Result<usize> {
+    if !s.background_allowed() {
+        return Err(crate::session::BackgroundDeferred.into());
+    }
     let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
     let sek = s.zpw_sek.clone().unwrap_or_default();
     let cookie_hdr = format!("zpw_sek={sek}; zpw_uin={uin}");
@@ -3237,6 +3240,7 @@ async fn import_sync_v2_message_phases(
     let partitions = decoded?;
 
     let persist = Span::begin(Operation::SyncV2TransformPersist, parent);
+    let persist_id = persist.id();
     let persisted = (|| {
         let db_path = crate::store::db_path_for_account(&uin);
         let mut store = crate::store::MessageStore::open(&db_path)?;
@@ -3244,7 +3248,7 @@ async fn import_sync_v2_message_phases(
         let mut cached_threads = crate::chat::load_threads_cache_for(&uin);
 
         let mut imported = 0;
-        let mut had_write_errors = false;
+        const MESSAGES_PER_TRANSACTION: usize = 256;
         for part in partitions {
             let (mut thread_id, is_group_hint) = map_sync_v2_partition_id(&part.id);
             let thread_known = cached_threads.iter().any(|t| t.id == thread_id);
@@ -3286,22 +3290,25 @@ async fn import_sync_v2_message_phases(
             }
             let cached_ref = cached_threads.iter().find(|t| t.id == thread_id);
             backfill_sync_v2_partition_quotes(&mut decoded_batch, cached_ref);
-            for (sm, _) in decoded_batch {
-                match store.upsert_message(&sm) {
-                    Ok(true) => imported += 1,
-                    Ok(false) => {}
-                    Err(_) => had_write_errors = true,
+            for chunk in decoded_batch.chunks(MESSAGES_PER_TRANSACTION) {
+                if !s.background_allowed() {
+                    return Err(crate::session::BackgroundDeferred.into());
                 }
+                imported += store.persist_message_batch(chunk.iter().map(|(message, _)| message), persist_id)?;
             }
         }
 
-        Ok::<_, anyhow::Error>((store, cached_threads, imported, had_write_errors))
+        Ok::<_, anyhow::Error>((store, cached_threads, imported))
     })();
-    persist.finish(persisted.as_ref().is_ok_and(|item| !item.3), persisted.as_ref().ok().map(|item| item.2 as u64));
-    let (store, mut cached_threads, imported, _) = persisted?;
+    persist.finish(persisted.is_ok(), persisted.as_ref().ok().map(|item| item.2 as u64));
+    let (store, mut cached_threads, imported) = persisted?;
     let hydrate = Span::begin(Operation::SyncV2Hydrate, parent);
     let hydrated = store.hydrate_threads(&mut cached_threads, 50);
     hydrate.finish(hydrated.is_ok(), Some(cached_threads.len() as u64));
+    hydrated?;
+    if !s.background_allowed() {
+        return Err(crate::session::BackgroundDeferred.into());
+    }
     crate::chat::save_threads_cache_for(&uin, &cached_threads);
 
     // Không xoá `SYNC_V2_SESSIONS` ngay tại `is_last == true` vì các gói upload

@@ -117,6 +117,7 @@ impl Event {
 #[serde(rename_all = "snake_case")]
 pub enum Operation {
     HistorySnapshot,
+    SqliteBeginImmediate,
     SqliteCommit,
     SqliteRollback,
     PhoneSync,
@@ -134,7 +135,7 @@ pub enum Operation {
 impl Operation {
     fn subsystem(self) -> &'static str {
         match self {
-            Self::HistorySnapshot | Self::SqliteCommit | Self::SqliteRollback => "sqlite",
+            Self::HistorySnapshot | Self::SqliteBeginImmediate | Self::SqliteCommit | Self::SqliteRollback => "sqlite",
             Self::PhoneSync
             | Self::SyncV2Batch
             | Self::SyncV2Decode

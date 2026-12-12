@@ -68,3 +68,14 @@ Fixture logger trong tiến trình test riêng gửi 2.048 cập nhật bộ đ�
 Đối chứng GUI Xvfb cho `0597bd885148941b84be3035b9a4252880581868` lặp phương pháp RC.6 trên binary mới. Median RSS tắt/bật là 136,31/136,59 MiB, thread count 16/17, startup 87/89 ms và CPU tiến trình 55/65 ms trong cửa sổ idle 8 giây. Sáu lượt báo cáo fixture headless Windows được ghi độc lập trong CI. [Mẫu RC.7](docs/lite/examples/NHEVIO_RUNTIME.md)
 
 Windows x64 RC.7 ghi ba lượt tắt và ba lượt bật log trên cùng chương trình test headless. Mỗi lượt gửi 2.048 cập nhật bộ đếm và 64 span. Median chi phí đoạn producer tắt/bật là 49/261 µs, chờ `finish` là 0/5,524 ms và mức tăng Private Bytes của tiến trình test là 0/108 KiB. Median file log khi bật là 25.743 byte. Các mẫu Windows nằm trong job annotations. [Windows CI](https://github.com/huykhue-maker/ctdozlite/actions/runs/48902718425)
+
+## RC.8 — Ghi trang Sync V2 theo giao dịch
+
+Fixture SQLite trên Linux ghi 2.048 tin tổng hợp vào tệp mới. Cả hai biến thể dùng cùng câu lệnh insert đã cache. Ba lượt mỗi biến thể, tắt auto-checkpoint trong fixture để đọc kích thước WAL ngay sau phần ghi.
+
+| Median | Autocommit mỗi tin | 256 tin mỗi transaction |
+| --- | ---: | ---: |
+| Thời gian phần ghi | 47,76 ms | 12,31 ms |
+| Dung lượng tệp WAL trước checkpoint | 29.111.952 byte | 712.792 byte |
+
+Mức chênh trên fixture phản ánh thời gian ghi và kích thước WAL, chưa đo I/O vật lý, pin hay hiệu năng trên ASUS. Cấu hình WAL và auto-checkpoint của ứng dụng giữ nguyên. [Fixture](src/store.rs)

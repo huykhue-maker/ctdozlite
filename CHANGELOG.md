@@ -5,6 +5,7 @@
 - Dừng nền khi xác thực bị từ chối hoặc máy chủ báo lỗi quyền. Dùng Retry-After cho cooldown và giữ cursor khi reconnect.
 - Giới hạn hàng đợi gửi WebSocket, giữ một lần pull ban đầu sau xác thực và chặn phản hồi cũ khi đổi thế hệ phiên.
 - Thêm sự kiện quyết định retry và mẫu độ sâu hàng đợi gửi vào Runtime Log.
+- Ghi tin Sync V2 theo chunk giao dịch và trả lỗi ghi thay vì xác nhận thành công một phần như thể cả lô đã hoàn tất.
 
 ## Nhevio 0.1.7-rc.7
 

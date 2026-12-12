@@ -1666,10 +1666,10 @@ impl MessageStore {
         } else {
             msg.raw_json.as_str()
         };
-        let rows = self.conn.execute(
+        let rows = self.conn.prepare_cached(
             "INSERT OR IGNORE INTO messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
+        )?.execute(params![
                 msg.msg_id,
                 msg.thread_id,
                 msg.sender_id,
@@ -1679,8 +1679,7 @@ impl MessageStore {
                 msg.ts,
                 if msg.is_outgoing { 1 } else { 0 },
                 insert_raw_json,
-            ],
-        )?;
+            ])?;
         let is_incoming_undo = !is_tombstone
             && (trimmed == "[Tin nhắn đã thu hồi]"
                 || msg.msg_type == "chat.undo"
@@ -1699,7 +1698,7 @@ impl MessageStore {
                     ],
                 )?;
             } else if is_incoming_undo {
-                let _ = self.conn.execute(
+                self.conn.execute(
                     "UPDATE messages
                      SET text = '[Tin nhắn đã thu hồi]', msg_type = 'chat.undo', raw_json = '{}'
                      WHERE msg_id = ?1
@@ -1707,10 +1706,10 @@ impl MessageStore {
                        AND is_outgoing = 1
                        AND raw_json NOT LIKE '%\"vanished\":true%'",
                     params![msg.msg_id, msg.thread_id],
-                );
+                )?;
                 // Anti-recall: never overwrite saved original text, raw_json, or msg_type
                 // with a `[Tin nhắn đã thu hồi]` / `chat.undo` payload; mark existing content.
-                let _ = self.conn.execute(
+                self.conn.execute(
                     "UPDATE messages
                      SET text = '[Đã thu hồi] ' || text
                      WHERE msg_id = ?1
@@ -1721,9 +1720,9 @@ impl MessageStore {
                        AND TRIM(text) NOT LIKE '[Đã thu hồi]%'
                        AND raw_json NOT LIKE '%\"vanished\":true%'",
                     params![msg.msg_id, msg.thread_id],
-                );
+                )?;
             } else if !msg.raw_json.is_empty() {
-                let _ = self.conn.execute(
+                self.conn.execute(
                     "UPDATE messages
                      SET raw_json = CASE
                              WHEN json_valid(raw_json) AND json_valid(?1) THEN
@@ -1759,9 +1758,9 @@ impl MessageStore {
                      WHERE msg_id = ?3 AND thread_id = ?5
                        AND raw_json NOT LIKE '%\"vanished\":true%'",
                     params![msg.raw_json, msg.msg_type, msg.msg_id, msg.text, msg.thread_id],
-                );
+                )?;
             } else if trimmed.starts_with("[Đã thu hồi]") {
-                let _ = self.conn.execute(
+                self.conn.execute(
                     "UPDATE messages
                      SET text = CASE
                          WHEN LENGTH(TRIM(?2)) > 14 THEN ?2
@@ -1772,10 +1771,54 @@ impl MessageStore {
                      WHERE msg_id = ?1 AND thread_id = ?3
                        AND raw_json NOT LIKE '%\"vanished\":true%'",
                     params![msg.msg_id, msg.text, msg.thread_id],
-                );
+                )?;
             }
         }
         Ok(rows > 0)
+    }
+
+    /// Persists a page of decoded messages as one unit. The caller bounds the page size.
+    pub(crate) fn persist_message_batch<'a>(
+        &mut self,
+        messages: impl IntoIterator<Item = &'a StoredMessage>,
+        parent: Option<u64>,
+    ) -> Result<usize> {
+        self.write_transaction(parent, |store| {
+            let mut inserted = 0;
+            for message in messages {
+                inserted += usize::from(store.upsert_message(message)?);
+            }
+            Ok(inserted)
+        })
+    }
+
+    fn write_transaction(
+        &mut self,
+        parent: Option<u64>,
+        write: impl FnOnce(&mut Self) -> Result<usize>,
+    ) -> Result<usize> {
+        use crate::lifecycle_diagnostics::{Operation, Span};
+        let acquisition = Span::begin(Operation::SqliteBeginImmediate, parent);
+        let begun = self.conn.execute_batch("BEGIN IMMEDIATE");
+        acquisition.finish(begun.is_ok(), None);
+        begun?;
+        let result = write(self).and_then(|count| {
+            let span = Span::begin(Operation::SqliteCommit, parent);
+            let commit = self.conn.execute_batch("COMMIT");
+            span.finish(commit.is_ok(), None);
+            commit?;
+            Ok(count)
+        });
+        if result.is_err() && !self.conn.is_autocommit() {
+            // SQLite may leave the transaction open after a failed COMMIT.
+            let span = Span::begin(Operation::SqliteRollback, parent);
+            let rollback = self.conn.execute_batch("ROLLBACK");
+            span.finish(rollback.is_ok(), None);
+            if let Err(rollback) = rollback {
+                return result.map_err(|error| error.context(format!("SQLite rollback failed: {rollback}")));
+            }
+        }
+        result
     }
 
     /// Delete a message from local SQLite when the user chooses to delete it for themselves.
@@ -3363,39 +3406,13 @@ fn persist_threads_in_transaction(
 ) -> Result<usize> {
     use crate::lifecycle_diagnostics::{Operation, Span};
     let snapshot = Span::begin(Operation::HistorySnapshot, None);
-    let result = persist_threads_transaction(store, threads, with_user_state, snapshot.id());
+    let result = store.write_transaction(snapshot.id(), |store| {
+        persist_threads_inner(store, threads, with_user_state)
+    });
     snapshot.finish(result.is_ok(), result.as_ref().ok().map(|&count| count as u64));
     result
 }
 
-fn persist_threads_transaction(
-    store: &mut MessageStore,
-    threads: &[Thread],
-    with_user_state: bool,
-    parent: Option<u64>,
-) -> Result<usize> {
-    use crate::lifecycle_diagnostics::{Operation, Span};
-    // One transaction for the whole snapshot: in autocommit every row was its own fsync.
-    store.conn.execute_batch("BEGIN")?;
-    let result: Result<usize> = persist_threads_inner(store, threads, with_user_state).and_then(|count| {
-        let span = Span::begin(Operation::SqliteCommit, parent);
-        let commit = store.conn.execute_batch("COMMIT");
-        span.finish(commit.is_ok(), None);
-        commit?;
-        Ok(count)
-    });
-    if result.is_err() && !store.conn.is_autocommit() {
-        // SQLite can leave a transaction open after a failed COMMIT (for example, SQLITE_BUSY).
-        let span = Span::begin(Operation::SqliteRollback, parent);
-        let rollback = store.conn.execute_batch("ROLLBACK");
-        span.finish(rollback.is_ok(), None);
-        if let Err(rollback) = rollback {
-            return result
-                .map_err(|error| error.context(format!("SQLite rollback failed: {rollback}")));
-        }
-    }
-    result
-}
 fn persist_threads_inner(
     store: &mut MessageStore,
     threads: &[Thread],
@@ -4348,4 +4365,90 @@ fn import_official_zalo_pc_db(
         cipher_key,
         report,
     )
+}
+
+#[cfg(test)]
+mod batch_regressions {
+    use super::*;
+
+    fn fixture_message(n: usize) -> StoredMessage {
+        StoredMessage {
+            msg_id: format!("fixture-message-{n}"),
+            thread_id: "fixture-thread".into(),
+            sender_id: "fixture-sender".into(),
+            sender_name: "Synthetic".into(),
+            text: format!("Synthetic message {n}"),
+            msg_type: "chat.text".into(),
+            ts: 1_793_425_680_000 + n as i64,
+            is_outgoing: false,
+            raw_json: "{}".into(),
+        }
+    }
+
+    #[test]
+    fn write_failure_rolls_back_a_sync_page_including_earlier_inserts() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        let existing = fixture_message(1);
+        assert!(store.upsert_message(&existing).unwrap());
+        store.conn.execute_batch(
+            "CREATE TRIGGER fixture_update_fails BEFORE UPDATE ON messages
+             BEGIN SELECT RAISE(ABORT, 'synthetic write failure'); END;"
+        ).unwrap();
+        let new = fixture_message(2);
+        let mut changed = existing.clone();
+        changed.text = "Synthetic update".into();
+
+        assert!(store.persist_message_batch([&new, &changed], None).is_err());
+        assert!(store.conn.is_autocommit());
+        assert_eq!(store.messages_for_all("fixture-thread").unwrap(), vec![existing]);
+
+        store.conn.execute_batch("DROP TRIGGER fixture_update_fails").unwrap();
+        assert_eq!(store.persist_message_batch([&new, &changed], None).unwrap(), 1);
+        assert_eq!(store.persist_message_batch([&new, &changed], None).unwrap(), 0);
+        assert_eq!(store.count_messages("fixture-thread").unwrap(), 2);
+    }
+
+    #[test]
+    fn competing_writer_leaves_page_clean_and_retryable() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("fixture-history.db");
+        let mut store = MessageStore::open(path.to_str().unwrap()).unwrap();
+        let competitor = Connection::open(&path).unwrap();
+        store.conn.busy_timeout(std::time::Duration::from_millis(10)).unwrap();
+        competitor.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let entry = fixture_message(1);
+        assert!(store.persist_message_batch([&entry], None).is_err());
+        assert!(store.conn.is_autocommit());
+        assert_eq!(store.count_messages("fixture-thread").unwrap(), 0);
+        competitor.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(store.persist_message_batch([&entry], None).unwrap(), 1);
+        let check: String = store.conn.query_row("PRAGMA quick_check(1)", [], |row| row.get(0)).unwrap();
+        assert_eq!(check, "ok");
+    }
+
+    #[test]
+    #[ignore = "synthetic SQLite WAL and elapsed-time comparison"]
+    fn synthetic_sync_v2_batch_benchmark() {
+        let batch = (0..2_048).map(fixture_message).collect::<Vec<_>>();
+        for batched in [false, true, true, false, false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join("fixture-history.db");
+            let mut store = MessageStore::open(path.to_str().unwrap()).unwrap();
+            store.conn.execute_batch("PRAGMA wal_autocheckpoint = 0; PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+            let start = std::time::Instant::now();
+            if batched {
+                for rows in batch.chunks(256) {
+                    assert_eq!(store.persist_message_batch(rows, None).unwrap(), rows.len());
+                }
+            } else {
+                for row in &batch {
+                    assert!(store.upsert_message(row).unwrap());
+                }
+            }
+            let elapsed = start.elapsed().as_micros();
+            let wal = std::fs::metadata(temp.path().join("fixture-history.db-wal")).unwrap().len();
+            assert_eq!(store.count_messages("fixture-thread").unwrap(), batch.len());
+            println!("SYNC_V2_BATCH batched={batched} rows={} elapsed_us={elapsed} wal_bytes={wal}", batch.len());
+        }
+    }
 }

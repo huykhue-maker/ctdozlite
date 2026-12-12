@@ -38,3 +38,5 @@ Header lấy dữ liệu kỹ thuật từ build và API hệ thống. Runtime r
 ## Mạng nền từ RC.8
 
 `NETWORK_AUTHENTICATION_REFUSED`, `NETWORK_ACCESS_REFUSED` và `NETWORK_BACKOFF_REQUESTED` ghi quyết định cố định cho phiên nội bộ. Không ghi URL, header, mã người dùng, nội dung từ máy chủ hoặc credential. `ws_outbound_queued` là số chỗ dùng tức thời của kênh gửi socket active (tối đa 32). Trường này là `null` khi socket chưa được xác thực hoặc nguồn mẫu đang bận. Nó không đại diện hàng đợi GUI hay các hàng đợi nhận.
+
+`sqlite_begin_immediate` ghi thời gian của lệnh lấy quyền ghi SQLite, gồm chi phí câu lệnh và thời gian SQLite chờ nếu có tranh chấp. Đây không phải phép tách khoảng lock wait thuần. Span có kết quả và parent nếu có, không ghi SQL hay đường dẫn database.
