@@ -77,7 +77,7 @@ async fn process_sync_v2_msg_batch(
 
 fn active_v2_feedback(id: Option<&str>) -> bool {
     crate::history_sync::active_v2_sync_id()
-        .is_some_and(|current| id.is_none_or(|id| id.is_empty() || id == current))
+        .is_some_and(|current| id.is_some_and(|id| !id.is_empty() && id == current))
 }
 
 /// Capture the current V1 receiver at ingress, before task scheduling or
@@ -238,6 +238,10 @@ async fn handle_mobile_sync_controls(
                 batch_type,
                 is_last,
             } => {
+                if sync_id.is_empty() {
+                    crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::SyncCorrelationMissing);
+                    continue;
+                }
                 if crate::history_sync::active_v2_sync_id().as_deref() != Some(sync_id.as_str()) {
                     // Send `cmd 591` (OutDated) at most once per stale session; replayed `603_1`
                     // batches would otherwise flood the socket with duplicate dispose frames.
@@ -2601,10 +2605,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 ev.sub_cmd,
                                                 &ev.payload,
                                             );
-                                            let data_node = ev
-                                                .payload
-                                                .get("data")
-                                                .unwrap_or(&ev.payload);
+                                            let Some(data_node) = crate::chat::control_page::page(&ev.payload) else { continue };
                                             for voip_ev in
                                                 crate::call::extract_voip_controls(data_node)
                                             {
@@ -4244,7 +4245,15 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         }
                                         let poll_res = {
                                             let mut ps = poll_clone.lock().await;
-                                            crate::chat::get_chat_from_polling(&s, &mut ps).await
+                                            crate::chat::get_chat_with_controls(&s, &mut ps, |events| {
+                                                if poll_epoch != crate::account_manager::account_epoch() || !session_matches_active(&s) {
+                                                    return false;
+                                                }
+                                                dispatch_mobile_sync_controls(
+                                                    events, s.clone(), gui_tx_clone.clone(), ctx_clone.clone(), false, poll_epoch,
+                                                );
+                                                true
+                                            }).await
                                         };
                                         match poll_res {
                                             Ok(lp_resp) => {
@@ -4252,25 +4261,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                     &mut temp_threads,
                                                     &lp_resp,
                                                 );
-                                                let data_node =
-                                                    lp_resp.get("data").unwrap_or(&lp_resp);
-                                                let sync_evs =
-                                                    crate::chat::extract_mobile_sync_controls(
-                                                        data_node,
-                                                    );
-                                                if !sync_evs.is_empty() {
-                                                    let s_sync = s.clone();
-                                                    let gui_tx_sync = gui_tx_clone.clone();
-                                                    let ctx_sync = ctx_clone.clone();
-                                                    dispatch_mobile_sync_controls(
-                                                        sync_evs,
-                                                        s_sync,
-                                                        gui_tx_sync,
-                                                        ctx_sync,
-                                                        false,
-                                                        poll_epoch,
-                                                    );
-                                                }
+                                                let Some(data_node) = crate::chat::control_page::page(&lp_resp) else { break };
                                                 let more = data_node
                                                     .get("more")
                                                     .and_then(serde_json::Value::as_i64)

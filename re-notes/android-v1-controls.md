@@ -25,3 +25,10 @@ transfer failures, stale callbacks, cancellation, retry and V2 feedback.
 On an authorized Android test device, check the actual confirmation prompt,
 verify one known direct message after restart and sync again to check for
 duplicates. Record fixed event names only.
+
+The RC.10 synthetic loopback test in tests/rc10_sync.rs observed two
+requests for one refused V1 initiation on d36f249. Both sync initiators
+used GET as a mutation, then retried even on explicit business refusals.
+Send that GET once to the selected file service. There is no verified
+idempotency contract for another GET or POST. Keep the original signing,
+parameters and encryption. Verify device interaction separately.

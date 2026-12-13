@@ -911,7 +911,10 @@ impl CtrlPollState {
     }
 
     pub fn update_from_response(&mut self, data_node: &Value) {
-        if let Some(reset_id) = data_node.get("resetLastActionId").and_then(Value::as_str) {
+        use crate::chat::control_page::{field, page};
+        let root = data_node;
+        let Some(data_node) = page(root) else {return};
+        if let Some(reset_id) = field(root, data_node, "resetLastActionId").and_then(Value::as_str) {
             if reset_id != "0" && reset_id.parse::<u128>().unwrap_or(0) > 0 {
                 self.last_action_id = reset_id.to_string();
                 self.last_action_id_other = "1".into();
@@ -922,7 +925,7 @@ impl CtrlPollState {
                 return;
             }
         }
-        if let Some(lai) = data_node.get("lastActionId").and_then(Value::as_str) {
+        if let Some(lai) = field(root, data_node, "lastActionId").and_then(Value::as_str) {
             if lai != "0"
                 && lai.parse::<u128>().unwrap_or(0)
                     > self.last_action_id.parse::<u128>().unwrap_or(0)
@@ -930,7 +933,7 @@ impl CtrlPollState {
                 self.last_action_id = lai.to_string();
             }
         }
-        if let Some(qs) = data_node.get("queueStatus").and_then(Value::as_object) {
+        if let Some(qs) = field(root, data_node, "queueStatus").and_then(Value::as_object) {
             for (qid, qval) in qs {
                 let entry = self
                     .queues
@@ -1052,6 +1055,7 @@ pub fn decode_polled_control_events(
     is_initial_cursor: bool,
     now_sec: i64,
 ) -> PolledControlEvents {
+    let data_node = crate::chat::control_page::page(data_node).unwrap_or(&Value::Null);
     let mute = crate::chat::extract_mute_controls(data_node, now_sec);
     let (typing, seen) = crate::chat::extract_typing_and_seen_controls(data_node);
     let archived_chat = crate::chat::extract_archived_chat_controls(data_node);
@@ -1141,14 +1145,14 @@ pub async fn poll_control_events_full(
         }
         return Err(crate::session::SessionError::new(code, "control polling refused").into());
     }
-    let mut data_node = decrypted.get("data").unwrap_or(&decrypted);
-    if let Some(inner) = data_node.get("data").filter(|v| v.is_object()) {
-        data_node = inner;
+    let data_node = crate::chat::control_page::page(&decrypted)
+        .ok_or_else(|| anyhow::anyhow!("Không đọc được trang sự kiện đồng bộ."))?;
+    let events = decode_polled_control_events(data_node, is_initial_cursor, crate::login::unix_now());
+    if is_initial_cursor && !crate::chat::extract_mobile_sync_controls(data_node).is_empty() {
+        crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::SyncHistoricalControlsSkipped);
     }
-    state.update_from_response(data_node);
     crate::chat::dispatch_file_done_controls(data_node);
-    let decode_now = crate::login::unix_now();
-    let events = decode_polled_control_events(data_node, is_initial_cursor, decode_now);
+    state.update_from_response(&decrypted);
     if crate::logger::sensitive_trace_enabled() && !is_initial_cursor && !events.voip.is_empty() {
         trace_line(
             "CTRL",

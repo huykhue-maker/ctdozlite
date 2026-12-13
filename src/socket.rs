@@ -452,10 +452,11 @@ fn queues_from_auth(auth: &Value) -> Vec<(u16, u8)> {
 /// Extract the latest queue cursor (`lastActionId`, `queueStatus.<q>.lastId`, or max `controls[].actionId`)
 /// from a decrypted WebSocket pull/push payload so reconnects do not replay old events from `lastId: 1`.
 pub fn extract_queue_cursor(cmd: u16, sub_cmd: u8, payload: &Value) -> Option<Value> {
+    use crate::chat::control_page::{field, page};
+    let node = page(payload)?;
     let qkey = format!("{cmd}_{sub_cmd}");
-    if let Some(v) = payload
-        .pointer("/data/lastActionId")
-        .or_else(|| payload.pointer(&format!("/data/queueStatus/{qkey}/lastId")))
+    if let Some(v) = field(payload, node, "lastActionId")
+        .or_else(|| field(payload, node, "queueStatus")?.get(&qkey)?.get("lastId"))
     {
         let valid = match v {
             Value::Number(n) => n.as_i64().unwrap_or(0) > 1,
@@ -466,7 +467,7 @@ pub fn extract_queue_cursor(cmd: u16, sub_cmd: u8, payload: &Value) -> Option<Va
             return Some(v.clone());
         }
     }
-    let controls = payload.pointer("/data/controls").and_then(Value::as_array)?;
+    let controls = node.get("controls").and_then(Value::as_array)?;
     let mut best: Option<(u64, String)> = None;
     for item in controls {
         let Some(raw) = item.get("actionId") else {
@@ -803,9 +804,9 @@ async fn run_once(
                         None => envelope.clone(),
                     }
                 };
-                if let Some(cursor) = extract_queue_cursor(cmd, sub_cmd, &payload) {
-                    queue_cursors.insert((cmd, sub_cmd), cursor);
-                }
+                use crate::chat::control_page::{field, page};
+                let node = page(&payload).ok_or_else(|| anyhow::anyhow!("Invalid control page"))?;
+                let cursor = extract_queue_cursor(cmd, sub_cmd, &payload);
                 if cmd == CMD_HAS_MSG {
                     if let (Some(qid), Some(ids)) = (
                         payload.pointer("/data/queueId").cloned(),
@@ -825,27 +826,26 @@ async fn run_once(
                         trace(format!("-> get_msg 570_0 {id}"));
                     }
                 }
-                if payload.pointer("/data/more").and_then(|v| v.as_i64()) == Some(1) {
-                    let qkey = format!("{cmd}_{sub_cmd}");
-                    let last_id = payload
-                        .pointer("/data/lastActionId")
-                        .or_else(|| payload.pointer(&format!("/data/queueStatus/{qkey}/lastId")))
-                        .cloned()
-                        .unwrap_or(json!(1));
-                    let pre_ids = payload
-                        .pointer(&format!("/data/queueStatus/{qkey}/ids"))
-                        .cloned()
-                        .unwrap_or_else(|| json!([]));
-                    let id = format!("req_{req_id}");
-                    req_id += 1;
-                    send_with_deadline(&mut ws, Message::Binary(
-                        pull_next_frame(cmd, sub_cmd, &id, last_id, pre_ids).into(),
-                    )).await?;
-                    trace(format!("-> pull next {qkey} {id}"));
-                }
+                let more = field(&payload, node, "more").and_then(Value::as_i64) == Some(1);
+                let qkey = format!("{cmd}_{sub_cmd}");
+                let pre_ids = more.then(|| field(&payload, node, "queueStatus")
+                    .and_then(|q| q.get(&qkey)?.get("ids")).cloned()).flatten();
                 if tx.send(WsEvent { cmd, sub_cmd, version, payload }).is_err() {
                     return Ok("receiver dropped".into());
                 }
+                if let Some(value) = &cursor {
+                    queue_cursors.insert((cmd, sub_cmd), value.clone());
+                }
+                if more {
+                    let last_id = cursor.ok_or_else(|| anyhow::anyhow!("Missing queue cursor"))?;
+                    let id = format!("req_{req_id}");
+                    req_id += 1;
+                    send_with_deadline(&mut ws, Message::Binary(
+                        pull_next_frame(cmd, sub_cmd, &id, last_id, pre_ids.unwrap_or_else(|| json!([]))).into(),
+                    )).await?;
+                    trace(format!("-> pull next {qkey} {id}"));
+                }
+
             }
         }
     }

@@ -1,5 +1,9 @@
 # Bàn giao Zalo Lite
 
+## RC.10 · Các mốc sau d36f249
+
+- Kiểm tra [ma trận bằng chứng](RC10_SYNC_INVESTIGATION.md). Đã sửa xử lý trang điều khiển lồng nhau, kiểm tra tương quan và chặn gửi yêu cầu khởi tạo lần hai sau lỗi. Đã chạy kiểm thử đích Lite cùng kiểm thử thư viện, mute và 8 quy tắc.
+
 ## Tiếp quản trên Codex Cloud ngày 13/12/2026
 
 **Đồng bộ lịch sử cá nhân trên Android cần kiểm tra lại trên thiết bị.** Dùng nhánh `lite/implementation`, mã Preview 3 tại `b3f6629950a3917a2aa9b15e549ca3ffadf0cd0c`, bản nền `ea6bd05`. Bản chạy thử đã được biên dịch trước khi commit. Đây là mốc điều tra, chưa nghiệm thu đồng bộ thật.

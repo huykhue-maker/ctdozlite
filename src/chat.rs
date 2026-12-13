@@ -7,6 +7,8 @@ use serde_json::{json, Value};
 
 use crate::session::{obj, Session};
 
+pub(crate) mod control_page;
+
 /// Single sub-article or list item inside an OA or MiniApp rich card.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OaCardItem {
@@ -7900,11 +7902,11 @@ impl PollState {
     }
 
     pub fn update_from_response(&mut self, resp: &Value) {
-        let mut data_node = resp.get("data").unwrap_or(resp);
-        if let Some(inner) = data_node.get("data").filter(|v| v.is_object()) {
-            data_node = inner;
-        }
-        if let Some(reset_id) = pick_str(data_node, &["resetLastActionId"]) {
+        let Some(data_node) = control_page::page(resp) else { return };
+        let cursor = |name| control_page::field(resp, data_node, name).and_then(|v| {
+            v.as_str().map(str::to_owned).or_else(|| v.as_u64().map(|n| n.to_string()))
+        });
+        if let Some(reset_id) = cursor("resetLastActionId") {
             if reset_id != "0" && reset_id.parse::<u128>().unwrap_or(0) > 0 {
                 self.last_action_id = reset_id.clone();
                 self.last_action_id_other = "1".into();
@@ -7915,17 +7917,17 @@ impl PollState {
                 return;
             }
         }
-        if let Some(lai) = pick_str(data_node, &["lastActionId"]) {
+        if let Some(lai) = cursor("lastActionId") {
             if lai != "0" {
                 self.last_action_id = max_action_id(&self.last_action_id, &lai);
             }
         }
-        if let Some(laio) = pick_str(data_node, &["lastActionIdOther"]) {
+        if let Some(laio) = cursor("lastActionIdOther") {
             if laio != "0" {
                 self.last_action_id_other = max_action_id(&self.last_action_id_other, &laio);
             }
         }
-        if let Some(qs) = data_node.get("queueStatus").and_then(Value::as_object) {
+        if let Some(qs) = control_page::field(resp, data_node, "queueStatus").and_then(Value::as_object) {
             for (qid, qval) in qs {
                 // Only update configured HTTP long-polling MSG queues ("1", "2", "3").
                 // Adding socket-only queues ("15", "16", "7", "8") causes lp_chat to reject subsequent requests.
@@ -8077,6 +8079,15 @@ pub fn is_cloud_stop_retry(err: &anyhow::Error) -> bool {
 ///
 /// Uses a 12-second timeout matching `lp_chat` long-polling windows (`sync-v2-sub-worker.js:3498030`).
 pub async fn get_chat_from_polling(s: &Session, state: &mut PollState) -> Result<Value> {
+    get_chat_with_controls(s, state, |_| false).await
+}
+
+/// Only a consumer with a control handler may acknowledge a mixed page.
+pub(crate) async fn get_chat_with_controls(
+    s: &Session,
+    state: &mut PollState,
+    dispatch: impl FnOnce(Vec<MobileSyncControlEvent>) -> bool,
+) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
@@ -8107,6 +8118,12 @@ pub async fn get_chat_from_polling(s: &Session, state: &mut PollState) -> Result
                         .unwrap_or("unknown");
                     return Err(crate::session::SessionError::new(code, msg).into());
                 }
+            }
+            control_page::page(&dec).ok_or_else(|| anyhow::anyhow!("Không đọc được trang sự kiện đồng bộ."))?;
+            let controls = extract_mobile_sync_controls(&dec);
+            if !controls.is_empty() && !dispatch(controls) {
+                crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::SyncCursorHeld);
+                anyhow::bail!("Trang đồng bộ đang chờ xử lý sự kiện.");
             }
             state.update_from_response(&dec);
             Ok(dec)
@@ -8150,7 +8167,7 @@ async fn poll_messages_and_previews(
             break;
         };
         merge_previews(threads, &lp_resp);
-        let data_node = lp_resp.get("data").unwrap_or(&lp_resp);
+        let data_node = control_page::page(&lp_resp).unwrap_or(&lp_resp);
         let more = data_node.get("more").and_then(Value::as_i64).unwrap_or(0);
         let has_reset = pick_str(data_node, &["resetLastActionId"])
             .map(|r| r != "0" && !r.is_empty())
@@ -12211,19 +12228,24 @@ pub async fn request_phone_sync_with_temp_key(
         "/api/message/pull_mobile_msg?{}&params={params}",
         s.common_params()
     );
-    if let Ok(resp) = s.get_endpoint("file", &path).await {
-        let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
-        if dec.get("error_code").and_then(Value::as_i64) == Some(0) {
-            return Ok(dec);
-        }
+    dispatch_sync_request(s, &path).await
+}
+
+// A GET here initiates a transfer. A lost reply, refusal or business error
+// does not establish that another GET or POST is safe.
+async fn dispatch_sync_request(s: &Session, path: &str) -> Result<Value> {
+    use crate::lifecycle_diagnostics::{record, Event};
+    let host = s.domains.candidates("file").into_iter().next()
+        .ok_or_else(|| anyhow::anyhow!("Thiếu máy chủ đồng bộ."))?;
+    let response = async {
+        let response = s.get(&format!("{host}{path}")).await?;
+        let decoded = s.decrypt_session(response).await;
+        Session::check_api_error(decoded)
+    }.await;
+    if !response.as_ref().is_ok_and(|v|v.get("error_code").and_then(Value::as_i64)==Some(0)) {
+        record(Event::SyncRequestStopped);
     }
-    let post_url = format!(
-        "{}/api/message/pull_mobile_msg?{}",
-        s.domains.file,
-        s.common_params()
-    );
-    let resp = s.post_form(&post_url, format!("params={params}")).await?;
-    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+    response
 }
 
 /// Wake-up điện thoại cho Sync V2 (`cmd 592`). Zalo PC gửi wake-up TRƯỚC, chờ
@@ -12333,22 +12355,7 @@ pub async fn request_phone_sync_v2_http(
         "/api/transfer-sync-v2/request-sync?{}&params={params}",
         s.common_params()
     );
-    if let Ok(resp) = s.get_endpoint("file", &path).await {
-        let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
-        if dec.get("error_code").and_then(Value::as_i64) == Some(0) {
-            return Ok(dec);
-        }
-    }
-    let get_url = format!(
-        "{}/api/transfer-sync-v2/request-sync?{}&params={params}",
-        s.domains.file,
-        s.common_params()
-    );
-    let resp = match s.get(&get_url).await {
-        Ok(v) => v,
-        Err(_) => s.post_form(&get_url, format!("params={params}")).await?,
-    };
-    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+    dispatch_sync_request(s, &path).await
 }
 
 /// Tra cứu danh sách partition (`oneone/<globalId>` và `group/<globalId>`) đúng chuẩn Zalo PC
@@ -12635,6 +12642,10 @@ pub enum MobileSyncControlEvent {
 
 /// Extract `transfer_msg` / `syncmsgmb` / `transfer_sync2` events from a control payload.
 pub fn extract_mobile_sync_controls(data_node: &Value) -> Vec<MobileSyncControlEvent> {
+    control_page::envelope(data_node).map(parse_mobile_controls).unwrap_or_default()
+}
+
+fn parse_mobile_controls(data_node: &Value) -> Vec<MobileSyncControlEvent> {
     let mut out = Vec::new();
     let mut candidates: Vec<&Value> = Vec::new();
     if let Some(arr) = data_node.get("controls").and_then(Value::as_array) {
@@ -12666,11 +12677,19 @@ pub fn extract_mobile_sync_controls(data_node: &Value) -> Vec<MobileSyncControlE
             Some(v) => v.clone(),
             None => Value::Null,
         };
-        // Retain the protocol scope of confirmations and rejections across fallback.
-        let feedback_id = || {
-            let id = parsed_data.get("syncId").and_then(Value::as_str).unwrap_or_default();
-            (act_type == "transfer_sync2" || !id.is_empty()).then(|| id.to_owned())
-        };
+        if !parsed_data.is_object() {
+            continue;
+        }
+        // Never synthesize a session or choose between conflicting identifiers.
+        let mut ids = [&parsed_data, c, item].into_iter().filter_map(|v| v.get("syncId"));
+        let first = ids.next();
+        let id = first.and_then(Value::as_str).unwrap_or_default();
+        if first.is_some() && (id.trim().is_empty() || id != id.trim()
+            || ids.any(|v| v.as_str() != Some(id))) {
+            crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::SyncCorrelationMissing);
+            continue;
+        }
+        let feedback_id = || (act_type == "transfer_sync2" || first.is_some()).then(|| id.to_owned());
         match act {
             "transfer_after_login" => {
                 if let Some(tk) = parsed_data
@@ -12702,11 +12721,7 @@ pub fn extract_mobile_sync_controls(data_node: &Value) -> Vec<MobileSyncControlE
                     .get("status")
                     .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()))
                     .unwrap_or(-1);
-                let sid = parsed_data
-                    .get("syncId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
+                let sid = id.to_owned();
                 match st {
                     2 => out.push(MobileSyncControlEvent::SyncV2MobileIdle { sync_id: sid }),
                     3 => out.push(MobileSyncControlEvent::WaitingConfirmOnPhone { sync_id: sid }),
@@ -12729,20 +12744,16 @@ pub fn extract_mobile_sync_controls(data_node: &Value) -> Vec<MobileSyncControlE
                 }
             }
             "upload_batch" => {
-                let err = parsed_data
-                    .get("err")
-                    .or_else(|| parsed_data.get("errorCode"))
-                    .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()))
-                    .unwrap_or(0);
-                let sid = parsed_data
-                    .get("syncId")
-                    .and_then(Value::as_str)
-                    .unwrap_or("sync_v2_batch")
-                    .to_string();
+                let mut err = 0;
+                for value in ["err", "errorCode", "error_code"].iter().filter_map(|k| parsed_data.get(k)) {
+                    err = value.as_i64().or_else(|| value.as_str()?.parse().ok()).unwrap_or(-1);
+                    if err != 0 { break; }
+                }
+                let sid = id.to_owned();
                 let batch_type = parsed_data
                     .get("batchType")
                     .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()))
-                    .unwrap_or(0) as u8;
+                    .and_then(|n| u8::try_from(n).ok()).unwrap_or_default();
                 let is_last = parsed_data
                     .get("isLast")
                     .and_then(|v| {
@@ -12813,11 +12824,7 @@ pub fn extract_mobile_sync_controls(data_node: &Value) -> Vec<MobileSyncControlE
                 }
             }
             "transfer_error" => {
-                let sid = parsed_data
-                    .get("syncId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
+                let sid = id.to_owned();
                 let err = parsed_data
                     .get("errorCode")
                     .or_else(|| parsed_data.get("err"))
@@ -12826,7 +12833,7 @@ pub fn extract_mobile_sync_controls(data_node: &Value) -> Vec<MobileSyncControlE
                 let batch_type = parsed_data
                     .get("batchType")
                     .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()))
-                    .unwrap_or(0) as u8;
+                    .and_then(|n| u8::try_from(n).ok()).unwrap_or_default();
                 let is_last = parsed_data
                     .get("isLast")
                     .and_then(|v| {
