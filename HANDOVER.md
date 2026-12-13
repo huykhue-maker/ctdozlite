@@ -1,5 +1,11 @@
 # Bàn giao Zalo Lite
 
+## RC.10 · Thành viên nhóm sau mốc 5392831
+
+Đã tái hiện bằng dữ liệu tổng hợp ba lỗi ở bản gốc gồm ID trùng, mất tổng khi hợp nhất và danh sách rỗng có tổng bằng 0 không cập nhật. Worker cũ còn biến lỗi thành danh sách rỗng và GUI gán độ dài cho tổng. Bản sửa chỉ nhận tổng từ totalMember, giữ riêng số ID, độ đầy đủ, kết quả tải hồ sơ và chủ sở hữu lượt tải. Hai nhãn dùng chung member_summary. Không thêm phân trang. Hồi quy ở rc10_group_members và rc10_correctness_log.
+
+Nghiệm thu Windows x64 trên hồ sơ thử riêng với nhóm được phép đối chiếu. Ghi tổng nguồn tại cùng thời điểm, mở header và ngăn thông tin, tìm theo tên rồi bỏ lọc. Tổng phải giữ nguyên, phần đã tải phải đếm ID khác nhau. Ngắt mạng khi làm mới, kiểm tra dữ liệu cũ và trạng thái lỗi. Nối lại, làm mới hai lần, chuyển tài khoản khi còn tải rồi quay lại. Chỉ kết quả mới nhất đúng tài khoản được áp dụng. Thoát sạch, mở lại ngoại tuyến, đối chiếu tổng đã xác minh và kiểm tra GROUP_ROSTER theo RUNTIME_LOG_SPEC.md. Không gửi dữ liệu nhận dạng.
+
 ## RC.10 trên Windows và Android · 13/12/2026
 
 **Người thử đã thấy đủ tin nhắn mẫu trong hội thoại cá nhân và nhóm ở lượt thứ ba.** Đây là quan sát trên một thiết bị được phép thử. Chưa nghiệm thu phát hành. Việc cần làm tiếp theo là đối chiếu **số thành viên nhóm** và hoàn tất kiểm tra mở lại, hủy và chống trùng.

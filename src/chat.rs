@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use crate::session::{obj, Session};
 
 pub(crate) mod control_page;
+pub mod roster;
 
 /// Single sub-article or list item inside an OA or MiniApp rich card.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1007,6 +1008,13 @@ pub struct SidebarPresentation {
     pub members: Vec<SidebarMember>,
     /// Server totalMember only; never inferred from message senders or avatar samples.
     pub member_count: Option<u64>,
+    /// Provenance distinguishes legacy list lengths from observed totals.
+    pub total_verified: bool,
+    /// True only for an explicit list matching its own declared total.
+    pub roster_complete: bool,
+    /// Process-local publication order. Never compare across restarts.
+    #[serde(skip)]
+    pub roster_revision: u64,
     pub last_message_ts: i64,
     pub last_message_id: String,
     pub last_sender: String,
@@ -1188,76 +1196,8 @@ impl Thread {
 
     /// Parse only group roster metadata observed in the original getmg-v2 consumer.
     pub fn apply_group_sidebar_metadata(&mut self, info: &Value) {
-        if let Some(count) = info
-            .get("totalMember")
-            .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
-        {
-            self.presentation.member_count = Some(count);
-        }
-        let mut ids = Vec::new();
-        if let Some(list) = info.get("memVerList").and_then(Value::as_array) {
-            for item in list.iter().filter_map(Value::as_str) {
-                let id = item.split('_').next().unwrap_or_default();
-                if !id.is_empty() && !ids.iter().any(|s| s == id) {
-                    ids.push(id.to_owned());
-                }
-            }
-        } else if let Some(map) = info.get("memberVerMap").and_then(Value::as_object) {
-            ids.extend(map.keys().cloned());
-        }
-        let mut leaders = Vec::new();
-        if let Some(creator) = pick_str(info, &["creatorId"]) {
-            leaders.push(creator);
-        }
-        if let Some(admins) = info.get("adminIds").and_then(Value::as_array) {
-            leaders.extend(admins.iter().filter_map(Value::as_str).map(str::to_owned));
-        }
-        let mut ordered = Vec::new();
-        for id in leaders.into_iter().chain(ids.iter().cloned()) {
-            if ids.contains(&id) && !ordered.contains(&id) {
-                ordered.push(id);
-            }
-        }
-        ids = ordered;
-        let top = info.get("topMember").and_then(Value::as_array);
-        if let Some(top) = top {
-            for profile in top {
-                if let Some(id) = pick_str(profile, &["id", "userId", "uid"]) {
-                    if !ids.contains(&id) {
-                        ids.push(id);
-                    }
-                }
-            }
-        }
-        if !ids.is_empty() {
-            let previous = std::mem::take(&mut self.presentation.members);
-            self.presentation.members =
-                ids.into_iter()
-                    .map(|id| {
-                        let profile = top.and_then(|list| {
-                            list.iter().find(|p| {
-                                pick_str(p, &["id", "userId", "uid"]).as_ref() == Some(&id)
-                            })
-                        });
-                        let mut member = previous.iter().find(|m| m.id == id).cloned().unwrap_or(
-                            SidebarMember {
-                                id,
-                                ..Default::default()
-                            },
-                        );
-                        if let Some(profile) = profile {
-                            if let Some(name) =
-                                pick_str(profile, &["displayName", "zaloName", "name"])
-                            {
-                                member.name = name;
-                            }
-                            if let Some(avatar) = pick_str(profile, &["avatar", "avt"]) {
-                                member.avatar = Some(avatar);
-                            }
-                        }
-                        member
-                    })
-                    .collect();
+        if let Some(data) = roster::GroupRoster::parse(info) {
+            self.apply_roster(data);
         }
     }
 }
@@ -1802,6 +1742,19 @@ pub fn merge_thread_into(
     incoming_id_is_authoritative: bool,
 ) {
     let same_thread = !target.id.is_empty() && target.id == incoming.id;
+    if same_thread && target.is_group && incoming.is_group
+        && incoming.presentation.roster_revision >= target.presentation.roster_revision
+        && (incoming.presentation.member_count.is_some() || !incoming.presentation.members.is_empty())
+    {
+        let p = &incoming.presentation;
+        target.apply_roster(roster::GroupRoster {
+            total: p.member_count,
+            members: p.members.clone(),
+            listed: p.roster_complete,
+            profiles_missing: false,
+        });
+        target.presentation.roster_revision = p.roster_revision;
+    }
     if incoming.presentation.posting_restricted.is_some() {
         target.presentation.posting_restricted = incoming.presentation.posting_restricted;
     }
@@ -2052,6 +2005,7 @@ pub fn load_threads_cache_for(uin: &str) -> Vec<Thread> {
         let acc_path = crate::account_manager::threads_snapshot_path(uin);
         if let Ok(text) = std::fs::read_to_string(&acc_path) {
             if let Ok(mut threads) = serde_json::from_str::<Vec<Thread>>(&text) {
+                for thread in &mut threads { thread.restore_roster(); }
                 deduplicate_threads(&mut threads, None);
                 repair_poll_notices(&mut threads);
                 return threads;
@@ -2062,6 +2016,7 @@ pub fn load_threads_cache_for(uin: &str) -> Vec<Thread> {
     if std::path::Path::new("session.json").exists() {
         if let Ok(text) = std::fs::read_to_string("threads_cache.json") {
             if let Ok(mut threads) = serde_json::from_str::<Vec<Thread>>(&text) {
+                for thread in &mut threads { thread.restore_roster(); }
                 deduplicate_threads(&mut threads, None);
                 repair_poll_notices(&mut threads);
                 return threads;
@@ -7346,7 +7301,7 @@ pub async fn fetch_group_profiles(
         s.common_params()
     );
     let mg_resp = s.post_form(&mg_url, format!("params={params}")).await?;
-    let mut mg_dec = s.maybe_decrypt(mg_resp, s.session_key_bytes()).await;
+    let mut mg_dec = Session::check_api_error(s.maybe_decrypt(mg_resp, s.session_key_bytes()).await)?;
     if let Some(d_str) = mg_dec.get("data").and_then(Value::as_str) {
         if let Ok(parsed) = serde_json::from_str::<Value>(d_str.trim()) {
             mg_dec["data"] = parsed;
@@ -7377,51 +7332,9 @@ pub async fn fetch_group_profiles(
 /// Extract up to 4 sorted member UIDs (`creatorId` first, then `adminIds`, then `memVerList`)
 /// and total member count from a `getmg-v2` group info object.
 fn extract_group_member_ids(info: &Value) -> (Vec<String>, usize) {
-    let mut raw_ids: Vec<String> = Vec::new();
-    if let Some(arr) = info.get("memVerList").and_then(Value::as_array) {
-        for item in arr {
-            if let Some(s) = item.as_str() {
-                let uid = s.split('_').next().unwrap_or("").trim();
-                if !uid.is_empty() && !raw_ids.iter().any(|x| x == uid) {
-                    raw_ids.push(uid.to_string());
-                }
-            }
-        }
-    }
-    let mut sorted: Vec<String> = Vec::new();
-    if let Some(creator) = pick_str(info, &["creatorId"]) {
-        if raw_ids.iter().any(|x| x == &creator) {
-            sorted.push(creator);
-        }
-    }
-    if let Some(admins) = info.get("adminIds").and_then(Value::as_array) {
-        for a in admins {
-            let aid = a
-                .as_str()
-                .map(str::to_string)
-                .or_else(|| a.as_u64().map(|n| n.to_string()))
-                .unwrap_or_default();
-            if !aid.is_empty()
-                && raw_ids.iter().any(|x| x == &aid)
-                && !sorted.iter().any(|x| x == &aid)
-            {
-                sorted.push(aid);
-            }
-        }
-    }
-    for uid in &raw_ids {
-        if !sorted.iter().any(|x| x == uid) {
-            sorted.push(uid.clone());
-        }
-    }
-    let total = info
-        .get("totalMember")
-        .and_then(Value::as_u64)
-        .map(|n| n as usize)
-        .unwrap_or_else(|| sorted.len())
-        .max(sorted.len());
-    sorted.truncate(4);
-    (sorted, total)
+    let Some(roster) = roster::GroupRoster::parse(info) else { return Default::default() };
+    let total = roster.total.and_then(|n| usize::try_from(n).ok()).unwrap_or_default();
+    (roster.members.into_iter().take(4).map(|m| m.id).collect(), total)
 }
 
 /// Format a `multi:<total>;<name1>|<url1>;...` composite group avatar string.
@@ -7563,13 +7476,7 @@ pub async fn get_groups(s: &Session) -> Result<Vec<Thread>> {
                                 }
                             }
                         }
-                        if g.preview.is_empty() {
-                            if let Some(n_mem) = info.get("totalMember").and_then(Value::as_u64) {
-                                if n_mem > 0 {
-                                    g.preview = format!("Nhóm · {n_mem} thành viên");
-                                }
-                            }
-                        }
+                        g.apply_group_sidebar_metadata(info);
                     }
                 }
                 if !need_mem_uids.is_empty() {
@@ -7632,7 +7539,7 @@ pub async fn get_mini_profiles(
     );
     let form = format!("params={params}");
     let resp = s.post_form(&url, form).await?;
-    let mut resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let mut resp = Session::check_api_error(s.maybe_decrypt(resp, s.session_key_bytes()).await)?;
     if let Some(d_str) = resp.get("data").and_then(Value::as_str) {
         if let Ok(parsed) = serde_json::from_str::<Value>(d_str.trim()) {
             resp["data"] = parsed;
@@ -7713,7 +7620,7 @@ pub async fn resolve_thread_names(s: &Session, threads: &mut [Thread]) {
         for chunk in unknown_group_ids.chunks(50) {
             if let Ok((info_map, _)) = fetch_group_profiles(s, chunk).await {
                 let mut need_mem_uids: Vec<String> = Vec::new();
-                for t in threads.iter_mut() {
+                for t in threads.iter_mut().filter(|t| t.is_group) {
                     let clean_id =
                         t.id.trim_start_matches("group_")
                             .trim_start_matches('g')
@@ -7736,13 +7643,7 @@ pub async fn resolve_thread_names(s: &Session, threads: &mut [Thread]) {
                                 }
                             }
                         }
-                        if t.preview.is_empty() {
-                            if let Some(n_mem) = info.get("totalMember").and_then(Value::as_u64) {
-                                if n_mem > 0 {
-                                    t.preview = format!("Nhóm · {n_mem} thành viên");
-                                }
-                            }
-                        }
+                        t.apply_group_sidebar_metadata(info);
                     }
                 }
                 if !need_mem_uids.is_empty() {

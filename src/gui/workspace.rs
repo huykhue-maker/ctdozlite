@@ -3692,12 +3692,7 @@ impl ZaloGuiApp {
                                                         true,
                                                     );
                                                 });
-                                                if let Some(tx) = WORKER_TX.get() {
-                                                    let _ = tx.send(WorkerCmd::FetchGroupMembers {
-                                                        group_id: d_id.clone(),
-                                                    });
-                                                }
-                                                self.fetching_group_members.insert(d_id.clone());
+                                                Self::request_members(&mut self.member_requests, d_id, true);
                                                 self.show_toast("Đã mở danh sách thành viên nhóm");
                                             }
                                         } else if draw_circle_action(
@@ -3869,17 +3864,11 @@ impl ZaloGuiApp {
                         ui.painter().rect_filled(sep0_r, Rounding::ZERO, pal.bg_app);
 
                         if d_is_group {
-                            let group_members = self
-                                .group_members_map
-                                .get(d_id)
-                                .cloned()
-                                .or_else(|| {
-                                    self.threads
-                                        .get(self.selected_thread_index)
-                                        .map(|t| t.presentation.members.clone())
-                                })
-                                .unwrap_or_default();
-                            let is_fetching = self.fetching_group_members.contains(d_id);
+                            let phase = self.member_requests.phase(d_id);
+                            let presentation = self.threads.get(self.selected_thread_index).map(|t| &t.presentation);
+                            let group_members = presentation.map(|p| p.members.clone()).unwrap_or_default();
+                            let member_label = presentation.map(|p| p.member_summary(phase).label()).unwrap_or_default();
+                            let is_fetching = phase == crate::chat::roster::Fetch::Loading;
                             let sec_mem_id = Id::new(("drw_sec_members", d_id.as_str()));
                             let mut sec_mem_open: bool =
                                 ui.ctx().data(|d| d.get_temp(sec_mem_id)).unwrap_or(true);
@@ -3929,15 +3918,7 @@ impl ZaloGuiApp {
                                                 .on_hover_cursor(CursorIcon::PointingHand)
                                                 .on_hover_text("Tải lại danh sách thành viên");
                                             if refresh_resp.clicked() {
-                                                if let Some(tx) = WORKER_TX.get() {
-                                                    let _ = tx.send(
-                                                        WorkerCmd::FetchGroupMembers {
-                                                            group_id: d_id.clone(),
-                                                        },
-                                                    );
-                                                }
-                                                self.fetching_group_members
-                                                    .insert(d_id.clone());
+                                                Self::request_members(&mut self.member_requests, d_id, true);
                                             }
                                             inner_hdr
                                         })
@@ -3957,10 +3938,7 @@ impl ZaloGuiApp {
                                             );
                                             ui.add_space(6.0);
                                             ui.label(
-                                                RichText::new(format!(
-                                                    "{} thành viên",
-                                                    group_members.len()
-                                                ))
+                                                RichText::new(member_label)
                                                 .size(12.5)
                                                 .color(pal.text_primary),
                                             );
@@ -3986,12 +3964,7 @@ impl ZaloGuiApp {
                                         .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)))
                                         .rounding(Rounding::same(6.0));
                                         if ui.add(load_btn).clicked() {
-                                            if let Some(tx) = WORKER_TX.get() {
-                                                let _ = tx.send(WorkerCmd::FetchGroupMembers {
-                                                    group_id: d_id.clone(),
-                                                });
-                                            }
-                                            self.fetching_group_members.insert(d_id.clone());
+                                            Self::request_members(&mut self.member_requests, d_id, true);
                                         }
                                     } else {
                                         if group_members.len() > 5 {
@@ -5927,15 +5900,8 @@ impl ZaloGuiApp {
                             });
                         }
                     }
-                    if is_group
-                        && !self.group_members_map.contains_key(&thread_id)
-                        && self.fetching_group_members.insert(thread_id.clone())
-                    {
-                        if let Some(tx) = WORKER_TX.get() {
-                            let _ = tx.send(WorkerCmd::FetchGroupMembers {
-                                group_id: thread_id.clone(),
-                            });
-                        }
+                    if is_group {
+                        Self::request_members(&mut self.member_requests, &thread_id, false);
                     }
                     let cur_friendship = if is_group || is_cloud_thread || is_system_thread || is_self_thread {
                         crate::chat::FriendshipStatus::Friend
@@ -6099,17 +6065,10 @@ impl ZaloGuiApp {
                                                 let who = self.typing_map.get(&thread_id).map(|(w, _)| w.as_str()).unwrap_or("Đang");
                                                 (format!("✍ {who} đang soạn thảo…"), pal.primary)
                                             } else if is_group {
-                                                let m_cnt = self.group_members_map.get(&thread_id)
-                                                    .map(|m| m.len())
-                                                    .or(self.threads.get(self.selected_thread_index).and_then(|t| t.presentation.member_count).map(|c| c as usize))
-                                                    .unwrap_or(0);
-                                                let txt = if m_cnt > 0 {
-                                                    format!("👥 {m_cnt} thành viên")
-                                                } else if self.fetching_group_members.contains(&thread_id) {
-                                                    "👥 Đang tải thành viên…".into()
-                                                } else {
-                                                    "Nhóm trò chuyện".into()
-                                                };
+                                                let phase = self.member_requests.phase(&thread_id);
+                                                let txt = self.threads.get(self.selected_thread_index)
+                                                    .map(|t| format!("👥 {}", t.presentation.member_summary(phase).label()))
+                                                    .unwrap_or_default();
                                                 (txt, pal.primary_hover)
                                             } else if is_cloud_thread {
                                                 ("Lưu trữ đám mây cá nhân".into(), pal.text_secondary)
@@ -7180,12 +7139,8 @@ impl ZaloGuiApp {
                                             }
                                         }
                                     }
-                                } else if self.fetching_group_members.insert(thread_id.clone()) {
-                                    if let Some(tx) = WORKER_TX.get() {
-                                        let _ = tx.send(WorkerCmd::FetchGroupMembers {
-                                            group_id: thread_id.clone(),
-                                        });
-                                    }
+                                } else {
+                                    Self::request_members(&mut self.member_requests, &thread_id, false);
                                 }
                             } else {
                                 let p_name = thread_name.clone();

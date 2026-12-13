@@ -2350,6 +2350,7 @@ impl MessageStore {
                         continue;
                     }
                     crate::chat::repair_poll_notices(std::slice::from_mut(&mut thread));
+                    thread.restore_roster();
                     thread.refresh_sidebar_presentation();
                     if thread.preview.is_empty() {
                         if let Some(last) = thread.messages.iter().max_by_key(|m| m.ts) {

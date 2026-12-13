@@ -1,5 +1,9 @@
 # Việc còn xác minh
 
+## RC.10 · Thành viên nhóm
+
+Đã sửa đường ghi đè tổng bằng kích thước danh sách. Chưa đối chứng nhóm thật trên Windows. Snapshot cũ có tổng đúng bằng độ dài danh sách nhưng thiếu dấu xác minh có thể từng bị ghi đè. Hiển thị chưa rõ tổng tới khi có metadata tin cậy. Danh sách một phần không chứng minh đã tải đủ hồ sơ. Xem kịch bản ngắt mạng, làm mới, chuyển tài khoản và khởi động lại trong HANDOVER.md.
+
 ## RC.10 · Đồng bộ điện thoại
 
 - **Sau kiểm thử Windows local2** tại [mốc bàn giao](HANDOVER.md). Người thử thấy tin cá nhân và nhóm sau đồng bộ V1, nghi số thành viên nhóm chưa đúng. Chưa có đối chứng để kết luận. Cần thử tổng thành viên so với danh sách đã tải một phần, sau tải lại và sau khi mở lại.

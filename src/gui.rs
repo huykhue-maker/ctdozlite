@@ -942,7 +942,8 @@ pub enum GuiEvent {
     },
     GroupMembersLoaded {
         group_id: String,
-        members: Vec<crate::chat::SidebarMember>,
+        ticket: crate::chat::roster::Ticket,
+        result: Option<crate::chat::roster::GroupRoster>,
     },
     PhoneLookupSuccess(crate::chat::PhoneLookupResult),
     PhoneLookupFailed(String),
@@ -2327,7 +2328,7 @@ pub struct ZaloGuiApp {
     friend_status_map: HashMap<String, crate::chat::FriendshipStatus>,
     checking_friend_status: HashSet<String>,
     group_members_map: HashMap<String, Vec<crate::chat::SidebarMember>>,
-    fetching_group_members: HashSet<String>,
+    member_requests: crate::chat::roster::Requests,
     group_member_search: String,
     /// Group Workspace: ghi chú đang sửa theo thread (thread_id → text).
     group_note_drafts: HashMap<String, String>,
@@ -2851,7 +2852,7 @@ impl ZaloGuiApp {
             friend_status_map: HashMap::new(),
             checking_friend_status: HashSet::new(),
             group_members_map: HashMap::new(),
-            fetching_group_members: HashSet::new(),
+            member_requests: Default::default(),
             group_member_search: String::new(),
             group_note_drafts: HashMap::new(),
             group_note_loaded: HashSet::new(),
@@ -3973,6 +3974,7 @@ impl ZaloGuiApp {
         crate::mem_compact::cap_hash_map(&mut self.composer_sticker_cache, 48, None);
         crate::mem_compact::cap_hash_map(&mut self.sticker_pack_items, 16, None);
         crate::mem_compact::cap_hash_map(&mut self.group_members_map, 48, active_tid.as_ref());
+        self.member_requests.compact(&self.group_members_map, active_tid.as_ref());
         #[cfg(feature = "full")]
         crate::mem_compact::cap_hash_map(&mut self.group_stats_cache, 24, active_tid.as_ref());
         crate::mem_compact::cap_hash_map(&mut self.edit_history_cache, 48, None);
@@ -4153,6 +4155,17 @@ impl ZaloGuiApp {
     /// polling only produced a toast on every thread switch. The read-back will come from the
     /// socket control events (`pin_message` / `unpin_topic`) instead.
     fn maybe_refresh_board_pins(&mut self) {}
+
+    fn request_members(requests: &mut crate::chat::roster::Requests, group: &str, refresh: bool) {
+        use crate::chat::roster::Fetch;
+        let Some(tx) = WORKER_TX.get() else { return };
+        let epoch = crate::account_manager::account_epoch();
+        let Some(ticket) = requests.begin(group, epoch, refresh) else { return };
+        if tx.send(WorkerCmd::FetchGroupMembers { group_id: group.to_owned(), ticket }).is_err() {
+            requests.finish(group, ticket, epoch, Fetch::Failed);
+            crate::lifecycle_diagnostics::roster_unavailable(ticket.operation);
+        }
+    }
 
     fn persist_threads_async(&self) {
         self.publish_known_threads();
@@ -4576,6 +4589,9 @@ impl ZaloGuiApp {
         self.user_avatar = None;
         crate::account_manager::set_active_uin("");
         self.background_unread.clear();
+        self.member_requests = Default::default();
+        self.group_members_map.clear();
+        self.group_member_search.clear();
         self.threads.clear();
         self.unread_counts.clear();
         self.reaction_unread_counts.clear();
@@ -4919,6 +4935,9 @@ impl ZaloGuiApp {
                         self.user_avatar = avatar;
                     }
                     if !is_refresh {
+                        self.member_requests = Default::default();
+                        self.group_members_map.clear();
+                        self.group_member_search.clear();
                         self.threads.clear();
                         self.unread_counts.clear();
                         self.reaction_unread_counts.clear();
@@ -5498,6 +5517,9 @@ impl ZaloGuiApp {
                     self.reset_backup_ui();
                     set_backup_media_scope(&self.user_uin);
                     self.image_viewer = None;
+                    self.member_requests = Default::default();
+                    self.group_members_map.clear();
+                    self.group_member_search.clear();
                     self.threads.clear();
                     self.unread_counts.clear();
                     self.reaction_unread_counts.clear();
@@ -5576,6 +5598,9 @@ impl ZaloGuiApp {
                     self.unread_counts = unread_counts_from_read_points(&threads);
                     self.user_name = name.clone();
                     self.user_avatar = avatar;
+                    self.member_requests = Default::default();
+                    self.group_members_map.clear();
+                    self.group_member_search.clear();
                     self.threads = threads;
                     // Acc mới mang vanish policy riêng — rebuild watch để sweep
                     // thread khôi phục từ SQLite, không giữ watch của acc cũ (#875).
@@ -6539,8 +6564,33 @@ impl ZaloGuiApp {
                         }
                     }
                 }
-                GuiEvent::GroupMembersLoaded { group_id, members } => {
-                    self.fetching_group_members.remove(&group_id);
+                GuiEvent::GroupMembersLoaded { group_id, ticket, result } => {
+                    use crate::chat::roster::Fetch;
+                    use crate::lifecycle_diagnostics::RosterCheck;
+                    let epoch = crate::account_manager::account_epoch();
+                    if !self.member_requests.owns(&group_id, ticket, epoch) || !self.is_logged_in {
+                        crate::lifecycle_diagnostics::stale_roster(ticket.operation);
+                        continue;
+                    }
+                    let Some(t) = self.threads.iter_mut().find(|t| t.id == group_id && t.is_group) else {
+                        self.member_requests.finish(&group_id, ticket, epoch, Fetch::Stale);
+                        crate::lifecycle_diagnostics::stale_roster(ticket.operation);
+                        continue;
+                    };
+                    let reported = result.as_ref().and_then(|data| data.total);
+                    let returned = result.as_ref().map(|data| data.members.len() as u64);
+                    let prior = t.presentation.member_count;
+                    let phase = if t.presentation.roster_revision > ticket.operation {
+                        Fetch::Stale
+                    } else {
+                        result.map_or(Fetch::Failed, |data| t.apply_roster(data))
+                    };
+                    self.member_requests.finish(&group_id, ticket, epoch, phase);
+                    RosterCheck {
+                        reported, returned, prior, view: t.presentation.member_summary(phase),
+                    }.record(ticket);
+                    if matches!(phase, Fetch::Failed | Fetch::Stale) { continue; }
+                    let members = t.presentation.members.clone();
                     for m in &members {
                         if let Some(ref ava_url) = m.avatar {
                             if ava_url.starts_with("http")
@@ -6558,11 +6608,8 @@ impl ZaloGuiApp {
                             }
                         }
                     }
-                    if let Some(t) = self.threads.iter_mut().find(|th| th.id == group_id) {
-                        t.presentation.members = members.clone();
-                        t.presentation.member_count = Some(members.len() as u64);
-                    }
                     self.group_members_map.insert(group_id, members);
+                    self.persist_threads_async();
                 }
                 GuiEvent::FriendStatusChecked {
                     user_id,
@@ -9443,6 +9490,9 @@ impl ZaloGuiApp {
         self.user_uin.clear();
         crate::account_manager::set_active_uin("");
         self.reset_archived_chat_state(None);
+        self.member_requests = Default::default();
+        self.group_members_map.clear();
+        self.group_member_search.clear();
         self.threads.clear();
         self.selected_thread_index = 0;
         self.local_history_request = None;

@@ -1,0 +1,187 @@
+//! Synthetic group metadata and refresh fixtures, 2026-12-13.
+use serde_json::json;
+use zalo_rust::chat::{merge_thread_into, Thread};
+
+fn group() -> Thread {
+    Thread {
+        id: "g42".into(),
+        is_group: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn distinct_ids_are_normalized_before_counting() {
+    let mut t = group();
+    t.apply_group_sidebar_metadata(&json!({"totalMember":"83","memVerList":[" 7_1","7_2","8_0","0_0","_0"],"topMember":[{"id":"8"}]}));
+    assert_eq!(t.presentation.member_count, Some(83));
+    assert_eq!(t.presentation.members.len(), 2);
+}
+
+#[test]
+fn refresh_merges_group_total_without_using_preview_or_page_length() {
+    let mut t = group();
+    let mut incoming = group();
+    incoming.apply_group_sidebar_metadata(&json!({"totalMember":83,"memVerList":["7_1","8_1"]}));
+    merge_thread_into(&mut t, incoming, true);
+    assert_eq!(t.presentation.member_count, Some(83));
+    merge_thread_into(&mut t, group(), true);
+    assert_eq!(t.presentation.member_count, Some(83));
+}
+
+#[test]
+fn confirmed_empty_list_clears_previous_members() {
+    let mut t = group();
+    t.apply_group_sidebar_metadata(&json!({"totalMember":2,"memVerList":["7_1","8_1"]}));
+    t.apply_group_sidebar_metadata(&json!({"totalMember":0,"memVerList":[]}));
+    assert!(t.presentation.members.is_empty());
+    assert_eq!(t.presentation.member_count, Some(0));
+}
+
+use zalo_rust::chat::roster::{Coverage, Fetch, GroupRoster, Requests};
+use zalo_rust::lifecycle_diagnostics::{Finding, RosterCheck};
+
+#[test]
+fn partial_list_then_failed_refresh_preserves_cached_total_and_profiles() {
+    let mut t = group();
+    t.apply_group_sidebar_metadata(&json!({"totalMember":83,"memVerList":["7_1","8_1"],"topMember":[{"id":"7","name":"fixture-name"}]}));
+    t.apply_group_sidebar_metadata(&json!({"memVerList":["7_2","8_2"]}));
+    assert_eq!(t.presentation.members[0].name, "fixture-name");
+    let mut owners = Requests::default();
+    let ticket = owners.begin("g42", 3, false).unwrap();
+    assert_eq!(owners.phase("g42"), Fetch::Loading);
+    assert!(GroupRoster::parse(&json!({})).is_none());
+    assert!(owners.finish("g42", ticket, 3, Fetch::Failed));
+    let view = t.presentation.member_summary(owners.phase("g42"));
+    assert_eq!(
+        (view.displayed, view.loaded, view.coverage),
+        (Some(83), 2, Coverage::Partial)
+    );
+    assert_eq!(view.label(), "83 thành viên · đã tải 2 · tải lỗi");
+    assert_eq!(
+        RosterCheck {
+            reported: None,
+            returned: None,
+            prior: Some(83),
+            view
+        }
+        .finding(),
+        Finding::Failed
+    );
+}
+
+#[test]
+fn late_refresh_and_previous_account_cannot_replace_the_active_owner() {
+    let mut owners = Requests::default();
+    let first = owners.begin("g42", 3, false).unwrap();
+    assert!(owners.begin("g42", 3, false).is_none());
+    let second = owners.begin("g42", 3, true).unwrap();
+    assert!(!owners.finish("g42", first, 3, Fetch::Failed));
+    assert!(!owners.finish("g42", second, 4, Fetch::Success));
+    let latest = owners.begin("g42", 4, false).unwrap();
+    assert!(!owners.owns("g42", second, 4));
+    assert!(owners.finish("g42", latest, 4, Fetch::Success));
+    assert!(!owners.finish("g42", latest, 4, Fetch::Failed));
+    assert_eq!(owners.phase("g42"), Fetch::Success);
+}
+
+#[test]
+fn a_sample_or_missing_total_cannot_establish_completeness() {
+    let mut t = group();
+    let data = json!({"42":{"memberVerMap":{"7":1,"8":1},"creatorId":"7","adminIds":["8","9"]}});
+    let phase =
+        t.apply_roster(GroupRoster::from_map(data.as_object().unwrap(), "group_42").unwrap());
+    assert_eq!(phase, Fetch::Partial);
+    let view = t.presentation.member_summary(phase);
+    assert_eq!(
+        (view.displayed, view.loaded, view.coverage),
+        (None, 2, Coverage::Unknown)
+    );
+    assert_eq!(
+        RosterCheck {
+            reported: None,
+            returned: Some(2),
+            prior: None,
+            view
+        }
+        .finding(),
+        Finding::Unknown
+    );
+    t.apply_group_sidebar_metadata(&json!({"totalMember":1,"topMember":[{"id":"3"}]}));
+    assert_eq!(
+        t.presentation.member_summary(Fetch::Partial).coverage,
+        Coverage::Partial
+    );
+}
+
+#[test]
+fn complete_list_and_partial_profiles_are_independent() {
+    let mut t = group();
+    let mut data =
+        GroupRoster::parse(&json!({"totalMember":"2","memVerList":["1_1","1_2","2_0"]})).unwrap();
+    data.profiles_missing = true;
+    let phase = t.apply_roster(data);
+    assert_eq!(phase, Fetch::Partial);
+    assert_eq!(
+        t.presentation.member_summary(phase).coverage,
+        Coverage::Complete
+    );
+    assert!(t
+        .presentation
+        .member_summary(phase)
+        .label()
+        .contains("thiếu hồ sơ"));
+}
+
+#[test]
+fn startup_retains_verified_total_and_rechecks_legacy_page_lengths() {
+    use zalo_rust::store::MessageStore;
+    let mut db = MessageStore::open(":memory:").unwrap();
+    for (n, verified, expected) in [(83, true, Some(83)), (2, true, Some(2)), (2, false, None)] {
+        let mut t = group();
+        t.apply_group_sidebar_metadata(&json!({"totalMember":n,"memVerList":["1_0","2_0"]}));
+        t.presentation.total_verified = verified;
+        let bytes = serde_json::to_vec(&vec![t]).unwrap();
+        let restored = db.ingest_startup_snapshot(&bytes[..]).unwrap();
+        let v = restored[0].presentation.member_summary(Fetch::Idle);
+        assert_eq!(v.displayed, expected);
+        assert_eq!(v.loaded, 2);
+    }
+}
+
+#[test]
+fn only_same_response_contradictions_are_counted_as_violations() {
+    let mut t = group();
+    t.apply_group_sidebar_metadata(&json!({"totalMember":83,"memVerList":["1_0","2_0"]}));
+    let mut check = RosterCheck {
+        reported: Some(83),
+        returned: Some(2),
+        prior: None,
+        view: t.presentation.member_summary(Fetch::Partial),
+    };
+    assert_eq!(check.finding(), Finding::Partial);
+    check.view.displayed = Some(2);
+    assert_eq!(check.finding(), Finding::CountMismatch);
+    check.view.total = Some(2);
+    assert_eq!(check.finding(), Finding::CountMismatch);
+    check.reported = Some(2);
+    check.returned = Some(3);
+    assert_eq!(check.finding(), Finding::LoadedExceedsTotal);
+    check.reported = None;
+    check.prior = Some(2);
+    assert_eq!(check.finding(), Finding::Unknown);
+    check.view.fetch = Fetch::Stale;
+    assert_eq!(check.finding(), Finding::Stale);
+}
+
+#[test]
+fn sample_cannot_prove_a_partial_list_complete() {
+    let mut t = group();
+    t.apply_group_sidebar_metadata(
+        &json!({"totalMember":2,"memVerList":["1_1"],"topMember":[{"id":"2"}]}),
+    );
+    assert_eq!(
+        t.presentation.member_summary(Fetch::Idle).coverage,
+        Coverage::Partial
+    );
+}

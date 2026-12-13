@@ -25,3 +25,7 @@ Các chuỗi event và operation là API báo cáo. Duy trì bảng khi đổi h
 | NETWORK_AUTHENTICATION_REFUSED, NETWORK_ACCESS_REFUSED, NETWORK_BACKOFF_REQUESTED, ws_outbound_queued | `src/session.rs`, `src/socket.rs` | Quyết định mạng nền theo thế hệ phiên và độ sâu hàng đợi gửi active. Fixture HTTP/WebSocket loopback xác minh từ chối, cooldown, resume và cursor. |
 
 Instrumentation chưa có trong bảng cần được kiểm chứng trước khi thêm. Ưu tiên cache tin/ảnh ngoài LRU texture, media theo phiên, độ phủ cây tiến trình, SQLite contention và các phép đo resource theo từng trạng thái.
+
+## Kiểm tra dữ liệu nhóm
+
+`GROUP_ROSTER` đi qua `src/gui/worker.rs::load_group_roster` → `src/gui.rs::GroupMembersLoaded` → `src/chat/roster.rs::Thread::apply_roster` và `SidebarPresentation::member_summary`. Với `count_mismatch`, kiểm tra cả hai nhãn ở `src/gui/workspace.rs`. Với `loaded_exceeds_total`, kiểm tra chuẩn hóa memVerList, memberVerMap và topMember ở GroupRoster::parse. Với stale, kiểm tra Requests::owns, epoch và roster_revision. Dùng build_commit của **chính hàng đó** để mở mã và chạy `rc10_group_members`, `rc10_correctness_log` tại commit tương ứng. Chỉ liên kết id trong cùng session_id. Khi build modified hoặc unavailable, cần đối chiếu bản vá hoặc build lại từ checkout sạch.

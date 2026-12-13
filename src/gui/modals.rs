@@ -7226,15 +7226,8 @@ impl ZaloGuiApp {
             .or_else(|| self.threads.iter().find(|t| t.name == call.partner_name))
             .and_then(|t| t.avatar.clone());
 
-        if call.is_group
-            && !self.group_members_map.contains_key(&call.partner_id)
-            && self.fetching_group_members.insert(call.partner_id.clone())
-        {
-            if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::FetchGroupMembers {
-                    group_id: call.partner_id.clone(),
-                });
-            }
+        if call.is_group {
+            Self::request_members(&mut self.member_requests, &call.partner_id, false);
         }
         // Extract participants for Zavi SFU group call multi-tile view (tile 0 = local user `(Bạn)`, followed by remote members)
         let mut group_remotes: Vec<(String, Option<String>)> = Vec::new();

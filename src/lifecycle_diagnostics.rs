@@ -117,6 +117,7 @@ pub enum Event {
     ResourceSample,
     Aggregate,
     OperationComplete,
+    GroupRoster,
     Anomaly,
 }
 
@@ -195,6 +196,7 @@ impl Event {
             | Self::ApplicationReady
             | Self::Aggregate => "gui",
             Self::ResourceSample => "process",
+            Self::GroupRoster => "group",
             _ => "lifecycle",
         }
     }
@@ -310,6 +312,7 @@ struct Pending {
     elapsed_us: u64,
     event: Event,
     work: Option<Work>,
+    evidence: Option<Evidence>,
 }
 
 fn unix_ms() -> u64 {
@@ -401,7 +404,15 @@ pub(crate) fn first_window(scale: Option<f32>, gl: Option<&eframe::glow::Version
     record(Event::FirstWindowVisible);
 }
 
+mod correctness;
+pub use correctness::{Finding, RosterCheck};
+pub(crate) use correctness::{Evidence, roster_unavailable, stale_roster, operation_id};
+
 fn enqueue(event: Event, work: Option<Work>) {
+    queue_entry(event,work,None)
+}
+
+fn queue_entry(event: Event, work: Option<Work>, evidence: Option<Evidence>) {
     let Some(rt) = RUNTIME.get() else { return };
     let Ok(mut queue) = rt.queue.try_lock() else {
         rt.dropping.fetch_add(1, Relaxed);
@@ -423,6 +434,7 @@ fn enqueue(event: Event, work: Option<Work>) {
         elapsed_us: micros(rt.started.elapsed()),
         event,
         work,
+        evidence,
     });
     if is_urgent {
         rt.wake.notify_one();
@@ -634,7 +646,11 @@ fn writer(rt: &Runtime, mut file: LogFile) {
         for entry in pending.drain(..) {
             let fields = entry.work.map_or_else(
                 || {
-                    if entry.event == Event::StartupBegin {
+                    if let Some(evidence) = entry.evidence {
+                        let mut fields = json!(evidence);
+                        fields["elapsed_session_us"] = json!(entry.elapsed_us);
+                        fields
+                    } else if entry.event == Event::StartupBegin {
                         json!({"elapsed_session_us":entry.elapsed_us,"environment":environment()})
                     } else if entry.event == Event::FirstWindowVisible {
                         json!({"elapsed_session_us":entry.elapsed_us,"window":FIRST_WINDOW.get()})
