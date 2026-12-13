@@ -424,6 +424,15 @@ impl V2Progress {
     /// Only the settled Complete variant is eligible for a success acknowledgement.
     pub fn result(self) -> Result<usize, String> {
         match self.phase {
+            V2Phase::Complete if self.pending != 0 || self.in_flight || self.missing_metadata => {
+                use crate::lifecycle_diagnostics::{Check, Finding};
+                Check::V2Completion {
+                    pending: self.pending,
+                    in_flight: self.in_flight,
+                    missing_metadata: self.missing_metadata,
+                }.emit(Finding::Incomplete, None);
+                Err("Đồng bộ V2 còn công việc chưa xử lý.".into())
+            }
             V2Phase::Complete => Ok(self.inserted),
             V2Phase::Partial => Err(format!(
                 "Đồng bộ V2 chưa đầy đủ. Đã lưu {} tin mới.",

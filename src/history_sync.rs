@@ -487,7 +487,7 @@ where
     F: FnMut(f32, String),
 {
     let report =
-        sync_phone_messages_with_report(s, poll_state, threads, send_phone_prompt, on_progress)
+        sync_phone_messages_with_report(s, poll_state, threads, send_phone_prompt, None, on_progress)
             .await?;
     Ok((report.added, report.active_threads))
 }
@@ -498,8 +498,18 @@ where
 /// # Errors
 /// Propagates write and hydration errors without publishing an incomplete snapshot.
 pub fn persist_sync_snapshot(store: &mut MessageStore, threads: &mut Vec<Thread>) -> Result<usize> {
-    let inserted = store::persist_received_messages(store, threads)?;
-    store.hydrate_threads(threads, 100)?;
+    persist_snapshot(store, threads, None)
+}
+
+fn persist_snapshot(store: &mut MessageStore, threads: &mut Vec<Thread>, operation: Option<u64>) -> Result<usize> {
+    use crate::lifecycle_diagnostics::{Check, Finding};
+    let result = store::persist_received_messages(store, threads);
+    Check::SnapshotPersist { inserted: result.as_ref().ok().copied() }.emit(
+        if result.is_ok() { Finding::Consistent } else { Finding::Failed }, operation);
+    let inserted = result?;
+    store.hydrate_threads(threads, 100).inspect_err(|_| {
+        Check::SnapshotHydrate.emit(Finding::Failed, operation);
+    })?;
     Ok(inserted)
 }
 
@@ -512,6 +522,7 @@ pub(crate) async fn sync_phone_messages_with_report<F>(
     poll_state: &tokio::sync::Mutex<chat::PollState>,
     threads: &mut Vec<Thread>,
     send_phone_prompt: bool,
+    operation: Option<u64>,
     mut on_progress: F,
 ) -> Result<PhoneSyncReport>
 where
@@ -844,18 +855,18 @@ where
 
     let mut snapshot = threads.clone();
     let db_path_clone = db_path.clone();
-    let uin_for_cache = uin_str.clone();
     let (db_added, hydrated_threads, persisted_threads) = tokio::task::spawn_blocking(move || -> Result<_> {
         let mut st = MessageStore::open(&db_path_clone)?;
-        let n = persist_sync_snapshot(&mut st, &mut snapshot)?;
-        chat::save_threads_cache_for(&uin_for_cache, &snapshot);
+        let n = persist_snapshot(&mut st, &mut snapshot, operation)?;
         Ok((n, snapshot, st.persisted_conversation_count()?))
     })
     .await??;
     *threads = hydrated_threads;
     chat::resolve_thread_names(s, threads).await;
     chat::deduplicate_threads(threads, None);
-    chat::save_threads_cache_for(&uin_str, threads);
+    if !chat::try_save_threads_cache_for(&uin_str, threads, operation) {
+        warnings.push("Đã lưu SQLite nhưng chưa ghi được bộ nhớ đệm hội thoại.".into());
+    }
     // Hydrating existing history after restart never counts as a new insertion.
     let added = db_added + mobile_added;
     let active_threads = threads.iter().filter(|t| !t.messages.is_empty()).count();

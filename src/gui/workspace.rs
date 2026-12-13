@@ -1676,9 +1676,29 @@ impl ZaloGuiApp {
                         .map(|(i, _)| i)
                         .collect();
 
-                    filtered_indices.sort_by_cached_key(|&idx| {
-                        self.threads[idx].inbox_sort_key(&self.settings.pinned_threads)
-                    });
+                    // Validate only the first unfiltered publication after invalidation.
+                    // Reuse the sort keys and preserve source order on ties.
+                    if self.thread_list_cache.is_none() && query.is_empty() {
+                        use crate::lifecycle_diagnostics::{Check, Finding};
+                        let mut keyed: Vec<_> = filtered_indices.iter().map(|&idx| {
+                            (self.threads[idx].inbox_sort_key(&self.settings.pinned_threads), idx)
+                        }).collect();
+                        keyed.sort_unstable();
+                        let mut previous = None;
+                        let mut ordered = true;
+                        for (slot, (key, idx)) in filtered_indices.iter_mut().zip(keyed) {
+                            ordered &= previous.is_none_or(|prev| Check::inbox_pair(prev, key));
+                            previous = Some(key);
+                            *slot = idx;
+                        }
+                        if !ordered {
+                            Check::InboxOrder.emit(Finding::OutOfOrder, None);
+                        }
+                    } else {
+                        filtered_indices.sort_by_cached_key(|&idx| {
+                            self.threads[idx].inbox_sort_key(&self.settings.pinned_threads)
+                        });
+                    }
 
                     let msg_hits: crate::gui::MsgHits =
                         if query.chars().count() >= 2 && !pin_query_matched {

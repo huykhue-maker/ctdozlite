@@ -29,3 +29,23 @@ Instrumentation chưa có trong bảng cần được kiểm chứng trước kh
 ## Kiểm tra dữ liệu nhóm
 
 `GROUP_ROSTER` đi qua `src/gui/worker.rs::load_group_roster` → `src/gui.rs::GroupMembersLoaded` → `src/chat/roster.rs::Thread::apply_roster` và `SidebarPresentation::member_summary`. Với `count_mismatch`, kiểm tra cả hai nhãn ở `src/gui/workspace.rs`. Với `loaded_exceeds_total`, kiểm tra chuẩn hóa memVerList, memberVerMap và topMember ở GroupRoster::parse. Với stale, kiểm tra Requests::owns, epoch và roster_revision. Dùng build_commit của **chính hàng đó** để mở mã và chạy `rc10_group_members`, `rc10_correctness_log` tại commit tương ứng. Chỉ liên kết id trong cùng session_id. Khi build modified hoặc unavailable, cần đối chiếu bản vá hoặc build lại từ checkout sạch.
+
+## FUNCTIONAL_CHECK
+
+Tra tại `git show <build_commit>:<path>` của đúng hàng. Dùng `git grep -n 'Check::' <build_commit> -- src` để tìm các chỗ gọi và đối chiếu enum ở `src/lifecycle_diagnostics/correctness.rs`. Luôn xem cả trạng thái source của build. Không phục dựng ID nghiệp vụ từ số thao tác.
+
+| check | Ranh giới mã nguồn | Điều cần xác minh |
+| --- | --- | --- |
+| batch_kind, batch_owner, mobile_write | `src/store.rs::persist_mobile_batch` | Va chạm direct/group, tin thuộc hội thoại khác, số đã xử lý và số dòng mới sau khi giao dịch kết thúc. Xem sqlite_commit và sqlite_rollback. |
+| hydration_kind | `src/store.rs::merge_stored_metadata` | Snapshot SQLite xung đột với phân loại đang hoạt động và bị chặn. Không dùng ID để suy đoán loại. |
+| inbox_order | `src/gui/workspace.rs`, chỗ dựng lại thread_list_cache | Kiểm tra pin trước, thời gian hoạt động giảm dần rồi loại chỉ có danh sách. Chỉ dùng khóa đã tính ở lần công bố đầu sau khi xóa cache, khi ô tìm kiếm trống. Không chạy khi đọc cache hay khi vẽ từng hàng. |
+| server_identity | `src/chat.rs::MessageIdentityIndex::insert`, merge_thread_into | Sau thêm hoặc hợp nhất có hơn một ứng viên cho khóa server. Tối đa một hàng mỗi lần hợp nhất có mơ hồ. Không kết luận trùng dựa vào nội dung, thời điểm hay client ID. |
+| send_result, seen_receipt | `src/chat.rs::merge_sent_message`, apply_seen_receipt và `src/gui.rs::SendFailed` | Thiếu ID server trên ACK là unknown, gửi lỗi là failed, seen thiếu mốc là unknown. Xem receipt_label trong src/message_model.rs và nhãn tin cuối trong src/gui/messages.rs. |
+| popup_owner, popup_target, popup_dispatch | `src/gui/modals.rs::render_toast_overlay` | Chỉ phát khi loại popup sai phiên, đích đã biến mất hoặc lệnh trả lời nhanh không vào được hàng đợi. Không theo dõi mỗi frame. Vào hàng đợi chưa xác nhận đã gửi. |
+| authorization_callback | `src/native_notifications.rs::AuthorizationState::finish` | Kết quả cấp quyền sai lượt hoặc thao tác thất bại. Không suy ra hệ điều hành đã hiển thị banner. |
+| snapshot_persist, snapshot_hydrate | `src/history_sync.rs::persist_snapshot` | Phân biệt giao dịch SQLite và hydrate. Tin nhập trước đó từ điện thoại có thể đã tồn tại. |
+| snapshot_write | `src/chat.rs::try_save_threads_cache_for` | Lỗi snapshot JSON nguyên tử. Xem parent của thread_cache_write và cảnh báo hoàn tất. |
+| sync_result, sync_callback, sync_coverage | `src/gui/worker.rs::SyncPhoneMessages`, `src/gui.rs::PhoneSyncFinished` | Đối chiếu thêm mới, nhập điện thoại, callback sai epoch và số hội thoại có tin. Phạm vi của mỗi số trong RUNTIME_LOG_SPEC.md. |
+| v2_completion | `src/history_sync/v2.rs::V2Progress::result` | Từ chối báo hoàn tất khi còn công việc hoặc thiếu metadata. |
+
+Hồi quy tổng hợp gồm `rc10_functional`, `rc10_cache_failure`, `rc10_correctness_log`, `rc10_store`, `rc10_v2` và `message_identity_integration`. Không có đối chiếu toàn bộ lịch sử, theo dõi nội dung hay xác nhận đọc từ phía người nhận.

@@ -20,6 +20,12 @@ pub enum Finding {
     Stale,
     CountMismatch,
     LoadedExceedsTotal,
+    Conflict,
+    Cancelled,
+    Ambiguous,
+    OutOfOrder,
+    Incomplete,
+    Reused,
 }
 
 /// Independent observations at request completion, before and after publication.
@@ -79,6 +85,12 @@ impl RosterCheck {
 #[derive(Clone, Copy, Serialize)]
 #[serde(untagged)]
 pub(crate) enum Evidence {
+    Check {
+        id: u64,
+        finding: Finding,
+        #[serde(flatten)]
+        observation: Check,
+    },
     Unavailable {
         id: u64,
         finding: Finding,
@@ -111,4 +123,93 @@ pub(crate) fn roster_unavailable(id: u64) {
             finding: Finding::Failed,
         }),
     );
+}
+
+/// Each variant is a distinct source boundary. Neither strings nor wire IDs
+/// can enter the evidence through this API.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(tag = "check", rename_all = "snake_case")]
+pub enum Check {
+    BatchKind,
+    HydrationKind,
+    BatchOwner,
+    MobileWrite {
+        attempted: usize,
+        inserted: Option<usize>,
+    },
+    SnapshotWrite,
+    SnapshotPersist {
+        inserted: Option<usize>,
+    },
+    SnapshotHydrate,
+    InboxOrder,
+    ServerIdentity,
+    SendResult,
+    SeenReceipt,
+    PopupOwner,
+    PopupDispatch,
+    PopupTarget,
+    AuthorizationCallback,
+    SyncCallback,
+    SyncCoverage {
+        persisted: Option<usize>,
+        loaded: usize,
+    },
+    SyncResult {
+        added: Option<usize>,
+        imported: Option<usize>,
+    },
+    V2Completion {
+        pending: usize,
+        in_flight: bool,
+        missing_metadata: bool,
+    },
+}
+
+impl Check {
+    pub(crate) fn emit(self, finding: Finding, operation: Option<u64>) {
+        if !super::enabled() {
+            return;
+        }
+        queue_entry(
+            Event::FunctionalCheck,
+            None,
+            Some(Evidence::Check {
+                id: operation.unwrap_or_else(operation_id),
+                finding,
+                observation: self,
+            }),
+        );
+    }
+
+    /// Different snapshots need not contain the same set of conversations.
+    pub fn coverage(persisted: Option<usize>, loaded: usize) -> Finding {
+        match persisted {
+            Some(n) if loaded < n => Finding::Partial,
+            Some(n) if loaded == n => Finding::Consistent,
+            _ => Finding::Unknown,
+        }
+    }
+
+    /// Ordinary updates and repeated imports are not duplicate insertions.
+    pub fn batch(attempted: usize, inserted: Option<usize>) -> Finding {
+        match inserted {
+            None => Finding::Failed,
+            Some(n) if n > attempted => Finding::CountMismatch,
+            Some(n) if n < attempted => Finding::Reused,
+            Some(_) => Finding::Consistent,
+        }
+    }
+
+    /// Validate two adjacent cached keys without revisiting message history.
+    pub fn inbox_pair(
+        left: (bool, std::cmp::Reverse<i64>, bool),
+        right: (bool, std::cmp::Reverse<i64>, bool),
+    ) -> bool {
+        match (left.0, right.0) {
+            (false, true) => true,
+            (true, false) => false,
+            _ => left.1 < right.1 || (left.1 == right.1 && (!left.2 || right.2)),
+        }
+    }
 }

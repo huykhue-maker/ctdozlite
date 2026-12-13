@@ -48,8 +48,49 @@ fn group_event_is_numeric_and_linked_to_build_without_account_or_payload() {
     for _ in 0..5 {
         check.record(ticket);
     }
+    use zalo_rust::store::{MessageStore, StoredMessage};
+    let mut db = MessageStore::open(":memory:").unwrap();
+    let mut thread = Thread {
+        id: "PRIVATE_THREAD".into(),
+        ..Default::default()
+    };
+    let message = StoredMessage {
+        thread_id: thread.id.clone(),
+        msg_id: "PRIVATE_MESSAGE".into(),
+        sender_id: "PRIVATE_SENDER".into(),
+        sender_name: "PRIVATE_DISPLAY".into(),
+        text: "PRIVATE_BODY".into(),
+        raw_json: "PRIVATE_RAW".into(),
+        msg_type: "webchat".into(),
+        ts: 1,
+        is_outgoing: false,
+    };
+    for i in 0..5 {
+        assert_eq!(
+            db.persist_mobile_batch(&thread, [&message], None).unwrap(),
+            usize::from(i == 0)
+        );
+    }
+    thread.is_group = true;
+    for _ in 0..3 {
+        assert!(db.persist_mobile_batch(&thread, [&message], None).is_err());
+    }
+    assert_eq!(db.count_messages(&thread.id).unwrap(), 1);
     log::finish(true);
     let values = rows(&dir);
+    let found = |check: &str, finding: &str| {
+        values.iter().any(|r| {
+            r["event"] == "FUNCTIONAL_CHECK"
+                && r["data"]["check"] == check
+                && r["data"]["finding"] == finding
+                && r["data"]["id"].is_u64()
+                && r["build_commit"] == env!("NHEVIO_BUILD_SHA")
+        })
+    };
+    assert!(found("mobile_write", "reused"));
+    assert!(found("batch_kind", "conflict"));
+    assert!(found("mobile_write", "failed"));
+    assert!(!found("mobile_write", "count_mismatch"));
     let row = values
         .iter()
         .find(|r| r["event"] == "GROUP_ROSTER")
@@ -63,4 +104,35 @@ fn group_event_is_numeric_and_linked_to_build_without_account_or_payload() {
         "reported":83,"returned":1,"prior":null,"total":83,"loaded":1,"displayed":83,
         "fetch":"partial","finding":"partial","coverage":"partial"})
     );
+}
+
+#[test]
+#[ignore = "manual A/B exercise, run alone with --ignored --nocapture"]
+fn measure_group_events() {
+    use std::{hint::black_box, time::Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let (check, ticket) = fixture();
+    let producer = || {
+        let start = Instant::now();
+        for _ in 0..128 {
+            black_box(check).record(black_box(ticket));
+        }
+        start.elapsed().as_nanos()
+    };
+    let _ = producer();
+    let off = producer();
+    log::start(dir.path());
+    let on = producer();
+    let flush = Instant::now();
+    log::finish(true);
+    let drain = flush.elapsed().as_micros();
+    let count = rows(&dir)
+        .iter()
+        .filter(|r| r["event"] == "GROUP_ROSTER")
+        .count();
+    let size = std::fs::metadata(dir.path().join("logs/NHEVIO_RUNTIME.md"))
+        .unwrap()
+        .len();
+    println!("attempts=128 disabled_ns={off} enabled_ns={on} written={count} bytes={size} drain_us={drain}");
+    assert!(count > 0 && count <= 128);
 }

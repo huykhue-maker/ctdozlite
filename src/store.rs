@@ -1788,18 +1788,25 @@ impl MessageStore {
         parent: Option<u64>,
     ) -> Result<usize> {
         anyhow::ensure!(!thread.id.is_empty() && thread.id != "0", "Thiếu mã hội thoại.");
-        self.write_transaction(parent, |store| {
+        use crate::lifecycle_diagnostics::{Check, Finding};
+        let mut attempted = 0;
+        let result = self.write_transaction(parent, |store| {
             let conflict: bool = store.conn.prepare_cached(
                 "SELECT EXISTS(SELECT 1 FROM threads WHERE thread_id = ?1 AND is_group != ?2)"
             )?.query_row(params![thread.id, thread.is_group], |r| r.get(0))?;
             if conflict {
+                Check::BatchKind.emit(Finding::Conflict, parent);
                 crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::SyncMappingConflict);
                 anyhow::bail!("Loại hội thoại không khớp với lịch sử đã lưu.");
             }
             let mut inserted = 0;
             let mut newest: Option<i64> = None;
             for message in messages {
-                anyhow::ensure!(message.thread_id == thread.id, "Gói tin sai hội thoại.");
+                attempted += 1;
+                if message.thread_id != thread.id {
+                    Check::BatchOwner.emit(Finding::Conflict, parent);
+                    anyhow::bail!("Gói tin sai hội thoại.");
+                }
                 inserted += usize::from(store.upsert_message(message)?);
                 newest = Some(newest.unwrap_or_default().max(message.ts));
             }
@@ -1813,7 +1820,13 @@ impl MessageStore {
                 })?;
             }
             Ok(inserted)
-        })
+        });
+        let inserted = result.as_ref().ok().copied();
+        let finding = Check::batch(attempted, inserted);
+        if finding != Finding::Consistent {
+            Check::MobileWrite { attempted, inserted }.emit(finding, parent);
+        }
+        result
     }
 
     fn write_transaction(
@@ -2563,6 +2576,8 @@ impl MessageStore {
         let live = thread.messages.iter().map(|m| crate::clock::normalize_ts_ms(m.ts))
             .fold(crate::clock::normalize_ts_ms(thread.presentation.last_message_ts), i64::max);
         if thread.is_group != st.is_group && (live > 0 || thread.is_group) {
+            use crate::lifecycle_diagnostics::{Check, Finding};
+            Check::HydrationKind.emit(Finding::Conflict, None);
             crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::SyncMappingConflict);
             return false;
         }

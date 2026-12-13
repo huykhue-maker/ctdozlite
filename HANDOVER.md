@@ -1,5 +1,20 @@
 # Bàn giao Zalo Lite
 
+## RC.10 · Tính đúng chức năng và Runtime Log
+
+Các mốc `acf2f03` và `5d3d0c0` lần lượt sửa dữ liệu nhóm và bảng màu. Sau đó bổ sung `FUNCTIONAL_CHECK` trong cùng NHEVIO_RUNTIME.md. Xem [schema và phép đo](RUNTIME_LOG_SPEC.md) và [bảng truy vết](OBSERVABILITY_MAP.md). Dùng commit đầy đủ trên từng dòng log, không nhận diện mã qua nhãn preview.
+
+Đã tái hiện trên dữ liệu tổng hợp tin đến làm đổi tin gửi Failed thành Read và lỗi ghi snapshot không có tín hiệu tính đúng. Bỏ suy luận đã xem chỉ từ tin đến ở cả merge_thread_into và merge_previews. Chỉ dùng mốc seen hợp lệ cho tin đã gửi đủ điều kiện. ServerAccepted hiển thị “Đã gửi”, Delivered mới hiển thị “Đã nhận”. Trả lời nhanh kiểm tra đúng phiên, đích và kết quả xếp hàng, chờ worker cập nhật tin. Snapshot cuối được ghi một lần sau khi hoàn tất hợp nhất. Lỗi ghi được đưa vào warnings và không phủ nhận dữ liệu đã COMMIT. Không đổi giao thức, xác nhận, mã hóa hoặc thời gian chờ V1.
+
+**Kết quả Linux 13/12/2026** trên Rust 1.100.1, Cargo offline, lockfile giữ nguyên, fixture tổng hợp. Sau 103 bài nhắm mục tiêu, toàn bộ Lite đạt 452 và Full đạt 510, mỗi bộ bỏ qua 4 phép đo. Chạy riêng measure_group_events bằng executable Lite, 7 lượt × 128 sự kiện, chênh trung vị xấp xỉ 206 ns mỗi lần gọi. Cả 8 quy tắc kho mã đạt. Clippy all-targets cho cả hai cấu hình hoàn thành có cảnh báo, không dùng -D warnings. RustSec ngoại tuyến ở snapshot `9af89d8` báo 0 vulnerability và còn 7 cảnh báo unmaintained, 2 unsound, 5 yanked trong báo cáo lockfile. Đây không phải kết quả cập nhật cơ sở tư vấn trực tuyến. Không thay phụ thuộc.
+
+### Nghiệm thu chức năng Windows x64 còn chờ
+
+1. Dùng bản build từ checkout sạch, hồ sơ thử mới, xác minh SHA trong header và từng hàng. Kiểm tra chỉ một Runtime Log tự bật. Với dữ liệu tổng hợp, thử cả giới hạn 1 MiB và mặc định 64 MiB. Đóng sạch, kiểm tra file không vượt trần, không chứa định danh nghiệp vụ, nội dung hay lỗi thô. So với lượt tắt log. Không lấy fixture Linux làm số đo Windows.
+2. Ghim, bỏ ghim và nhận tin mới trong hội thoại cá nhân và nhóm. Kiểm tra thứ tự theo pin rồi hoạt động gần nhất khi bỏ tìm kiếm. Thử gửi lỗi, có tin đến rồi nhận seen cho tin cũ. Tin lỗi và tin mới hơn mốc phải giữ trạng thái. Kiểm tra Off, Simple, Full, khóa ứng dụng, bỏ qua, mở và trả lời nhanh. Đổi tài khoản khi có popup. Không mở nhầm đích, gửi trùng hoặc báo đã gửi khi mới vào hàng đợi.
+3. Trên thiết bị được phép thử, phân biệt SYNC_V1_PREPARATION_WAIT, SYNC_V1_PACKAGE_RECEIVED, SYNC_V1_DOWNLOAD_FAILED cùng mã bước, SYNC_PHONE_IMPORTED, snapshot_persist, thread_cache_write và sync_coverage. Gói local2 sau 78,5 giây chưa chứng minh tác dụng của ngưỡng mới. Không kết luận mã Android -1 đã hết. Đóng sạch, mở ngoại tuyến, kiểm tra từng tin mẫu, nhập lại cùng lịch sử và hủy rồi thử lại. Không có tin trùng, đổi loại hội thoại, mất dữ liệu hoặc callback cũ xuất bản vào lượt mới. Kiểm tra cả tổng lưu và tập đã nạp.
+4. Chỉ dùng fixture để gây lỗi ghi cache hoặc mâu thuẫn SQLite. Xác minh snapshot_write failed và giao dịch đã thành công vẫn đọc lại được. Không thay đổi quyền trên hồ sơ người dùng hoặc RC.9. Chưa tạo bản phát hành RC.10.
+
 ## RC.10 · Dark Mode
 
 TestKitFixture trên Linux Xvfb 1160 × 720 với dữ liệu tổng hợp, hai cảnh chat và settings ở cả hai chế độ. Ảnh Light khác ở thời gian động và hình xem trước Dark trong Settings. Kiểm thử tương phản fixture đã qua. Xem DESIGN_SYSTEM.md về nguồn và màu lấy mẫu.
@@ -30,7 +45,7 @@ Nghiệm thu Windows x64 trên hồ sơ thử riêng với nhóm được phép 
 
 ### Tiếp quản
 
-- Người thử nghi số thành viên nhóm chưa đúng. Chưa có cặp số đối chứng. Kiểm tra `src/gui/workspace.rs` ưu tiên độ dài `group_members_map` và `src/gui.rs` ghi `members.len()` vào `presentation.member_count`. Đối chiếu tổng do nguồn nhóm cung cấp với số bản ghi đã tải, trường hợp phân trang, danh sách rỗng, tải lại và khởi động lại. Tái hiện bằng dữ liệu tổng hợp trước khi sửa. Không đưa tên nhóm, thành viên hoặc ảnh chat vào Git.
+- Đường ghi đè số thành viên đã sửa ở `acf2f03`. Chưa có cặp số đối chứng trên nhóm đã báo lỗi. Dùng kịch bản Windows ở phần thành viên nhóm bên trên.
 - Chưa thử mở lại **sau lần nhập thành công**, hủy giữa chừng rồi thử lại và đối chiếu từng tin mẫu không trùng trên máy thật. Chờ thiết bị được phép thử và dịch vụ sẵn sàng. Không lấy số tin mới hay số hội thoại đang nạp làm tiêu chí duy nhất.
 - Xem [điều tra đã hoàn thành](RC10_SYNC_INVESTIGATION.md), [giới hạn V1](re-notes/android-v1-controls.md) và [chẩn đoán](RUNTIME_LOG_SPEC.md). Chỉ thu mã bước đã lọc. Tiếp tục giữ xác nhận Android, giới hạn dịch vụ và hồ sơ RC.9. Không sử dụng tài khoản thật trên Cloud.
 

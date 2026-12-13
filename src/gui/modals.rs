@@ -849,6 +849,11 @@ impl ZaloGuiApp {
         let mut quick_reply_send: Option<(String, bool, String)> = None;
         let mut close_popup = false;
 
+        use crate::lifecycle_diagnostics::{Check, Finding};
+        if self.incoming_popup.as_ref().is_some_and(|popup| popup.epoch != crate::account_manager::account_epoch()) {
+            self.incoming_popup = None;
+            Check::PopupOwner.emit(Finding::Stale, None);
+        }
         let anim_enabled = self.motion_enabled();
         if let Some(ref mut popup) = self.incoming_popup {
             let bubble_mode = self.settings.tray_bubble_mode;
@@ -1315,35 +1320,25 @@ impl ZaloGuiApp {
         }
         if allow_interact {
             if let Some((tid, is_group, text)) = quick_reply_send {
-                let now_ts = crate::login::unix_now() as i64;
-                let now_time = crate::clock::now_clock();
-                if let Some(t) = self.threads.iter_mut().find(|t| t.id == tid) {
-                    t.preview = format!("Bạn: {text}");
-                    t.time = now_time.clone();
-                    t.messages.push(ChatMessage {
-                        id: format!("local_{now_ts}"),
-                        sender: "Bạn".into(),
-                        text: text.clone(),
-                        time: now_time,
-                        is_outgoing: true,
-                        ts: now_ts,
-                        ..Default::default()
-                    });
+                if !self.threads.iter().any(|t| t.id == tid && t.is_group == is_group) {
+                    Check::PopupTarget.emit(Finding::Stale, None);
+                    self.show_toast("Hội thoại không còn khả dụng".to_owned());
+                } else if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::SendMessage {
+                    to_id: tid.clone(), text, is_group,
+                }).is_ok()) {
+                    self.unread_counts.remove(&tid);
+                    self.show_toast("Đang gửi trả lời nhanh".to_owned());
+                } else {
+                    Check::PopupDispatch.emit(Finding::Failed, None);
+                    self.show_toast("Không thể gửi trả lời nhanh".to_owned());
                 }
-                self.unread_counts.remove(&tid);
-                if let Some(tx) = WORKER_TX.get() {
-                    let _ = tx.send(WorkerCmd::SendMessage {
-                        to_id: tid,
-                        text,
-                        is_group,
-                    });
-                }
-                self.show_toast(format!("{} Đã gửi trả lời nhanh", lucide::CHECK));
             }
             if let Some(tid) = jump_to_tid {
                 if let Some(idx) = self.threads.iter().position(|t| t.id == tid) {
                     self.selected_thread_index = idx;
                     self.unread_counts.remove(&tid);
+                } else {
+                    Check::PopupTarget.emit(Finding::Stale, None);
                 }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

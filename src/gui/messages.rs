@@ -6016,11 +6016,16 @@ pub(super) fn render_chat_bubble(
                                             format!("{} · Lỗi gửi", msg.time),
                                             pal.danger_text,
                                         ),
-                                        crate::message_model::DeliveryState::Read if is_latest_outgoing => {
-                                            (format!("{} · Đã xem", msg.time), pal.primary)
-                                        }
-                                        _ if is_latest_outgoing => {
-                                            (format!("{} · Đã nhận", msg.time), pal.bubble_out_meta)
+                                        state if is_latest_outgoing => {
+                                            let label = state.receipt_label()
+                                                .map(|status| format!("{} · {status}", msg.time))
+                                                .unwrap_or_else(|| msg.time.clone());
+                                            let color = if state == crate::message_model::DeliveryState::Read {
+                                                pal.primary
+                                            } else {
+                                                pal.bubble_out_meta
+                                            };
+                                            (label, color)
                                         }
                                         _ => (msg.time.clone(), pal.bubble_out_meta),
                                     }

@@ -7241,7 +7241,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             epoch,
                         } => {
                             use crate::history_sync::{SyncReservation, PHONE_SYNC_CANCEL, PHONE_SYNC_RUNNING};
-                            use crate::lifecycle_diagnostics::{record, Event, Operation, Span};
+                            use crate::lifecycle_diagnostics::{record, Check, Event, Finding, Operation, Span};
                             use std::sync::atomic::Ordering;
                             if epoch != crate::account_manager::account_epoch() {
                                 continue;
@@ -7280,6 +7280,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 if !active || stopped {
                                     if send_phone_prompt {
                                         let _ = gui_tx_clone.send(GuiEvent::PhoneSyncFinished {
+                                            operation_id: None,
                                             epoch, requested: true, threads: Vec::new(), added: 0, persisted_threads: None,
                                             cancelled: stopped,
                                             error: (!active).then(|| "Phiên đăng nhập đã thay đổi.".into()),
@@ -7292,11 +7293,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 let gui_tx_prog = gui_tx_clone.clone();
                                 let operation = if send_phone_prompt { Operation::PhoneSync } else { Operation::ServerRefresh };
                                 let span = Span::begin(operation, None);
+                                let operation_id = span.id();
                                 let res = crate::history_sync::sync_phone_messages_with_report(
                                     &s,
                                     &poll_clone,
                                     &mut threads,
                                     send_phone_prompt,
+                                    operation_id,
                                     move |progress, status| {
                                         if !send_phone_prompt {
                                             return;
@@ -7314,6 +7317,23 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     report.warnings.is_empty()
                                         && (!send_phone_prompt || matches!(report.phone_result, Some(Ok(_))))
                                 });
+                                if send_phone_prompt {
+                                    let report = res.as_ref().ok();
+                                    let added = report.filter(|_| !cancelled).map(|r| r.added);
+                                    let imported = report.and_then(|r| r.phone_result.as_ref()?.as_ref().ok().copied());
+                                    let finding = if cancelled {
+                                        Finding::Cancelled
+                                    } else if added.zip(imported).is_some_and(|(n, phone)| phone > n) {
+                                        Finding::CountMismatch
+                                    } else if complete {
+                                        Finding::Consistent
+                                    } else if imported.is_some() || added.is_some_and(|n| n > 0) {
+                                        Finding::Partial
+                                    } else {
+                                        Finding::Failed
+                                    };
+                                    Check::SyncResult { added, imported }.emit(finding, operation_id);
+                                }
                                 span.finish(complete, res.as_ref().ok().map(|report| report.added as u64));
                                 #[cfg(feature = "history-sync-v2")]
                                 if crate::history_sync::sync_v2_inflight_count() == 0 {
@@ -7324,11 +7344,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     match res {
                                         Ok(report) => {
                                             let _ = gui_tx_clone.send(GuiEvent::PhoneSyncFinished {
+                                                operation_id,
                                                 epoch,
                                                 requested: send_phone_prompt,
                                                 threads,
                                                 added: report.added,
-                                                persisted_threads: Some(report.persisted_threads),
+                                                persisted_threads: (!cancelled).then_some(report.persisted_threads),
                                                 cancelled,
                                                 error: None,
                                                 phone_result: report.phone_result,
@@ -7337,6 +7358,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         }
                                         Err(_) => {
                                             let _ = gui_tx_clone.send(GuiEvent::PhoneSyncFinished {
+                                                operation_id,
                                                 epoch,
                                                 requested: send_phone_prompt,
                                                 threads,
@@ -7350,6 +7372,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         }
                                     }
                                     ctx_clone.request_repaint();
+                                } else {
+                                    Check::SyncCallback.emit(Finding::Stale, operation_id);
                                 }
                                 crate::history_sync::PHONE_SYNC_RUNNING
                                     .store(false, Ordering::SeqCst);

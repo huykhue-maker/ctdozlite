@@ -272,6 +272,16 @@ pub enum DeliveryState {
     DeliveryUnknown,
 }
 impl DeliveryState {
+    /// Recipient delivery requires a delivery or read receipt.
+    pub fn receipt_label(self) -> Option<&'static str> {
+        match self {
+            Self::ServerAccepted => Some("Đã gửi"),
+            Self::Delivered => Some("Đã nhận"),
+            Self::Read => Some("Đã xem"),
+            _ => None,
+        }
+    }
+
     /// Acknowledged progress never regresses; uncertainty and errors do not imply delivery.
     pub fn merge(self, incoming: Self) -> Self {
         use DeliveryState::*;

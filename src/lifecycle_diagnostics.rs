@@ -118,6 +118,7 @@ pub enum Event {
     Aggregate,
     OperationComplete,
     GroupRoster,
+    FunctionalCheck,
     Anomaly,
 }
 
@@ -197,6 +198,7 @@ impl Event {
             | Self::Aggregate => "gui",
             Self::ResourceSample => "process",
             Self::GroupRoster => "group",
+            Self::FunctionalCheck => "correctness",
             _ => "lifecycle",
         }
     }
@@ -405,11 +407,11 @@ pub(crate) fn first_window(scale: Option<f32>, gl: Option<&eframe::glow::Version
 }
 
 mod correctness;
-pub use correctness::{Finding, RosterCheck};
+pub use correctness::{Check, Finding, RosterCheck};
 pub(crate) use correctness::{Evidence, roster_unavailable, stale_roster, operation_id};
 
 fn enqueue(event: Event, work: Option<Work>) {
-    queue_entry(event,work,None)
+    queue_entry(event, work, None)
 }
 
 fn queue_entry(event: Event, work: Option<Work>, evidence: Option<Evidence>) {

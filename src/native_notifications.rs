@@ -201,9 +201,15 @@ impl AuthorizationState {
         id: u64,
         result: Result<AuthorizationStatus, NotificationError>,
     ) {
+        use crate::lifecycle_diagnostics::{Check, Finding};
         if self.pending == Some(id) {
             self.pending = None;
+            if result.is_err() {
+                Check::AuthorizationCallback.emit(Finding::Failed, None);
+            }
             self.result = Some(result);
+        } else {
+            Check::AuthorizationCallback.emit(Finding::Stale, None);
         }
     }
 }

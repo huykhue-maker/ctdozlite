@@ -1117,6 +1117,7 @@ pub enum GuiEvent {
         status: String,
     },
     PhoneSyncFinished {
+        operation_id: Option<u64>,
         epoch: u64,
         requested: bool,
         threads: Vec<Thread>,
@@ -1879,6 +1880,7 @@ impl GuiTx {
 
 #[derive(Clone)]
 pub(crate) struct IncomingPopupState {
+    epoch: u64,
     pub(crate) thread_id: String,
     pub(crate) sender_name: String,
     pub(crate) preview_text: String,
@@ -1899,6 +1901,7 @@ impl IncomingPopupState {
         unread_total: usize,
     ) -> Self {
         Self {
+            epoch: crate::account_manager::account_epoch(),
             thread_id,
             sender_name,
             preview_text,
@@ -6312,11 +6315,7 @@ impl ZaloGuiApp {
                 GuiEvent::SeenEventsReceived(evs) => {
                     for ev in evs {
                         if let Some(t) = self.threads.iter_mut().find(|t| t.id == ev.thread_id) {
-                            for m in t.messages.iter_mut().filter(|m| m.is_outgoing) {
-                                if ev.seen_ts == 0 || m.ts <= ev.seen_ts * 1000 + 5000 {
-                                    m.delivery = crate::message_model::DeliveryState::Read;
-                                }
-                            }
+                            t.apply_seen_receipt(ev.seen_ts);
                         }
                     }
                     ctx.request_repaint();
@@ -6657,6 +6656,8 @@ impl ZaloGuiApp {
                     text,
                     error,
                 } => {
+                    use crate::lifecycle_diagnostics::{Check, Finding};
+                    Check::SendResult.emit(Finding::Failed, None);
                     if self.input_message.is_empty() && !text.is_empty() {
                         self.input_message = text;
                     }
@@ -7278,6 +7279,7 @@ impl ZaloGuiApp {
                     self.status_msg = status;
                 }
                 GuiEvent::PhoneSyncFinished {
+                    operation_id,
                     epoch,
                     requested,
                     threads,
@@ -7288,7 +7290,9 @@ impl ZaloGuiApp {
                     phone_result,
                     warnings,
                 } => {
+                    use crate::lifecycle_diagnostics::{Check, Finding};
                     if epoch != crate::account_manager::account_epoch() {
+                        Check::SyncCallback.emit(Finding::Stale, operation_id);
                         continue;
                     }
                     if added > 0 || !threads.is_empty() {
@@ -7343,6 +7347,9 @@ impl ZaloGuiApp {
                     }
                     self.phone_sync_progress = 0.0;
                     let loaded = self.threads.iter().filter(|t| !t.messages.is_empty()).count();
+                    let persisted = persisted_threads.filter(|_| !cancelled);
+                    Check::SyncCoverage { persisted, loaded }
+                        .emit(Check::coverage(persisted, loaded), operation_id);
                     let mut msg = phone_sync_completion_message(
                         added,
                         loaded,
@@ -7351,7 +7358,7 @@ impl ZaloGuiApp {
                         phone_result.as_ref(),
                         &warnings,
                     );
-                    if let Some(count) = persisted_threads {
+                    if let Some(count) = persisted {
                         msg.push_str(&persisted_summary(count));
                     }
                     self.phone_sync_status = msg.clone();

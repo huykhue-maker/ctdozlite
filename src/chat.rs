@@ -1487,10 +1487,15 @@ impl MessageIdentityIndex {
         keys
     }
 
-    fn insert(&mut self, message: &ChatMessage, index: usize) {
+    fn insert(&mut self, message: &ChatMessage, index: usize) -> bool {
+        let mut ambiguous = false;
         for key in Self::keys(message) {
-            self.rows.entry(key).or_default().insert(index);
+            let server = key.0 == 0;
+            let rows = self.rows.entry(key).or_default();
+            rows.insert(index);
+            ambiguous |= server && rows.len() > 1;
         }
+        ambiguous
     }
 
     fn remove(&mut self, message: &ChatMessage, index: usize) {
@@ -1678,6 +1683,10 @@ pub(crate) fn apply_recall_merge(existing: &mut ChatMessage, incoming_text: &str
 
 /// Merge a local send acknowledgement without replacing an existing server clock.
 pub(crate) fn merge_sent_message(thread: &mut Thread, mut message: ChatMessage) {
+    if message.is_outgoing && server_message_id(&message).is_none() {
+        use crate::lifecycle_diagnostics::{Check, Finding};
+        Check::SendResult.emit(Finding::Unknown, None);
+    }
     if message.is_outgoing
         && matches!(
             message.delivery,
@@ -1792,6 +1801,7 @@ pub fn merge_thread_into(
         identities.insert(message, index);
     }
 
+    let mut ambiguous = false;
     for msg in incoming.messages {
         if msg.text == "sendBubbleMessage" {
             continue;
@@ -1863,31 +1873,22 @@ pub fn merge_thread_into(
             }
             existing_msg.is_pinned = existing_msg.is_pinned || msg.is_pinned;
             existing_msg.is_starred = existing_msg.is_starred || msg.is_starred;
-            identities.insert(existing_msg, idx);
+            ambiguous |= identities.insert(existing_msg, idx);
         } else {
             let idx = target.messages.len();
-            identities.insert(&msg, idx);
+            ambiguous |= identities.insert(&msg, idx);
             target.messages.push(msg);
         }
     }
 
+    if ambiguous {
+        use crate::lifecycle_diagnostics::{Check, Finding};
+        Check::ServerIdentity.emit(Finding::Ambiguous, None);
+    }
     target.messages.retain(|m| m.text != "sendBubbleMessage");
     target.messages.sort_by_key(|m| m.ts);
 
-    let mut latest_incoming_ts = 0i64;
-    for m in target.messages.iter() {
-        if !m.is_outgoing && m.ts > latest_incoming_ts {
-            latest_incoming_ts = m.ts;
-        }
-    }
-    if latest_incoming_ts > 0 {
-        for m in target.messages.iter_mut() {
-            if m.is_outgoing && m.ts > 0 && m.ts <= latest_incoming_ts {
-                m.delivery = crate::message_model::DeliveryState::Read;
-            }
-        }
-    }
-
+    // A later inbound message is not a receipt for an outgoing message.
     repair_thread_quote_replies(&mut target.messages);
     if let Some(newest) = target.messages.last() {
         if !newest.text.is_empty() {
@@ -2188,6 +2189,15 @@ fn write_threads_snapshot(writer: impl std::io::Write, threads: &[Thread]) -> se
 /// Persist thread-list snapshot strictly to `accounts/<uin>_threads.json` when `uin` is known
 /// (never touching a shared `threads_cache.json` across accounts).
 pub fn save_threads_cache_for(uin: &str, threads: &[Thread]) {
+    let _ = try_save_threads_cache_for(uin, threads, None);
+}
+
+/// Report cache durability independently from the SQLite transaction.
+pub(crate) fn try_save_threads_cache_for(
+    uin: &str,
+    threads: &[Thread],
+    operation: Option<u64>,
+) -> bool {
     use std::io::Write;
     use crate::lifecycle_diagnostics::{Operation, Span};
     let account = crate::account_manager::is_safe_uin(uin);
@@ -2197,17 +2207,22 @@ pub fn save_threads_cache_for(uin: &str, threads: &[Thread]) {
     } else {
         std::path::PathBuf::from("threads_cache.json")
     };
-    let span = Span::begin(Operation::ThreadCacheWrite, None);
+    let span = Span::begin(Operation::ThreadCacheWrite, operation);
     let written = crate::data_dir::write_private_atomic_with(&path, |file| {
         let mut writer = std::io::BufWriter::with_capacity(32 * 1024, file);
         write_threads_snapshot(&mut writer, threads)?;
         writer.flush()?;
         Ok(())
     });
+    if written.is_err() {
+        use crate::lifecycle_diagnostics::{Check, Finding};
+        Check::SnapshotWrite.emit(Finding::Failed, span.id());
+    }
     span.finish(written.is_ok(), Some(threads.len() as u64));
     if account && written.is_ok() {
         let _ = std::fs::remove_file("threads_cache.json");
     }
+    written.is_ok()
 }
 
 #[cfg(test)]
@@ -10393,8 +10408,6 @@ pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
                 if thread_is_group {
                     t.is_group = true;
                 }
-                let is_incoming = !parsed.is_outgoing;
-                let parsed_ts = parsed.ts;
                 if let Some(row) = identities.find(&t.messages, &parsed) {
                     let existing = &mut t.messages[row];
                     identities.remove(existing, row);
@@ -10464,13 +10477,6 @@ pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
                 } else {
                     identities.insert(&parsed, t.messages.len());
                     t.messages.push(parsed);
-                }
-                if is_incoming {
-                    for em in t.messages.iter_mut() {
-                        if em.is_outgoing && em.ts > 0 && (em.ts <= parsed_ts || parsed_ts == 0) {
-                            em.delivery = crate::message_model::DeliveryState::Read;
-                        }
-                    }
                 }
             } else {
                 // New thread detected from incoming message!
@@ -11814,6 +11820,26 @@ pub struct SeenEvent {
     pub thread_id: String,
     pub uid: String,
     pub seen_ts: i64,
+}
+
+impl Thread {
+    /// Apply a timestamped receipt only to eligible outgoing messages.
+    pub fn apply_seen_receipt(&mut self, seen_ts: i64) {
+        use crate::lifecycle_diagnostics::{Check, Finding};
+        use crate::message_model::DeliveryState;
+        let cutoff = crate::clock::normalize_ts_ms(seen_ts);
+        if cutoff == 0 {
+            Check::SeenReceipt.emit(Finding::Unknown, None);
+            return;
+        }
+        for m in &mut self.messages {
+            if m.is_outgoing && m.ts > 0 && crate::clock::normalize_ts_ms(m.ts) <= cutoff
+                && matches!(m.delivery, DeliveryState::ServerAccepted | DeliveryState::Delivered)
+            {
+                m.delivery = DeliveryState::Read;
+            }
+        }
+    }
 }
 
 /// Parse `act_type: "typing"` and `act_type: "seen"` controls from WebSocket `ev.payload` or `lp_control`.

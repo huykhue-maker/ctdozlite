@@ -117,3 +117,24 @@ Các trường dưới đây là tùy chọn. Reader chấp nhận bản ghi cũ
 `GROUP_ROSTER` dùng subsystem `group`. Mỗi kết quả tải hoặc làm mới sinh tối đa một hàng. `id` là số thao tác cục bộ trong phiên. Không ghi ticket tài khoản. `reported` là totalMember của lần này, `returned` là số ID hợp lệ khác nhau trong phản hồi, `prior` là tổng đã biết trước khi áp dụng. `total`, `loaded`, `displayed` là tổng sau hợp nhất, số ID giữ tại máy và tổng dùng chung cho hai nhãn GUI. Giá trị null nghĩa là chưa biết. Số 0 là giá trị có thật. Đây là kiểm tra mô hình hiển thị, không đo pixel.
 
 `coverage` có unknown, partial, complete, conflicting. `fetch` tách riêng kết quả tải, kể cả thiếu hồ sơ khi đã đủ ID. `finding` là consistent, partial, unknown, failed hoặc stale. Chỉ `count_mismatch` (nhãn hoặc tổng bị thay sai so với reported hay prior) và `loaded_exceeds_total` (nhiều ID hơn tổng trong cùng phản hồi) xác nhận mâu thuẫn. Số liệu từ hai thời điểm khác nhau không chứng minh lỗi phía máy chủ. Kết quả bị loại trước khi đọc nhóm chỉ có id và finding. Không có dòng không có nghĩa là thành công.
+
+## Kiểm tra tại điểm thay đổi trạng thái
+
+`FUNCTIONAL_CHECK` thuộc subsystem `correctness`. Đây là phần mở rộng tương thích của Schema 1. Giữ nguyên một tệp tự động, giới hạn mặc định 64 MiB, hàng đợi 256 mục và writer hiện có. Producer gửi enum và số qua try_lock. Writer chuyển thành JSON. Không lấy mẫu nội dung, không mở thêm kết nối, không truy vấn lại SQLite để kiểm tra. Khi nghẽn, bản ghi có thể bị bỏ. Xem chỉ số rơi hàng và LOG_LIMIT_REACHED trước khi diễn giải khoảng trống.
+
+Đọc `data.check`, `data.finding`, `data.id` và `data.elapsed_session_us` trong phạm vi `build_commit` và `session_id`. id do chương trình sinh, không phải mã giao thức. Dùng cùng id với span cha khi có thể. Riêng snapshot_write dùng id của thread_cache_write và theo trường parent về thao tác đồng bộ. Những kiểm tra độc lập có id riêng. Không ghép các dòng chỉ vì chúng gần nhau về thời gian. Các trường số sau đây chỉ xuất hiện đúng loại. Null là thiếu phép đo.
+
+| check | Số liệu và cách đọc |
+| --- | --- |
+| mobile_write | attempted đếm số dòng đã đi qua vòng lặp. inserted chỉ có sau COMMIT. reused nghĩa là có dòng cũ hoặc cập nhật, không chứng minh chèn trùng. failed có thể xảy ra cả trước vòng lặp. Chỉ số chèn lớn hơn số đã xử lý mới là count_mismatch. |
+| snapshot_persist, snapshot_hydrate, snapshot_write | inserted của snapshot_persist là số tin được chèn trong giao dịch snapshot. Xem riêng lỗi nạp lại và lỗi ghi JSON. Lỗi cache không phủ nhận COMMIT trước đó. |
+| sync_result | added là tổng số tin mới được báo cáo, imported chỉ có khi bước nhập điện thoại báo thành công. imported lớn hơn added là count_mismatch. partial có thể đi cùng tin đã lưu, failed không chứng minh SQLite rỗng. cancelled không dùng số 0 mặc định làm bằng chứng. |
+| sync_coverage | persisted đếm hội thoại SQLite có tin. loaded đếm hội thoại có tin trong bộ nhớ GUI. Ít hơn là partial. Nhiều hơn hoặc thiếu nguồn là unknown. consistent chỉ xác nhận bằng nhau về số lượng. |
+| v2_completion | pending, in_flight và missing_metadata đi kèm incomplete khi kết quả Complete mâu thuẫn với trạng thái công việc. |
+| Các check còn lại | Không ghi thêm số liệu. Tra vị trí và điều kiện phát tại OBSERVABILITY_MAP.md. |
+
+Phân loại sự cố theo mức bằng chứng. conflict, out_of_order, count_mismatch và incomplete chỉ xác nhận mâu thuẫn tại ranh giới đã ghi. ambiguous cho biết không thể phân biệt danh tính tin một cách an toàn. unknown, partial, stale, reused và cancelled không tự chứng minh mất dữ liệu. failed cho biết thao tác thất bại. Với V1 đọc riêng giai đoạn chờ, lỗi tải, SYNC_PHONE_IMPORTED, snapshot_persist, thread_cache_write và sync_coverage. Không suy ra đã lưu bền sau khởi động lại từ một lần nhập.
+
+### Đo chi phí cục bộ
+
+Chạy riêng `cargo test --locked --no-default-features --features lite --test rc10_correctness_log -- --ignored --nocapture --test-threads=1` trong môi trường thử. Chạy lại executable để mỗi lượt có singleton mới. Bài đo dùng cùng 128 lần gửi GROUP_ROSTER trước và sau start, đo riêng finish và đếm hàng thực ghi. Trên Linux debug, 7 lượt đều ghi 128/128. Trung vị producer tắt 8.103 ns, bật 34.430 ns trên 128 lần, chênh khoảng 206 ns mỗi lần. Trung vị đóng và xả 4.979 microsecond. Tệp cả header và vòng đời dài 53.895–54.023 byte. Phép đo nhỏ này không đại diện cho render, tải kéo dài, ổ đĩa Windows hay độ trễ mạng.

@@ -1,5 +1,11 @@
 # Việc còn xác minh
 
+## RC.10 · Giới hạn bằng chứng Runtime Log
+
+- Chỉ phát hiện tại các điểm đã liệt kê trong OBSERVABILITY_MAP.md. Không thể suy ra máy nhận đã đọc từ tin đến, hoặc dữ liệu đã lưu đủ chỉ vì số lượng bằng nhau. Cache cũ có thể đã ghi Read theo suy luận trước đây. Không tự sửa lịch sử thiếu bằng chứng.
+- Cần thử lại trên Windows với thiết bị được phép dùng theo HANDOVER.md. Đặc biệt kiểm tra trạng thái gửi, popup khi đổi tài khoản, khởi động lại sau đồng bộ, hủy và nhập lại. Chưa nghiệm thu Android -1 và chưa tạo bản phát hành RC.10.
+- Tệp có thể thiếu hàng do tranh chấp, đầy hàng đợi, đầy tệp hoặc lỗi lưu trữ. Bài đo Linux chỉ phản ánh chi phí gửi sự kiện cục bộ. Ghi log không xác nhận popup đã xuất hiện trên màn hình.
+
 ## RC.10 · Giao diện tối
 
 Ảnh minh họa và fixture Linux không chứng minh độ khớp với từng phiên bản Zalo PC. Còn phải kiểm tra Windows, DPI, System theme và màu do người dùng đặt. Hình xem trước Dark trong Settings cũng đổi màu khi ứng dụng đang ở Light.
