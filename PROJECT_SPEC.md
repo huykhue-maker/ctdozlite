@@ -19,11 +19,11 @@ Nhevio là bản tùy biến không chính thức của ctdozlite do Nguyễn Hu
 | **Portable Preview** `Nhevio-Windows-x64-Portable.zip` | Thử bản phát triển, kiểm tra hồi quy và làm đầu vào đã xác minh cho Setup. Giải nén riêng, xác minh manifest rồi chạy `START_NHEVIO.cmd` với hồ sơ thử trống. Kiểm tra thư mục dữ liệu thực tế trước khi thử. Không ghi đè hồ sơ bản cài. |
 | **Developer TestKit** `Nhevio-Windows-x64-Developer-TestKit.zip` | Công cụ đo riêng với cùng binary Lite cần đối chiếu. Kiểm tra Standard trên hồ sơ tạm, hủy trước khi chạy và sau kiểm tra gói, bảo toàn kết quả từng phần. Không đưa fixture hay dependency TestKit vào sản phẩm chính. |
 
-[Windows CI](.github/workflows/windows-lite.yml) và [build cục bộ](scripts/build-nhevio-windows.ps1) tạo hai ZIP. [Quy trình Setup](docs/lite/INSTALL_WINDOWS.md) dùng [script riêng](scripts/build-nhevio-installer.ps1), [đầu vào đã ghim](packaging/windows/portable-input.ps1) và [Inno Setup](packaging/windows/nhevio.iss). Hiện chỉ nhận đúng Portable RC.9. Trước khi đổi phiên bản phải kiểm chứng lại nguồn, version, hash, manifest và đường phục hồi. Không bỏ kiểm tra đầu vào để đóng gói bản khác.
+[Windows CI](.github/workflows/windows-lite.yml) và [build cục bộ](scripts/build-nhevio-windows.ps1) tạo hai ZIP. [Quy trình Setup](docs/lite/INSTALL_WINDOWS.md) dùng [script riêng](scripts/build-nhevio-installer.ps1), [đầu vào đã ghim](packaging/windows/portable-input.ps1) và [Inno Setup](packaging/windows/nhevio.iss). Nhận Portable RC.10 Preview cùng commit với checkout sạch và hash ZIP, EXE đã xác minh độc lập. RC.9 giữ mốc phục hồi riêng. Trước khi đổi phiên bản phải kiểm chứng lại nguồn, version, hash, manifest và đường phục hồi. Không bỏ kiểm tra đầu vào để đóng gói bản khác.
 
 ### Điều kiện nghiệm thu bộ cài
 
-Dùng Windows 11 x64 với tài khoản thử riêng hoặc máy ảo dùng một lần và dữ liệu tổng hợp. Chạy [kiểm tra đầu vào](tests/installer-input.ps1) và [kiểm thử cài đặt](tests/installer-windows.ps1) theo [hướng dẫn](docs/lite/INSTALL_WINDOWS.md#nghiệm-thu). Ghi rõ có chạy `-LaunchGui` hay không. Các ca dưới đây gồm cả bước thủ công và yêu cầu chưa được triển khai.
+Dùng Windows 11 x64 với tài khoản thử riêng hoặc máy ảo dùng một lần và dữ liệu tổng hợp. Chạy [kiểm tra đầu vào](tests/installer-input.ps1) và [kiểm thử cài đặt](tests/installer-windows.ps1) theo [hướng dẫn](docs/lite/INSTALL_WINDOWS.md#nghiệm-thu). Ghi rõ có chạy `-LaunchGui` hay không. Các ca dưới đây cần cả kiểm thử tự động và thao tác thủ công.
 
 | Ca thử | Kết quả phải quan sát được |
 | --- | --- |
@@ -31,11 +31,11 @@ Dùng Windows 11 x64 với tài khoản thử riêng hoặc máy ảo dùng mộ
 | Lối tắt | Start luôn có. Desktop mặc định bật khi cài mới, bỏ chọn thì không tạo. Startup mặc định tắt. Thử bật, tắt, cài lại và mở từ từng lối tắt. Kiểm tra icon, đích `App\Nhevio.exe`, thư mục làm việc gốc cài và `--gui --data-dir "%LOCALAPPDATA%\Nhevio\Data"` đã mở rộng. Không tạo trùng, ghi đè lối tắt ngoài phạm vi hoặc đổi hồ sơ. |
 | Nâng cấp | Thử hai phiên bản đã xác minh. Kiểm tra từ chối khi EXE còn bị khóa. Thoát hẳn, sao lưu hồ sơ đầy đủ, cài cùng vị trí. So sánh dữ liệu trước lần mở đầu, sau đó kiểm tra migration, SQLite integrity, tài khoản, tin mẫu, tùy chọn, lối tắt và mở lại. Cài lại cùng phiên bản chỉ chứng minh cài lại. |
 | Quay lại | Giữ riêng bản sao sau nâng cấp. Cài lại bộ cài cũ đã xác minh, phục hồi bản sao trước nâng cấp trên cùng máy và tài khoản. Kiểm tra khởi động, đọc tin mẫu và ghi lại. Không thử DB mới trực tiếp trên bản cũ. |
-| Chẩn đoán tùy chọn | Theo [Runtime Log](RUNTIME_LOG_SPEC.md), mặc định bật cục bộ. Kiểm tra một tệp đúng hồ sơ và build. Thử `--no-runtime-log` và `NHEVIO_RUNTIME_LOG=off` riêng rẽ, xác minh không tạo hay nối thêm tệp, ứng dụng vẫn chạy. Chia sẻ chỉ theo lựa chọn người dùng. |
+| Chẩn đoán tùy chọn | Theo [Runtime Log](RUNTIME_LOG_SPEC.md), mặc định bật cục bộ. Kiểm tra một tệp đúng hồ sơ và build. Thử công tắc Chẩn đoán sau khi thoát hẳn và mở lại, rồi thử `--no-runtime-log` và `NHEVIO_RUNTIME_LOG=off` riêng rẽ, xác minh không tạo hay nối thêm tệp, ứng dụng vẫn chạy. Chia sẻ chỉ theo lựa chọn người dùng. |
 | Gỡ mặc định | Xóa ứng dụng, mục gỡ và các lối tắt do Setup quản lý. Giữ nguyên hồ sơ và log. Thử hủy, gỡ im lặng và cài lại. Không có xác nhận xóa riêng thì không xóa dữ liệu. |
 | Gỡ kèm xóa toàn bộ dữ liệu cục bộ | Tùy chọn riêng, mặc định bỏ chọn. Hiện đường dẫn, phạm vi và cảnh báo mất dữ liệu, yêu cầu xác nhận rõ ràng lần cuối. Từ chối hoặc đóng hộp thoại phải giữ hồ sơ. Khi xác nhận, dừng tiến trình, xóa mọi dữ liệu của bản cài thuộc người dùng này, gồm tất cả tài khoản, phiên, khóa, SQLite và tệp phụ, cấu hình, cache, tệp tạm và log. Kiểm tra không còn dữ liệu và cài lại mở hồ sơ trống. |
 
-Kiểm tra cả tệp bị khóa, đường dẫn không xác minh được và junction/symlink. Không đi theo liên kết ra ngoài, không báo sạch khi còn sót. Giữ nguyên hồ sơ Portable, TestKit, người dùng Windows khác, bản sao lưu và tệp người dùng tự xuất. **RC.9 chỉ giữ hồ sơ khi gỡ.** Xóa thủ công là hướng dẫn riêng cho RC.9. Luồng xóa có xác nhận trong trình gỡ là yêu cầu còn thiếu, chặn nghiệm thu sản phẩm chính theo chuẩn mới.
+Kiểm tra cả tệp bị khóa, đường dẫn không xác minh được và junction/symlink. Không đi theo liên kết ra ngoài, không báo sạch khi còn sót. Giữ nguyên hồ sơ Portable, TestKit, người dùng Windows khác, bản sao lưu và tệp người dùng tự xuất. **RC.9 chỉ giữ hồ sơ khi gỡ.** Xóa thủ công là hướng dẫn riêng cho RC.9. Luồng xóa có xác nhận của Preview còn chờ nghiệm thu Windows.
 
 <a name="validation"></a>
 ## Mức xác minh
@@ -48,7 +48,7 @@ Chỉ coi tính năng hoàn tất khi đã đối chiếu tiêu chí ban đầu 
 | Đã kiểm chứng tổng hợp | Fixture tái hiện, kết quả trước và sau, kiểm thử liên quan và kiểm tra bất biến trên revision xác định. |
 | Đã kiểm chứng Windows | Build và chạy bản tương ứng trên Windows x64. Ghi rõ từng ca tự động, thao tác GUI, thiết bị, DPI, cài đặt và kết quả. Wine hoặc Linux không thay thế bước này. |
 | Đã kiểm chứng thực tế | Với luồng cần dịch vụ hoặc phần cứng, người được phép xác nhận kết quả đầu cuối trên máy hoặc điện thoại phù hợp, gồm mở lại khi liên quan lưu bền. Bỏ qua có lý do nếu tính năng không phụ thuộc thiết bị. |
-| Sẵn sàng phát hành | Mọi tiêu chí áp dụng đều đạt trên ứng viên cụ thể. Có review độc lập và của chủ dự án, kiểm tra bảo mật, dependency, hiệu năng, giấy phép, chữ ký, rollback, không còn lỗi chặn. Lưu SHA mã ứng dụng và đóng gói, phiên bản, cấu hình, SHA-256 từng artifact và kết quả trong [bàn giao](HANDOVER.md#checkpoint). Phát hành cần quyền riêng. |
+| Sẵn sàng phát hành | Mọi tiêu chí áp dụng đều đạt trên ứng viên cụ thể. Có review độc lập và của chủ dự án, kiểm tra bảo mật, dependency, hiệu năng, giấy phép, chữ ký, rollback, không còn lỗi chặn. Lưu SHA mã ứng dụng và đóng gói, phiên bản, cấu hình, SHA-256 từng artifact và kết quả trong [bàn giao](HANDOVER.md#checkpoint). Chạy [kiểm tra bằng chứng](docs/lite/INSTALL_WINDOWS.md#evidence). Phát hành cần quyền riêng. |
 
 ## Tiêu chí kiểm chứng
 

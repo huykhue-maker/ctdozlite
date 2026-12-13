@@ -89,8 +89,9 @@ if (!$process.WaitForExit(15000)) {
 $process.WaitForExit()
 $version = (Get-Content -LiteralPath $versionFile -Raw).Trim()
 $metadata = (Get-Item -LiteralPath $destExe).VersionInfo
+. "$PSScriptRoot/portable-input.ps1"
 $productVersion = $metadata.ProductVersion
-if ($process.ExitCode -ne 0 -or $productVersion -cnotmatch '^\d+\.\d+\.\d+-rc\.\d+$' -or
+if ($process.ExitCode -ne 0 -or $productVersion -cne (Get-NhevioVersion) -or
     $version -cne "Nhevio v$productVersion") { throw 'Unexpected --version result.' }
 if ($metadata.ProductName -cne 'Nhevio' -or $metadata.OriginalFilename -cne 'Nhevio.exe' -or
     $metadata.CompanyName -cne 'Nguyễn Huy Khuê' -or $metadata.LegalCopyright -cnotmatch 'ctdoteam1110') {

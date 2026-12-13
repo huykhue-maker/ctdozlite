@@ -98,7 +98,9 @@ try {
         throw 'Daily package version check timed out.'
     }
     $versionProbe.WaitForExit()
-    if ($versionProbe.ExitCode -ne 0 -or (Get-Content -LiteralPath $dailyVersion -Raw) -notmatch '^Nhevio ') {
+    . "$PSScriptRoot/../../packaging/windows/portable-input.ps1"
+    $expectedVersion = Get-NhevioVersion
+    if ($versionProbe.ExitCode -ne 0 -or (Get-Content -LiteralPath $dailyVersion -Raw).Trim() -cne "Nhevio v$expectedVersion") {
         throw 'Daily package version check failed.'
     }
 

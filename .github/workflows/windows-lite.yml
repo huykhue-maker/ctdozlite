@@ -8,6 +8,7 @@ on:
       - AGENTS.md
       - PROJECT_SPEC.md
       - HANDOVER.md
+      - HANDOVER_HISTORY.md
   workflow_dispatch:
     inputs:
       measure_profiles:
@@ -99,6 +100,7 @@ jobs:
             (Invoke-Logged rustc rustc @('-vV')),
             (Invoke-Logged cargo-version cargo @('-V')),
             (Invoke-Logged cmake cmake @('--version')),
+            (Invoke-Logged installer-input pwsh @('-NoProfile', '-NonInteractive', '-File', 'tests/installer-input.ps1')),
             (Invoke-Logged invariants python @('scripts/check_invariants.py')),
             (Invoke-Logged dependency-tree cargo @('tree', '--locked', '--target', $env:MSVC_TARGET, '--no-default-features', '--features', 'lite', '-e', 'normal,build')),
             (Invoke-Logged dependency-features cargo @('tree', '--locked', '--target', $env:MSVC_TARGET, '--no-default-features', '--features', 'lite', '-e', 'features,normal,build'))

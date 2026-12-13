@@ -3,6 +3,12 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string] $Setup,
+    [Parameter(Mandatory)][string] $SetupSha256,
+    [Parameter(Mandatory)][string] $Commit,
+    [Parameter(Mandatory)][string] $ZipSha256,
+    [Parameter(Mandatory)][string] $ExeSha256,
+    [string] $PreviousSetup,
+    [switch] $InteractiveRemoval,
     [switch] $DisposableProfile,
     [switch] $LaunchGui
 )
@@ -16,13 +22,13 @@ function Assert-Check($Ok, [string] $Description) {
 }
 
 $setupFile = Get-Item -LiteralPath $Setup
-$sidecar = Join-Path $setupFile.DirectoryName 'SHA256SUMS.txt'
-$build = Get-Content -Raw -LiteralPath (Join-Path $setupFile.DirectoryName 'build.json') | ConvertFrom-Json
-$hash = (Get-FileHash -LiteralPath $setupFile.FullName).Hash.ToLowerInvariant()
-Assert-Check ($hash -ceq $build.setupSha256 -and $setupFile.Length -eq $build.bytes -and
-    (Get-Content -LiteralPath $sidecar -Raw).Trim() -ceq "$hash  $($setupFile.Name)") 'Setup SHA-256'
-Assert-Check ($build.binary.Commit -ceq $NhevioRelease.Commit -and $build.binary.ZipHash -ceq $NhevioRelease.ZipHash -and
-    $build.binary.ExeHash -ceq $NhevioRelease.ExeHash -and $build.binary.Version -ceq $NhevioRelease.Version) 'RC.9'
+$NhevioRelease = New-NhevioRelease $Commit $ZipSha256 $ExeSha256
+$build = Get-VerifiedSetup $setupFile.FullName $SetupSha256 $NhevioRelease
+Assert-Check ($setupFile.VersionInfo.ProductVersion.Trim() -ceq $NhevioRelease.Version -and
+    $setupFile.VersionInfo.FileVersion.Trim() -ceq $NhevioRelease.NumericVersion) 'Preview PE'
+if ($PreviousSetup) {
+    Assert-Check ((Get-FileHash -LiteralPath $PreviousSetup).Hash -ieq $NhevioRc9.SetupHash) 'RC.9 pin'
+}
 $install = Join-Path $env:LOCALAPPDATA ("Ứng dụng kiểm thử " + [guid]::NewGuid() + '\Nhevio')
 $exe = Join-Path $install 'App/Nhevio.exe'
 $data = Join-Path $env:LOCALAPPDATA 'Nhevio\Data'
@@ -31,7 +37,7 @@ $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7DEFC229-A9AB
 $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Nhevio.lnk'
 $start = Join-Path ([Environment]::GetFolderPath('Programs')) 'Nhevio.lnk'
 $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'Nhevio.lnk'
-foreach ($path in $install,$key,$desktop,$start,$startup,$data,"$env:LOCALAPPDATA\ctdozlite") {
+foreach ($path in $install,$key,$desktop,$start,$startup,(Split-Path $data),"$env:LOCALAPPDATA\ctdozlite") {
     if (Test-Path -LiteralPath $path) { throw 'Đã có bản cài, lối tắt hoặc hồ sơ. Dừng để bảo vệ dữ liệu.' }
 }
 if (Get-Process Nhevio -ErrorAction SilentlyContinue) { throw 'Nhevio đang chạy.' }
@@ -89,10 +95,30 @@ function Test-Gui([string] $Link) {
         (Select-String -LiteralPath $log -SimpleMatch $NhevioRelease.Commit -Quiet)) 'Runtime Log / commit'
 }
 
+$outside = Join-Path $env:LOCALAPPDATA ("Nhevio-fixture-" + [guid]::NewGuid())
+[void][IO.Directory]::CreateDirectory($outside)
+$canary = Join-Path $outside 'outside.txt'
+Set-Content -LiteralPath $canary -Value 'synthetic outside'
+$canaryHash = (Get-FileHash -LiteralPath $canary).Hash
+$legacy = Join-Path $data 'before-upgrade.txt'
+if ($PreviousSetup) {
+    Invoke-Setup $PreviousSetup "/DIR=`"$install`""
+    Assert-Check ((Get-FileHash -LiteralPath $exe).Hash -ieq $NhevioRc9.ExeHash) 'installed RC.9'
+    [void][IO.Directory]::CreateDirectory($data)
+    Set-Content -LiteralPath $legacy -Value 'synthetic before'
+    $original = (Get-FileHash -LiteralPath $legacy).Hash
+    Copy-Item -LiteralPath $data -Destination "$outside/before" -Recurse
+    $lock = [IO.File]::Open($exe, 'Open', 'Read', 'Read')
+    try { Invoke-Setup $setupFile.FullName '' 7 } finally { $lock.Dispose() }
+} else { Write-Host 'SKIP cross-version upgrade and rollback (-PreviousSetup)' }
 Invoke-Setup $setupFile.FullName "/DIR=`"$data\invalid`"" 7
 Invoke-Setup $setupFile.FullName "/DIR=`"$install`""
 Test-Installed
-Assert-Check (!(Test-Path -LiteralPath $startup) -and !(Test-Path -LiteralPath $data)) 'Startup OFF / no profile'
+Assert-Check (!(Test-Path -LiteralPath $startup)) 'Startup OFF'
+if ($PreviousSetup) {
+    Assert-Check ((Get-FileHash -LiteralPath $legacy).Hash -eq $original) 'upgrade before launch'
+} else { Assert-Check (!(Test-Path -LiteralPath $data)) 'no profile' }
+Invoke-Setup $setupFile.FullName "/DIR=`"$outside\new`"" 7
 if ($LaunchGui) {
     Test-Gui $desktop
     Test-Gui $start
@@ -105,6 +131,23 @@ $before = (Get-FileHash -LiteralPath $probe).Hash
 if ($LaunchGui) { $logBefore = (Get-FileHash -LiteralPath $log).Hash }
 $lock = [IO.File]::Open($exe, 'Open', 'Read', 'Read')
 try { Invoke-Setup $setupFile.FullName '' 7 } finally { $lock.Dispose() }
+$profileLock = [IO.File]::Open("$data/ctdozlite.lock", 'OpenOrCreate', 'ReadWrite', 'None')
+try { Invoke-Setup $setupFile.FullName '' 7 } finally { $profileLock.Dispose() }
+$foreign = $ws.CreateShortcut($desktop)
+$foreign.TargetPath = "$env:WINDIR\System32\notepad.exe"
+$foreign.Save()
+try {
+    $otherHash = (Get-FileHash -LiteralPath $desktop).Hash
+    Invoke-Setup $setupFile.FullName '/TASKS=startup' 7
+    Assert-Check ((Get-FileHash -LiteralPath $desktop).Hash -eq $otherHash) 'foreign shortcut preserved'
+} finally {
+    $foreign.TargetPath = $exe
+    $foreign.Save()
+}
+Invoke-Setup $setupFile.FullName '/TASKS=startup'
+Test-Shortcut $startup
+Test-Shortcut $start
+Assert-Check (!(Test-Path -LiteralPath $desktop)) 'Desktop OFF'
 Invoke-Setup $setupFile.FullName '/TASKS=desktopicon,startup'
 Test-Shortcut $startup
 Test-Installed
@@ -119,4 +162,35 @@ Assert-Check (!(Test-Path -LiteralPath $exe) -and !(Test-Path -LiteralPath $desk
     !(Test-Path -LiteralPath $key)) 'uninstall'
 Assert-Check ((Get-FileHash -LiteralPath $probe).Hash -eq $before) 'profile / uninstall'
 if ($LaunchGui) { Assert-Check ((Get-FileHash -LiteralPath $log).Hash -eq $logBefore) 'Runtime Log / uninstall' }
-Write-Host 'Hoàn tất. Hồ sơ tổng hợp vẫn còn trong máy thử nghiệm.'
+if ($PreviousSetup) {
+    Move-Item -LiteralPath $data -Destination "$outside/after"
+    Invoke-Setup $PreviousSetup "/DIR=`"$install`""
+    Copy-Item -LiteralPath "$outside/before" -Destination $data -Recurse
+    Assert-Check ((Get-FileHash -LiteralPath $legacy).Hash -eq $original -and
+        !(Test-Path -LiteralPath $probe) -and (Get-FileHash -LiteralPath $exe).Hash -ieq $NhevioRc9.ExeHash) 'rollback'
+    Test-Shortcut $desktop
+    Invoke-Setup "$install/unins000.exe" ''
+    Move-Item -LiteralPath $data -Destination "$outside/restored"
+    Move-Item -LiteralPath "$outside/after" -Destination $data
+}
+if ($InteractiveRemoval) {
+    foreach ($name in 'accounts/A/db.sqlite-wal','accounts/B/key','cache/temp','logs/synthetic.md') {
+        $path = Join-Path $data $name
+        [void][IO.Directory]::CreateDirectory((Split-Path $path))
+        Set-Content -LiteralPath $path -Value 'synthetic'
+    }
+    foreach ($erase in $false,$true) {
+        Invoke-Setup $setupFile.FullName "/DIR=`"$install`""
+        Test-Installed
+        if ($erase) { Write-Host 'Xác nhận xóa hai lần CHỈ với hồ sơ tổng hợp.' }
+        else { Write-Host 'Đồng ý gỡ và chọn xóa, sau đó từ chối ở xác nhận cuối.' }
+        $proc = Start-Process -FilePath "$install/unins000.exe" -PassThru -Wait
+        Assert-Check ($proc.ExitCode -eq 0 -and !(Test-Path -LiteralPath $key)) 'interactive uninstall'
+        if ($erase) { Assert-Check (!(Test-Path -LiteralPath $data)) 'entire profile removed' }
+        else { Assert-Check ((Get-FileHash -LiteralPath $probe).Hash -eq $before) 'consent declined' }
+    }
+    Invoke-Setup $setupFile.FullName "/DIR=`"$install`""
+    Assert-Check (!(Test-Path -LiteralPath $data)) 'reinstall without profile'
+    Invoke-Setup "$install/unins000.exe" ''
+} else { Write-Host 'SKIP interactive consent (-InteractiveRemoval)' }
+Assert-Check ((Get-FileHash -LiteralPath $canary).Hash -eq $canaryHash) 'outside preserved'

@@ -107,6 +107,7 @@ try {
     $kit = @('--manifest-path', $kitManifest)
     $appTargetDir = Get-TargetDirectory 'Cargo.toml'
     $kitTargetDir = Get-TargetDirectory $kitManifest
+    Invoke-Logged 'installer-input' 'pwsh' @('-NoProfile', '-NonInteractive', '-File', 'tests/installer-input.ps1')
     Invoke-Logged 'invariants' 'python' @('scripts/check_invariants.py')
     Invoke-Logged 'lite-dependency-tree' $rustup ($cargo + @('tree') + $targetFlags + $lite + @('-e', 'normal,build'))
     $tree = Get-Content -LiteralPath (Join-Path $log 'lite-dependency-tree.txt') -Raw

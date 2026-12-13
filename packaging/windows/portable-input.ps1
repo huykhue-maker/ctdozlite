@@ -1,10 +1,37 @@
 #requires -Version 7.0
-# Only the local RC.9 build audited in HANDOVER.md is accepted by the build entry point.
-$NhevioRelease = @{
+# Frozen rollback identity from HANDOVER_HISTORY.md. Never derive pins from an input archive.
+$NhevioRc9 = @{
     Version = '0.1.7-rc.9'
+    SetupHash = '1bc64601385ec3333a87b9b5b3330cc5496a4c2f27fe5e592f17d5b87341cef8'
     Commit = 'f0c211991b4924f4d105e432b3dbdedbff2ad273'
     ZipHash = 'b17d8841591eb961e27e4e8090bca72567d9e3e4f8ffb4b396e4f65522dbcb51'
     ExeHash = '66e43b26f83edeb30e69fa666031aba15707052b9e4aa4e42eee87c7afdc57b9'
+}
+
+function Get-NhevioVersion {
+    $branding = Get-Content -LiteralPath "$PSScriptRoot/../../src/branding.rs" -Raw
+    $versions = [regex]::Matches($branding, '(?m)^pub const VERSION: &str = "([^"]+)";\r?$')
+    if ($versions.Count -ne 1) { throw 'Expected one literal Lite version.' }
+    return $versions[0].Groups[1].Value
+}
+
+function New-NhevioRelease([string] $Commit, [string] $ZipHash, [string] $ExeHash) {
+    if ($Commit -cnotmatch '^[0-9a-f]{40}\z' -or $ZipHash -notmatch '^[0-9a-f]{64}\z' -or
+        $ExeHash -notmatch '^[0-9a-f]{64}\z' -or $Commit -match '^0+$' -or
+        $ZipHash -match '^0+$' -or $ExeHash -match '^0+$' -or $ZipHash -eq $ExeHash) {
+        throw 'Cần Git SHA và hai SHA-256 độc lập cho ZIP và EXE.'
+    }
+    $version = Get-NhevioVersion
+    if ($version -cnotmatch '^0\.1\.7-rc\.10-preview\.([1-9][0-9]{0,2})\z') {
+        throw 'Setup chỉ nhận RC.10 Preview. Cần thẩm định riêng cho bản phát hành.'
+    }
+    return @{
+        Version = $version
+        NumericVersion = "0.1.7.$(10000 + [int]$Matches[1])"
+        Commit = $Commit
+        ZipHash = $ZipHash.ToLowerInvariant()
+        ExeHash = $ExeHash.ToLowerInvariant()
+    }
 }
 
 function Expand-VerifiedPortable([string] $Zip, [string] $Target, [hashtable] $Release) {
@@ -95,4 +122,55 @@ function New-InstalledManifest([string] $Payload, [string] $Guide) {
     $installed = @(Get-Content -LiteralPath "$Payload/SHA256SUMS.txt" | Where-Object { $_ -cmatch '  App/' })
     $installed += (Get-FileHash -LiteralPath "$Payload/HUONG_DAN.md").Hash.ToLowerInvariant() + '  HUONG_DAN.md'
     Set-Content -LiteralPath "$Payload/SHA256SUMS.txt" -Value $installed -Encoding ascii
+}
+
+function Get-VerifiedSetup([string] $Setup, [string] $SetupHash, [hashtable] $Release) {
+    $file = Get-Item -LiteralPath $Setup
+    $hash = (Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant()
+    if ($file.Name -cne 'Nhevio-Windows-x64-Setup.exe' -or $hash -ine $SetupHash) {
+        throw 'Sai tên hoặc SHA-256 Setup độc lập.'
+    }
+    $sidecar = Get-Content -LiteralPath "$($file.DirectoryName)/SHA256SUMS.txt" -Raw
+    $build = Get-Content -LiteralPath "$($file.DirectoryName)/build.json" -Raw | ConvertFrom-Json
+    if ($sidecar.TrimEnd() -cne "$hash  $($file.Name)" -or $hash -cne $build.setupSha256 -or
+        $file.Length -ne $build.bytes -or $build.packagingCommit -cne $Release.Commit -or
+        $build.compiler -cnotmatch '^7\.1\.[0-9]+\z' -or
+        $build.installedManifestSha256 -notmatch '^[a-f0-9]{64}\z' -or
+        (Get-FileHash -LiteralPath "$PSScriptRoot/nhevio.iss").Hash -ine $build.installerSourceSha256 -or
+        (Get-FileHash -LiteralPath "$PSScriptRoot/profile-cleanup.iss").Hash -ine $build.cleanupSourceSha256) {
+        throw 'Sai provenance hoặc checksum Setup.'
+    }
+    foreach ($field in $Release.Keys) {
+        if ($Release[$field] -cne $build.binary.$field) { throw "Sai định danh Portable ($field)." }
+    }
+    return $build
+}
+
+# These are evidence requirements, not a substitute for a reviewer or a release authorization.
+$NhevioChecks = @('regression','windows-install','shortcuts','upgrade','rollback','uninstall-keep',
+    'uninstall-remove','uninstall-guards','runtime-log','windows-functional','device-sync',
+    'security','dependencies','performance','licenses','signature','independent-review','owner-review')
+
+function Assert-ReleaseEvidence([hashtable] $Report, [string] $Directory, [string] $SetupHash) {
+    if (($Report.openBlockers -isnot [long] -and $Report.openBlockers -isnot [int]) -or
+        $Report.openBlockers -ne 0) { throw 'openBlockers phải bằng 0.' }
+    if ($SetupHash -notmatch '^[0-9a-f]{64}\z' -or $SetupHash -ine $Report.setupSha256) {
+        throw 'Sai ứng viên Setup.'
+    }
+    if ($Report.checks -isnot [Collections.IDictionary]) { throw 'Thiếu bảng checks.' }
+    foreach ($name in $NhevioChecks) {
+        $check = $Report.checks[$name]
+        if ('PASS' -cne $check.status -or $check.sha256 -notmatch '^[0-9a-f]{64}\z') {
+            throw "Thiếu PASS và SHA-256 ($name)."
+        }
+        $leaf = if ($check.file) { $check.file } else { "$name.md" }
+        if ($leaf -isnot [string] -or $leaf -cnotmatch '^[a-zA-Z0-9_-]{1,80}\.md\z') {
+            throw "Tên biên bản không hợp lệ ($name)."
+        }
+        $file = Get-Item -LiteralPath (Join-Path $Directory $leaf) -ErrorAction Stop
+        if ($file.PSIsContainer -or $file.Length -le 0 -or $file.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
+            (Get-FileHash -LiteralPath $file.FullName).Hash -ine $check.sha256) {
+            throw "Sai bằng chứng ($name)."
+        }
+    }
 }

@@ -3,8 +3,8 @@
 <a name="setup"></a>
 ## Bộ cài Windows
 
-- [Đầu vào](packaging/windows/portable-input.ps1) và [Setup](packaging/windows/nhevio.iss) ghim RC.9. CI Windows Lite tạo hai ZIP. Chưa có bằng chứng bộ cài RC.10 hoặc nâng cấp và phục hồi qua hai phiên bản đã nghiệm thu.
-- Trình gỡ giữ dữ liệu. [Ca thử hiện hành](tests/installer-windows.ps1) kiểm tra hồ sơ còn nguyên. Chưa có lựa chọn xóa toàn bộ dữ liệu kèm xác nhận riêng. Cần triển khai và thử cả từ chối, xác nhận và lỗi xóa trên máy thử theo [tiêu chí sản phẩm](PROJECT_SPEC.md#delivery). Không coi xóa thủ công là đã đạt.
+- [Setup Preview](docs/lite/INSTALL_WINDOWS.md) đã có kiểm tra đầu vào và luồng xóa hồ sơ. Chưa có kết quả cài đặt RC.10 trên Windows thật. Cần kiểm tra chữ ký, shortcuts, nâng cấp từ RC.9, rollback và các ca xác nhận, liên kết, khóa, quyền, xóa dở. Không thử gỡ trên máy cá nhân.
+- Giới hạn an toàn khi xóa gồm đường dẫn cục bộ dưới 260 ký tự, độ sâu tối đa 64 từ gốc ổ đĩa. Trình gỡ báo lỗi khi không thể xác minh. Không xóa kho ngoài Data hay bảo đảm xóa vật lý. Phải để bản sao và tệp xuất bên ngoài Data. Chưa kiểm tra các tình huống lỗi trên NTFS thật.
 
 ## RC.10 · Giới hạn bằng chứng Runtime Log
 

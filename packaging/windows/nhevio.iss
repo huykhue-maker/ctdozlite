@@ -1,7 +1,11 @@
 ; Compiled in an isolated directory by scripts/build-nhevio-installer.ps1.
 #define Publisher "Nguyễn Huy Khuê"
-#define ProductVersion "0.1.7-rc.9"
-#define NumericVersion "0.1.7.9"
+#ifndef ProductVersion
+  #error Missing verified ProductVersion
+#endif
+#ifndef NumericVersion
+  #error Missing verified NumericVersion
+#endif
 #define Exe "{app}\App\Nhevio.exe"
 #define Data "{localappdata}\Nhevio\Data"
 #define Args "--gui --data-dir """"" + Data + """"""
@@ -15,7 +19,8 @@ AppPublisherURL=https://github.com/huykhue-maker/ctdozlite
 AppCopyright=Nguyễn Huy Khuê · ctdoteam1110 (MIT OR Apache-2.0)
 VersionInfoVersion={#NumericVersion}
 VersionInfoProductVersion={#NumericVersion}
-VersionInfoTextVersion={#ProductVersion}
+; Inno limits FileVersion text to 20 characters. Keep the full label in ProductVersion.
+VersionInfoTextVersion={#NumericVersion}
 VersionInfoProductTextVersion={#ProductVersion}
 VersionInfoProductName=Nhevio
 VersionInfoDescription=Cài đặt Nhevio cho Windows x64
@@ -75,10 +80,10 @@ StatusSavingUninstall=Đang lưu thông tin gỡ cài đặt...
 FinishedHeadingLabel=Đã cài đặt [name]
 FinishedLabel=Mở [name] từ Start. Dữ liệu và nhật ký nằm trong thư mục riêng của bạn.
 UninstallAppFullTitle=Gỡ cài đặt %1
-ConfirmUninstall=Gỡ %1 và các lối tắt? Hồ sơ, phiên đăng nhập, lịch sử và nhật ký sẽ được giữ lại.
+ConfirmUninstall=Gỡ %1 và các lối tắt? Mặc định giữ hồ sơ. Bạn sẽ được hỏi riêng trước khi xóa dữ liệu.
 WizardUninstalling=Đang gỡ cài đặt
 UninstallStatusLabel=Vui lòng đợi trong khi gỡ %1.
-UninstalledAll=Đã gỡ %1. Dữ liệu người dùng được giữ lại.
+UninstalledAll=Đã gỡ ứng dụng %1.
 
 [Tasks]
 Name: "desktopicon"; Description: "Tạo lối tắt trên màn hình Desktop"
@@ -101,7 +106,7 @@ Name: "{userdesktop}\Nhevio"; Filename: "{#Exe}"; Parameters: "{#Args}"; Working
 Name: "{userstartup}\Nhevio"; Filename: "{#Exe}"; Parameters: "{#Args}"; WorkingDir: "{app}"; IconFilename: "{#Exe}"; Tasks: startup
 
 [Run]
-Filename: "{#Exe}"; Parameters: "{#Args}"; WorkingDir: "{app}"; Description: "Mở Nhevio"; Flags: postinstall nowait skipifsilent
+Filename: "{#Exe}"; Parameters: "{#Args}"; WorkingDir: "{app}"; Description: "Mở Nhevio"; Flags: postinstall nowait skipifsilent unchecked
 
 [Code]
 function WasSelected(Task: String): Boolean;
@@ -109,14 +114,14 @@ begin
   Result := GetPreviousData(Task, '') = '1';
 end;
 
-function AppIsBusy: Boolean;
+#include "profile-cleanup.iss"
+
+function Busy(Path: String): Boolean;
 var
-  Path: String;
   Stream: TFileStream;
 begin
   Result := False;
-  Path := ExpandConstant('{#Exe}');
-  if not FileExists(Path) then exit;
+  if Missing(Path) then exit;
   try
     Stream := TFileStream.Create(Path, fmOpenReadWrite or fmShareExclusive);
     Stream.Free;
@@ -125,19 +130,96 @@ begin
   end;
 end;
 
-function Occupied(Path: String): Boolean;
+function AppIsBusy: Boolean;
+begin
+  Result := Busy(ExpandConstant('{#Exe}')) or
+    Busy(ExpandConstant('{#Data}\ctdozlite.lock'));
+end;
+
+// Read the shortcut without resolving, invoking or rewriting it. Unused slots
+// preserve the IShellLinkW and IPersistFile vtable order.
+type
+  IShellLinkW = interface(IUnknown)
+    '{000214F9-0000-0000-C000-000000000046}'
+    procedure GetPath(Buffer: String; Size: Integer; FindData: Int64; Flags: DWORD); safecall;
+    procedure GetIDList;
+    procedure SetIDList;
+    procedure GetDescription;
+    procedure SetDescription;
+    procedure GetWorkingDirectory(Buffer: String; Size: Integer); safecall;
+    procedure SetWorkingDirectory;
+    procedure GetArguments(Buffer: String; Size: Integer); safecall;
+  end;
+  IPersistFile = interface(IUnknown)
+    '{0000010B-0000-0000-C000-000000000046}'
+    procedure GetClassID;
+    procedure IsDirty;
+    procedure Load(Path: String; Mode: Integer); safecall;
+  end;
+
+function SameValue(Buffer, Expected: String): Boolean;
+begin
+  Result := (Pos(#0, Buffer) = Length(Expected) + 1) and
+    (CompareText(Copy(Buffer, 1, Length(Expected)), Expected) = 0);
+end;
+
+function ShortcutMatches(Path: String; Owned: Boolean): Boolean;
+var
+  Obj: IUnknown;
+  Link: IShellLinkW;
+  Storage: IPersistFile;
+  Target, Args, WorkDir: String;
+begin
+  Result := False;
+  if not PlainPath(Path) then exit;
+  Result := Missing(Path);
+  if Result or (not Owned) then exit;
+  try
+    Obj := CreateComObject(StringToGuid('{00021401-0000-0000-C000-000000000046}'));
+    Storage := IPersistFile(Obj);
+    Storage.Load(Path, 0);
+    Link := IShellLinkW(Obj);
+    SetLength(Target, 1024);
+    SetLength(WorkDir, 1024);
+    SetLength(Args, 1024);
+    Link.GetPath(Target, 1024, 0, 4);
+    Link.GetWorkingDirectory(WorkDir, 1024);
+    Link.GetArguments(Args, 1024);
+    Result := SameValue(Target, ExpandConstant('{#Exe}')) and
+      SameValue(WorkDir, ExpandConstant('{app}')) and
+      SameValue(Args, ExpandConstant('--gui --data-dir "{#Data}"'));
+  except
+    Result := False;
+  end;
+end;
+
+function ShortcutsSafe(Existing: Boolean): Boolean;
+begin
+  Result := ShortcutMatches(ExpandConstant('{userprograms}\Nhevio.lnk'), Existing) and
+    ShortcutMatches(ExpandConstant('{userdesktop}\Nhevio.lnk'), Existing) and
+    ShortcutMatches(ExpandConstant('{userstartup}\Nhevio.lnk'), Existing);
+end;
+
+function UnsafeTree(Path: String; Depth: Integer; MustBeEmpty: Boolean): Boolean;
 var
   Item: TFindRec;
 begin
-  Result := False;
-  if FindFirst(AddBackslash(Path) + '*', Item) then
+  Result := True;
+  if (Depth > 32) or (not PlainPath(Path)) then exit;
+  if Missing(RemoveBackslashUnlessRoot(Path)) then begin
+    Result := False;
+    exit;
+  end;
+  if not FindFirst(AddBackslash(Path) + '*', Item) then exit;
   try
     repeat
       if (Item.Name <> '.') and (Item.Name <> '..') then begin
-        Result := True;
-        exit;
+        if MustBeEmpty or ((Item.Attributes and $400) <> 0) then exit;
+        if (Item.Attributes and 16) <> 0 then
+          if UnsafeTree(AddBackslash(Path) + Item.Name, Depth + 1, False) then exit;
       end;
     until not FindNext(Item);
+    Result := False;
   finally
     FindClose(Item);
   end;
@@ -152,22 +234,21 @@ begin
   Root := AddBackslash(ExpandFileName(ExpandConstant('{app}')));
   Profile := AddBackslash(ExpandFileName(ExpandConstant('{#Data}')));
   Previous := GetPreviousData('Root', '');
-  if (Pos(Lowercase(Profile), Lowercase(Root)) = 1) or
+  if (not PlainPath(Root)) or (not PlainPath(Profile + 'ctdozlite.lock')) then
+    Result := 'Không thể xác minh đường dẫn cục bộ. Không dùng liên kết chuyển hướng.'
+  else if (Pos(Lowercase(Profile), Lowercase(Root)) = 1) or
      (Pos(Lowercase(Root), Lowercase(Profile)) = 1) then
     Result := 'Chọn vị trí khác ngoài thư mục hồ sơ Nhevio.'
-  else if (Previous = '') and Occupied(Root) then
-    Result := 'Chọn thư mục trống để tránh ghi đè bản Portable hoặc dữ liệu cũ.'
-  else if ((Previous = '') and FileExists(ExpandConstant('{userprograms}\Nhevio.lnk'))) or
-          (WizardIsTaskSelected('desktopicon') and (not WasSelected('desktopicon')) and
-           FileExists(ExpandConstant('{userdesktop}\Nhevio.lnk'))) or
-          (WizardIsTaskSelected('startup') and (not WasSelected('startup')) and
-           FileExists(ExpandConstant('{userstartup}\Nhevio.lnk'))) then
-    Result := 'Đã có lối tắt Nhevio khác. Hãy đổi tên lối tắt đó trước khi cài đặt.'
   else if (Previous <> '') and (CompareText(Previous, Root) <> 0) then
-    Result := 'Để đổi vị trí, hãy gỡ bản cài cũ trước. Dữ liệu sẽ được giữ lại.'
-  else if StrToVersion(GetPreviousData('Version', '0.0.0.0'), Installed) and
-          StrToVersion('{#NumericVersion}', Candidate) and (Installed > Candidate) then
-    Result := 'Đã có bản mới hơn. Hãy sao lưu hồ sơ và gỡ bản mới trước khi quay lại.'
+    Result := 'Để đổi vị trí, hãy gỡ bản cài cũ trước và giữ hồ sơ.'
+  else if UnsafeTree(Root, 0, Previous = '') then
+    Result := 'Chọn thư mục cài trống hoặc kiểm tra liên kết trong bản cài cũ.'
+  else if not ShortcutsSafe(Previous <> '') then
+    Result := 'Đã có lối tắt Nhevio khác. Hãy đổi tên lối tắt đó trước khi cài đặt.'
+  else if (Previous <> '') and
+          ((not StrToVersion(GetPreviousData('Version', ''), Installed)) or
+           (not StrToVersion('{#NumericVersion}', Candidate)) or (Installed > Candidate)) then
+    Result := 'Bản đã cài mới hơn hoặc không rõ phiên bản. Hãy sao lưu hồ sơ và gỡ bản mới trước khi quay lại.'
   else if AppIsBusy then
     Result := 'Hãy thoát Nhevio từ khay hệ thống trước khi cập nhật.';
 end;
@@ -181,8 +262,44 @@ begin
 end;
 
 function InitializeUninstall: Boolean;
+var
+  Registered: String;
 begin
+  Result := RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7DEFC229-A9AB-42FD-98B8-C8959CCD6863}_is1',
+    'InstallLocation', Registered) and
+    (CompareText(AddBackslash(Registered), AddBackslash(ExpandConstant('{app}'))) = 0) and
+    (not UnsafeTree(ExpandConstant('{app}'), 0, False)) and
+    PlainPath(ExpandConstant('{#Data}\ctdozlite.lock')) and ShortcutsSafe(True);
+  if not Result then begin
+    SuppressibleMsgBox('Không xác minh được thư mục cài, hồ sơ hoặc lối tắt. Hãy kiểm tra trước khi gỡ.', mbError, MB_OK, IDOK);
+    exit;
+  end;
   Result := not AppIsBusy;
   if not Result then
     SuppressibleMsgBox('Hãy thoát Nhevio từ khay hệ thống trước khi gỡ cài đặt.', mbError, MB_OK, IDOK);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Profile: String;
+  Removed: Boolean;
+begin
+  if (CurUninstallStep <> usPostUninstall) or UninstallSilent then exit;
+  Profile := ExpandConstant('{#Data}');
+  if Missing(Profile) then exit;
+  if SuppressibleMsgBox('Bạn có muốn xóa cả dữ liệu cục bộ của mọi tài khoản Nhevio trong thư mục này?' + #13#10 +
+      Profile + #13#10 + 'Chọn Không để giữ dữ liệu, kể cả khi quay lại bản cũ.',
+      mbConfirmation, MB_YESNOCANCEL or MB_DEFBUTTON2, IDNO) <> IDYES then exit;
+  if SuppressibleMsgBox('Xóa vĩnh viễn toàn bộ thư mục sau?' + #13#10 + Profile + #13#10 +
+      'Sẽ mất tất cả phiên, khóa, lịch sử, media, cấu hình, bộ nhớ đệm, nhật ký và mọi tệp khác trong thư mục. Không thể hoàn tác. Kho ngoài thư mục không bị xóa.',
+      mbError, MB_YESNOCANCEL or MB_DEFBUTTON2, IDNO) <> IDYES then exit;
+  try
+    Removed := RemoveProfile;
+  except
+    Removed := False;
+  end;
+  if Removed then
+    MsgBox('Đã xóa thư mục ' + Profile, mbInformation, MB_OK)
+  else
+    MsgBox('Không thể xác nhận đã xóa hết. Dữ liệu có thể còn nguyên hoặc đã xóa một phần. Kiểm tra đường dẫn, liên kết, tệp đang mở và quyền tại ' + Profile, mbError, MB_OK);
 end;
