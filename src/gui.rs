@@ -1599,6 +1599,7 @@ pub(crate) struct AppSettings {
     language: String,
     autostart_on_boot: bool,
     close_to_tray: bool,
+    runtime_log_enabled: bool,
     remember_login: bool,
     download_dir: String,
     #[serde(default)]
@@ -1707,6 +1708,7 @@ impl Default for AppSettings {
             language: "Tiếng Việt".into(),
             autostart_on_boot: true,
             close_to_tray: true,
+            runtime_log_enabled: true,
             remember_login: true,
             download_dir: default_dl,
             storage_root: String::new(),
@@ -10149,16 +10151,19 @@ mod tray_bubble_tests {
     fn app_settings_tray_defaults_and_roundtrip() {
         let legacy: AppSettings = serde_json::from_str("{}").unwrap();
         assert!(legacy.close_to_tray);
+        assert!(legacy.runtime_log_enabled);
         assert_eq!(legacy.tray_bubble_mode, TrayBubbleMode::Full);
 
         let custom = AppSettings {
             close_to_tray: false,
+            runtime_log_enabled: false,
             tray_bubble_mode: TrayBubbleMode::Simple,
             ..AppSettings::default()
         };
         let raw = serde_json::to_string(&custom).unwrap();
         let parsed: AppSettings = serde_json::from_str(&raw).unwrap();
         assert!(!parsed.close_to_tray);
+        assert!(!parsed.runtime_log_enabled);
         assert_eq!(parsed.tray_bubble_mode, TrayBubbleMode::Simple);
     }
 

@@ -3,8 +3,9 @@
 <a name="checkpoint"></a>
 ## Tiếp quản ngay · 13/12/2026
 
-Đối chiếu HEAD của `lite/implementation` trên GitHub theo [AGENTS](AGENTS.md). Mốc mã ứng dụng gần nhất ở lần rà này là [7aa6a90](https://github.com/huykhue-maker/ctdozlite/commit/7aa6a90132ca232d3fc42810dca017daf28b2c54). Thay đổi quy trình chỉ sửa Markdown. Các phần sau checkpoint là bằng chứng theo thời điểm. Chỉ đọc phần liên quan.
+Đối chiếu HEAD của `lite/implementation` trên GitHub theo [AGENTS](AGENTS.md). Mốc trước công tắc Runtime Log là [7aa6a90](https://github.com/huykhue-maker/ctdozlite/commit/7aa6a90132ca232d3fc42810dca017daf28b2c54). Các phần sau checkpoint là bằng chứng theo thời điểm. Chỉ đọc phần liên quan.
 
+- **Runtime Log** trên nền `97904c7`. [Kiểm thử tiến trình riêng](tests/runtime_log_preference.rs) tái hiện writer vẫn tạo tệp khi tùy chọn tắt, đã qua sau sửa. Linux Lite 453 và Full 511 đạt, mỗi bộ bỏ qua 4. Invariants 8/8. Clippy hai cấu hình thành công còn cảnh báo. [Công tắc](RUNTIME_LOG_SPEC.md) áp dụng khi thoát hẳn và mở lại. Windows còn phải kiểm tra lưu qua khay, tệp không tăng khi tắt, bật lại và ưu tiên CLI/biến môi trường.
 - **Đã xác minh** ở mốc mã trên bằng fixture Linux. Đã sửa số thành viên, Dark Mode và kiểm tra tính đúng. [Kết quả và ca thử](#rc10-evidence) gồm Lite 452, Full 510 đạt. Số liệu này thuộc lượt trước.
 - **Giả thuyết** về việc tăng thời gian chờ giúp V1 thành công chưa được chứng minh. [Windows local2](#local2) nhận gói sau 78,5 giây, vẫn trong ngưỡng cũ 90 giây.
 - **Chưa giải quyết** gồm Android `-1`, thiếu đối chứng nhóm thật và [giới hạn bộ cài](KNOWN_ISSUES.md#setup). Setup còn ghim RC.9. Không thử gỡ trên hồ sơ cá nhân.

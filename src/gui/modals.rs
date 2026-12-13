@@ -2255,6 +2255,34 @@ impl ZaloGuiApp {
                                             });
                                             ui.add_space(14.0);
 
+                                            #[cfg(feature = "lite")]
+                                            {
+                                                ui.label(RichText::new("Chẩn đoán").color(pal.text_primary).size(13.5).strong());
+                                                ui.add_space(6.0);
+                                                settings_card_frame(pal).show(ui, |ui| {
+                                                    ui.set_min_width(card_w);
+                                                    ui.set_max_width(card_w);
+                                                    let before = self.settings.runtime_log_enabled;
+                                                    ui.horizontal(|ui| {
+                                                        ui.label(RichText::new("Ghi nhật ký Runtime Log trên máy").color(pal.text_primary).size(13.2));
+                                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                            render_toggle_switch(ui, &mut self.settings.runtime_log_enabled, pal);
+                                                        });
+                                                    });
+                                                    if before != self.settings.runtime_log_enabled {
+                                                        self.settings.save();
+                                                    }
+                                                    let status = if crate::lifecycle_diagnostics::enabled() {
+                                                        "Phiên này đang bật."
+                                                    } else {
+                                                        "Phiên này đang tắt."
+                                                    };
+                                                    ui.label(RichText::new(format!("{status} Thay đổi có hiệu lực sau khi thoát hẳn và mở lại. Không tự gửi hoặc xóa nhật ký cũ."))
+                                                        .color(pal.text_secondary).size(11.5));
+                                                });
+                                                ui.add_space(14.0);
+                                            }
+
                                             ui.label(RichText::new("Khởi động & Lưu trữ").color(pal.text_primary).size(13.5).strong());
                                             ui.add_space(6.0);
                                             settings_card_frame(pal).show(ui, |ui| {

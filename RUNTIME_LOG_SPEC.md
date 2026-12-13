@@ -2,7 +2,9 @@
 
 Nhevio Lite tự ghi `logs/NHEVIO_RUNTIME.md` trong hồ sơ dữ liệu đã chọn. Windows portable khi mở từ launcher mặc định ghi `logs\NHEVIO_RUNTIME.md` cạnh `START_NHEVIO.cmd` nếu thư mục gói ghi được. Một hồ sơ đã lưu, `--data-dir` hoặc thư mục dự phòng của người dùng có thể đổi vị trí. Chạy `App\Nhevio.exe --print-data-dir` trong Command Prompt để xem thư mục chính xác. Lệnh này không khởi chạy GUI.
 
-Thêm `--no-runtime-log` vào tham số mở ứng dụng hoặc đặt `NHEVIO_RUNTIME_LOG=off` trong môi trường của tiến trình để tắt. `NHEVIO_RUNTIME_LIMIT_MIB` chấp nhận số nguyên 1–512, mặc định 64 MiB. Log chỉ lưu cục bộ. Đóng ứng dụng trước khi sao chép hoặc xóa để lấy cả batch cuối. Khi đang chạy, có thể sao chép bản ghi đã được ghi xuống đĩa. File được mở lại theo lô, nên nếu xóa thành công, lần ghi kế tiếp tạo lại header. Khi đạt giới hạn, writer ghi `LOG_LIMIT_REACHED` nếu còn chỗ rồi dừng thêm hàng. Sau khi sao lưu, xóa file để thu thập tiếp. File cũ `diagnostics.ndjson` không được nhập.
+Trong Lite, chọn **Cài đặt chung → Chẩn đoán → Ghi nhật ký Runtime Log trên máy**. Trạng thái phiên hiện tại hiển thị riêng. Thoát hẳn từ khay rồi mở lại để áp dụng. Công tắc lưu theo hồ sơ (`app_settings.json`, `runtime_log_enabled`). Thiếu tệp hoặc trường dùng mặc định bật. Nếu đọc tệp hoặc phân tích tùy chọn thất bại, phiên đó không mở writer. Tắt không xóa log cũ và chỉ áp dụng cho Runtime Log.
+
+Các cách tắt cho tiến trình luôn được ưu tiên, không đổi tùy chọn đã lưu. Thêm `--no-runtime-log` vào tham số mở ứng dụng hoặc đặt `NHEVIO_RUNTIME_LOG=off` trong môi trường của tiến trình để tắt. `NHEVIO_RUNTIME_LIMIT_MIB` chấp nhận số nguyên 1–512, mặc định 64 MiB. Log chỉ lưu cục bộ. Đóng ứng dụng trước khi sao chép hoặc xóa để lấy cả batch cuối. Khi đang chạy, có thể sao chép bản ghi đã được ghi xuống đĩa. File được mở lại theo lô, nên nếu xóa thành công, lần ghi kế tiếp tạo lại header. Khi đạt giới hạn, writer ghi `LOG_LIMIT_REACHED` nếu còn chỗ rồi dừng thêm hàng. Sau khi sao lưu, xóa file để thu thập tiếp. File cũ `diagnostics.ndjson` không được nhập.
 
 ## Schema 1 và instrumentation 1
 

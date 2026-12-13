@@ -328,9 +328,29 @@ fn micros(elapsed: Duration) -> u64 {
     elapsed.as_micros().min(u128::from(u64::MAX)) as u64
 }
 
+// Read only the preference before starting the writer. Older profiles opt in
+// by default. Fail closed on unreadable or malformed settings.
+fn profile_allows_logging(profile: &Path) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Preference {
+        #[serde(default = "default_enabled")]
+        runtime_log_enabled: bool,
+    }
+    fn default_enabled() -> bool {
+        true
+    }
+    match File::open(profile.join("app_settings.json")) {
+        Ok(file) => serde_json::from_reader::<_, Preference>(io::BufReader::new(file))
+            .is_ok_and(|preference| preference.runtime_log_enabled),
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    }
+}
+
 /// Starts the file writer after the profile's single-instance lock is held.
 pub fn start(profile: &Path) {
-    if std::env::var("NHEVIO_RUNTIME_LOG").is_ok_and(|v| matches!(v.as_str(), "off" | "0")) {
+    if std::env::var("NHEVIO_RUNTIME_LOG").is_ok_and(|v| matches!(v.as_str(), "off" | "0"))
+        || !profile_allows_logging(profile)
+    {
         return;
     }
     let Ok(random) = getrandom::u64() else { return };
