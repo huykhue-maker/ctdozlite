@@ -1,5 +1,12 @@
 # Việc còn xác minh
 
+## RC.10 · Đồng bộ điện thoại
+
+- Android `-1` chưa rõ nguyên nhân. Cần thiết bị thử được cấp quyền để kiểm tra lời nhắc xác nhận, gói đến khi khởi động, hội thoại cá nhân, nhóm, hủy, thử lại và mở lại sau khởi động. Giữ nguyên yêu cầu xác nhận. Gói V1 không kèm mã theo lượt nên vẫn không thể phân biệt mọi bản phát lại cùng danh tính.
+- Trang điều khiển hỏng hoặc thiếu tương quan có thể giữ con trỏ cho tới khi có trang hợp lệ. Khi V2 vượt giới hạn hoặc gặp lỗi sau khi đã ghi một phần, cần chạy lại đồng bộ. Không xóa SQLite. Không dùng số hội thoại GUI làm thước đo toàn bộ lịch sử.
+- Clippy Full với `-D warnings` chưa đạt. Cần rà hai cảnh báo unsound của `lru 0.12.5` trong cây Full cùng các gói ngừng bảo trì hoặc đã bị rút. Không thay phiên bản phụ thuộc trong đợt sửa đồng bộ.
+- Chưa phát hành RC.10. Cần build Windows x64, đối chiếu SHA và ZIP, kiểm tra chức năng trên Windows cùng xác nhận thiết bị. [Bằng chứng và giới hạn](RC10_SYNC_INVESTIGATION.md)
+
 ## RC.9 trên ASUS
 
 - CPU idle toàn pha RC.9 là 0,1300%, cao hơn mục tiêu 0,1%. Khoảng nền ổn định cùng điều kiện có CPU tương đương RC.8. Cần lặp lại với focus cố định và đo các đợt CPU khi đổi focus. Mở lại phản hồi WM_NULL sau 345 ms so với 38 ms ở RC.8, cần lặp lại để đánh giá.

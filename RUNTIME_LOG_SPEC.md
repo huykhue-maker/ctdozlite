@@ -31,7 +31,21 @@ Hai mốc GUI có phạm vi riêng. `FIRST_WINDOW_VISIBLE` đánh dấu callback
 | `SYNC_V2_INIT_FAILED` | Không khởi tạo được phiên V2. |
 | `SYNC_V2_DISPATCH_FAILED` | Đã khởi tạo nhưng không gửi thành công yêu cầu V2. |
 | `SYNC_V2_NO_RESPONSE` | Không ghi nhận trạng thái trong khoảng thăm dò V2. |
-| `SYNC_FALLBACK` | Chuyển sang thử V1. |
+| `SYNC_FALLBACK` | Không khởi tạo được V2 hoặc hết cửa sổ thăm dò mà chưa có phản hồi khớp. Chuyển sang thử V1. |
+| `SYNC_CURSOR_HELD` | Trang điều khiển hỏng, mơ hồ hoặc chưa có nơi xử lý. Không dùng mốc mới. |
+| `SYNC_HISTORICAL_CONTROLS_SKIPPED` | Lượt lp_control ban đầu có sự kiện lịch sử. Không dùng lại để xác nhận hoặc nhập gói. |
+| `SYNC_REQUEST_STOPPED` | GET khởi tạo không có kết quả thành công rõ ràng. Dừng đường gửi đó. |
+| `SYNC_CORRELATION_MISSING` | Thiếu mã, mã không nhất quán hoặc phản hồi không đủ để xác nhận. |
+| `SYNC_MAPPING_CONFLICT` | Không xác định được hội thoại an toàn hoặc loại hội thoại xung đột. |
+| `SYNC_V2_STALE_CONTROL` | Phản hồi không thuộc lượt V2 đang nhận. |
+| `SYNC_V2_QUEUE_FULL` | Đã có 512 lô đang chờ. Không thay lô cũ bằng lô mới. |
+| `SYNC_V2_TRACKING_FULL` | Đã giữ 2.048 dấu lô khác nhau trong lượt. Dừng nhận lô mới. |
+| `SYNC_V2_BATCH_FAILED` | Dữ liệu đầu vào không hợp lệ hoặc worker không hoàn thành lô. |
+| `SYNC_V2_TRANSFER_ERROR` | Nhận lỗi V2 khớp lượt. Kể cả lỗi chưa ở lô cuối cũng ngăn kết quả thành công. |
+| `SYNC_V2_METADATA_RETRY` | Có lô tin chờ metadata đủ 12 giây. Đóng lượt cũ, thử lại một lần khi chưa có lỗi hay tin mới. |
+| `SYNC_V2_PARTIAL` | Lượt không đầy đủ sau khi đã ghi tin mới. |
+| `SYNC_V2_FAILED` | Lượt thất bại khi chưa ghi tin mới. |
+| `SYNC_V2_CANCELLED` | Dừng hoặc từ chối yêu cầu V2. |
 | `SYNC_V1_REQUEST_FAILED` | Không chuẩn bị được yêu cầu V1 hoặc không nhận được phản hồi chấp nhận. |
 | `SYNC_V1_ACCEPTED` | Máy chủ chấp nhận yêu cầu V1. Chưa biết điện thoại có hiện hộp thoại hay không. |
 | `SYNC_V1_PACKAGE_UNSCOPED` | Thông báo gói đến khi không có lượt V1. Ứng dụng bỏ qua, không tải và không lưu dấu gói. |
@@ -49,6 +63,8 @@ Hai mốc GUI có phạm vi riêng. `FIRST_WINDOW_VISIBLE` đánh dấu callback
 | `SYNC_V1_TRANSFER_FAILED` | Nhận mã lỗi chuyển dữ liệu V1 khác. |
 | `SYNC_CONFIRMATION_TIMEOUT` | Hết thời gian chờ xác nhận. |
 | `SYNC_PHONE_IMPORTED` | Bước nhận dữ liệu điện thoại báo hoàn tất, có thể có 0 tin mới. |
+
+Các sự kiện RC.10 chỉ ghi mã cố định. Không thêm mã tài khoản, hội thoại, con trỏ, syncId, session_id của giao thức, URL, dấu băm, khóa hoặc thông báo thô. Một trang có thể được kiểm tra nhiều lần. Không dùng số bản ghi lỗi để đếm lượt. Lượt V2 chỉ ghi `SYNC_PHONE_IMPORTED` sau khi nhận mốc cuối hợp lệ và ổn định, đã xử lý hết hàng đợi và không có lỗi. Giao diện đếm riêng hội thoại có tin trong SQLite và hội thoại đang có tin trong bộ nhớ.
 
 Khi nhập gói thất bại, ứng dụng ghi mã bước rồi ghi `SYNC_V1_PACKAGE_FAILED` cho cùng một lỗi. Nếu vừa có tệp chưa ghép vừa có mục không đọc được, mã bước ưu tiên lỗi ghép. Số tin đã lưu trước lỗi có thể xuất hiện trong giao diện. Nhật ký bước không chứa URL, tên tệp, định danh, khóa, nội dung tin hay chuỗi lỗi từ thư viện.
 

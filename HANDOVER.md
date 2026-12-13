@@ -6,6 +6,9 @@
 - Mốc lưu trữ giữ loại và tên hội thoại khi nhận ảnh chụp cũ, tách số đã lưu và số đang nạp. Linux Lite đạt 104 bài đích, gồm SQLite, backup và đồng bộ.
 - Mốc V2 tách trạng thái theo lượt, giữ số dòng đã ghi khi lỗi, chặn thành công nếu thiếu dữ liệu hoặc quá giới hạn. Lite đạt 96 bài đích và thư viện, 2 bỏ qua, 8 quy tắc đạt.
 - Bổ sung bảo vệ khi nạp danh sách, trang đơn và nhiều hội thoại từ SQLite. Giữ mốc đọc số lớn khi ghi ảnh chụp GUI. Sau khi tái hiện ba ca lỗi trong Full, 91 bài đích Lite và 8 quy tắc đạt.
+- `4f6831b` chặn gói trộn giao thức trước khi đăng ký nhập V1. Đã kiểm tra 67 bài đích rồi chạy đủ hai cấu hình trên Linux. Lite 432 đạt, Full 490 đạt. Mỗi bộ bỏ qua 3 bài đo hiệu năng. Cả 8 quy tắc đạt.
+- Clippy thường chạy xong với cảnh báo. Full `-D warnings` còn lỗi có từ trước. RustSec không báo mục vulnerabilities nhưng có cảnh báo cần theo dõi, xem [kết quả và cách chạy](RC10_SYNC_INVESTIGATION.md#nhật-ký-xác-minh).
+- GitHub không trả về lượt chạy push cho `4f6831b` khi kiểm tra. Chưa xác minh Windows, chưa có ZIP hoặc SHA-256 mới, chưa phát hành RC.10. Giữ mã Android `-1` ở trạng thái chưa rõ nguyên nhân cho tới khi kiểm tra thiết bị được cấp quyền.
 
 ## Tiếp quản trên Codex Cloud ngày 13/12/2026
 
