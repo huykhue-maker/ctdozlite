@@ -1900,8 +1900,11 @@ static SYNC_V2_BATCH_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
 static PROCESSED_SYNC_V2_URLS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
 
-static PROCESSED_BACKUP_URLS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+mod backup_registry;
+pub use backup_registry::BackupRegistry;
+
+pub(crate) static BACKUP_REGISTRY: std::sync::LazyLock<BackupRegistry> =
+    std::sync::LazyLock::new(BackupRegistry::default);
 
 static NOISED_TO_THREAD_ID: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashMap<String, (String, bool)>>,
@@ -1931,24 +1934,7 @@ pub fn reset_for_account_switch() {
     if let Ok(mut s) = PROCESSED_SYNC_V2_URLS.lock() {
         s.clear();
     }
-    if let Ok(mut s) = PROCESSED_BACKUP_URLS.lock() {
-        s.clear();
-    }
-}
-
-/// Kiểm tra + đánh dấu URL gói backup V1 đã tải/giải mã chưa (chống trùng giữa WS và `lp_control`).
-pub fn mark_backup_url_seen(url: &str) -> bool {
-    let trimmed = url.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    if let Ok(mut set) = PROCESSED_BACKUP_URLS.lock() {
-        if set.len() > 256 {
-            set.clear();
-        }
-        return set.insert(trimmed.to_string());
-    }
-    true
+    BACKUP_REGISTRY.reset();
 }
 
 pub fn sync_v2_batch_lock() -> &'static tokio::sync::Mutex<()> {

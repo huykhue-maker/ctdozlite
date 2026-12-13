@@ -12,6 +12,11 @@ Trong lần thử Preview 3, giao diện báo lỗi chuyển dữ liệu V1 mã 
 2. Yêu cầu thủ công ghi `SYNC_QUEUED`, lượt `server_refresh` thành công rồi có `SYNC_REQUESTED`. V2 ghi `SYNC_V2_NO_RESPONSE` và `SYNC_FALLBACK`.
 3. Sau `SYNC_V1_ACCEPTED` xuất hiện hai sự kiện `SYNC_V1_ERROR_MINUS_ONE` rồi `phone_sync` kết thúc với `ok=false`. Không có thêm `SYNC_V1_PACKAGE_RECEIVED` trong lượt thủ công. Mã chấp nhận từ máy chủ chưa chứng minh điện thoại hiện yêu cầu. Chưa có bằng chứng lỗi này do trình đọc ZDB4.
 
+### Kiểm tra ngoại tuyến sau Preview 3
+
+- Đã xác nhận trên mã nguồn tại `3954fc88` rằng ứng dụng lưu URL vào tập đã xử lý trước khi tải. Nếu nhập thất bại, lần nhận lại cùng URL bị bỏ qua. Nay chỉ giữ dấu SHA-256 của tối đa 256 gói thành công và tách riêng các gói đang nhập. Khi tác vụ lỗi hoặc bị hủy, lần nhận lại có thể thử lại. Không tự gửi thêm yêu cầu.
+- Linux Lite đạt 34 bài kiểm thử đích, 399 bài toàn bộ, bỏ qua 3 bài đo và đạt 8 quy tắc. Các bài dùng socket cục bộ cần môi trường cho phép loopback. Chưa có bằng chứng cho thấy lỗi chặn thử lại gây ra mã `-1` trên Android.
+
 ### Việc tiếp theo
 
 - Tái hiện hai chuỗi trên bằng sự kiện tổng hợp. Kiểm tra phân tách lượt đồng bộ khi có sự kiện muộn, lỗi lặp, hủy và thử lại. Đối chiếu `handle_mobile_sync_controls` trong `src/gui/worker.rs`, bộ phân tích sự kiện trong `src/chat.rs`, `mark_backup_url_seen` và `sync_phone_messages_with_report` trong `src/history_sync.rs`. Xác minh một lần tải hỏng có chặn thử lại hay không. Đây là giả thuyết cần kiểm tra.

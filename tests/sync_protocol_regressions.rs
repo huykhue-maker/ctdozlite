@@ -299,3 +299,48 @@ fn remove_sync_v2_session_clears_pending_batches_only_for_that_session() {
     );
     assert_eq!(pending_sync_v2_batch_count(sid_b), 0);
 }
+
+#[test]
+fn v1_redelivery_retries_failed_import_and_suppresses_completed_packages() {
+    use zalo_rust::history_sync::BackupRegistry;
+    let registry = BackupRegistry::default();
+    let url = "https://example.invalid/synthetic";
+    assert!(registry.reserve("   ").is_none());
+    let startup = registry.reserve(url).unwrap();
+    assert!(registry.reserve(&format!(" {url} ")).is_none());
+    drop(startup);
+    let retry = registry.reserve(url).unwrap();
+    assert!(registry.reserve(url).is_none());
+    retry.commit();
+    assert!(registry.reserve(url).is_none());
+}
+
+#[test]
+fn v1_account_reset_invalidates_old_reservations_and_completed_packages() {
+    use zalo_rust::history_sync::BackupRegistry;
+    let registry = BackupRegistry::default();
+    let old = registry.reserve("same").unwrap();
+    registry.reserve("done").unwrap().commit();
+    registry.reset();
+    let new = registry.reserve("same").unwrap();
+    old.commit();
+    assert!(registry.reserve("same").is_none());
+    drop(new);
+    assert!(registry.reserve("same").is_some());
+    assert!(registry.reserve("done").is_some());
+}
+
+#[test]
+fn v1_completion_eviction_preserves_inflight_and_recent_deliveries() {
+    use zalo_rust::history_sync::BackupRegistry;
+    let registry = BackupRegistry::default();
+    let pending = registry.reserve("pending").unwrap();
+    for i in 0..257 {
+        registry.reserve(&i.to_string()).unwrap().commit();
+    }
+    assert!(registry.reserve("pending").is_none());
+    assert!(registry.reserve("0").is_some());
+    assert!(registry.reserve("1").is_none());
+    assert!(registry.reserve("256").is_none());
+    drop(pending);
+}

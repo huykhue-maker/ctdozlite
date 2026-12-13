@@ -160,9 +160,9 @@ pub(super) async fn handle_mobile_sync_controls(
                 encrypted_key,
                 ..
             } => {
-                if !crate::history_sync::mark_backup_url_seen(&url) {
+                let Some(package) = crate::history_sync::BACKUP_REGISTRY.reserve(&url) else {
                     continue;
-                }
+                };
                 use crate::lifecycle_diagnostics::{record, Event};
                 record(Event::SyncV1PackageReceived);
                 let status_dl = "📥 Đang tải và giải mã gói đồng bộ tin nhắn…".to_owned();
@@ -172,6 +172,7 @@ pub(super) async fn handle_mobile_sync_controls(
 
                 match crate::history_sync::import_mobile_backup_container(&s, &url, &encrypted_key).await {
                     Ok(count) => {
+                        package.commit();
                         let total = crate::history_sync::add_sync_v2_imported_count(count);
                         let note = format!("🎉 Đã giải mã & đồng bộ thành công {total} tin nhắn từ điện thoại vào ứng dụng!");
                         crate::history_sync::set_last_mobile_sync_status(Some(note.clone()));
