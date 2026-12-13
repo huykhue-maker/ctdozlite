@@ -2422,6 +2422,23 @@ fn decode_sync_v2_proto_message(
             if let Some(dur) = dur_opt {
                 raw_meta.insert("duration".into(), serde_json::json!(dur));
             }
+        } else if m.msg_type == 12
+            && att.action.as_deref().is_some_and(crate::chat::contact::is_contact_action)
+        {
+            let card = crate::chat::contact::Card::from_fields(
+                att.title.as_deref(), att.description.as_deref(), att.thumb.as_deref(),
+            );
+            msg_type_str = "chat.contact";
+            text = card.summary();
+            for (key, value) in [
+                ("link_title", card.title),
+                ("link_desc", card.detail),
+                ("link_thumb", card.thumb),
+            ] {
+                if let Some(value) = value {
+                    raw_meta.insert(key.into(), serde_json::Value::String(value));
+                }
+            }
         } else {
             let params_obj = parse_json_obj(att.params.as_deref());
             if let Some(href) = att.href.as_deref().filter(|h| !h.is_empty()) {
@@ -2514,21 +2531,7 @@ fn decode_sync_v2_proto_message(
                     };
                 }
                 12 => {
-                    let act = att.action.as_deref().unwrap_or("");
-                    if act == "recommened.user" || act == "recommended.user" {
-                        msg_type_str = "chat.contact";
-                        let name = att
-                            .title
-                            .as_deref()
-                            .filter(|s| !s.is_empty())
-                            .or_else(|| att.description.as_deref().filter(|s| !s.is_empty()))
-                            .unwrap_or(text.trim());
-                        text = if name.is_empty() {
-                            "[Danh thiếp]".into()
-                        } else {
-                            format!("[Danh thiếp] {name}")
-                        };
-                    } else if text.trim().is_empty() {
+                    if text.trim().is_empty() {
                         if let Some(u) = raw_meta
                             .get("link_url")
                             .and_then(|v| v.as_str())
@@ -2683,7 +2686,7 @@ fn decode_sync_v2_proto_message(
         text = "[Video]".into();
     }
 
-    if !is_call_bubble && msg_type_str != "chat.ecall" {
+    if !is_call_bubble && !matches!(msg_type_str, "chat.ecall" | "chat.contact") {
         if let Some(card) = extract_sync_v2_oa_card(
             m.msg_type,
             msg_type_str,
@@ -2995,4 +2998,32 @@ async fn import_sync_v2_message_phases(
     crate::chat::save_threads_cache_for(&uin, &cached_threads);
 
     Ok(imported)
+}
+
+#[cfg(test)]
+mod contact_card_tests {
+    use super::*;
+
+    #[test]
+    fn contact_card_import_does_not_promote_attachment_id_to_sticker() {
+        for action in ["recommened.user", "recommended.user", "recommened.contact"] {
+            let message = ParsedProtoMsg {
+                msg_type: 12,
+                attaches: vec![ParsedProtoAttach {
+                    action: Some(action.into()),
+                    title: Some("Hà".into()),
+                    description: Some("Thiết kế".into()),
+                    id: Some(900),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let row = decode_sync_v2_proto_message(
+                &PartitionMap::new(), message, "42", "1", "Tôi", "Bạn",
+            );
+            assert_eq!(row.msg_type, "chat.contact");
+            assert_eq!(row.text, "[Danh thiếp] Hà");
+            assert!(!row.raw_json.contains("stickerId"));
+        }
+    }
 }

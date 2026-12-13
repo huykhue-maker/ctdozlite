@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 
 use crate::session::{obj, Session};
 
+pub(crate) mod contact;
 pub(crate) mod control_page;
 pub mod roster;
 
@@ -247,7 +248,8 @@ impl ChatMessage {
     ///
     /// Recalled, deleted, and vanished tombstone messages always return `None`.
     pub fn resolved_location(&self) -> Option<crate::location::LocationData> {
-        if is_location_tombstone_text(&self.text)
+        if self.kind == crate::message_model::MessageKind::Contact
+            || is_location_tombstone_text(&self.text)
             || (self.is_outgoing && self.text.trim().starts_with("[Đã thu hồi]"))
         {
             return None;
@@ -304,7 +306,10 @@ impl ChatMessage {
             self.history_source.clone(),
             self.location.clone(),
         );
-        if allows_media && incoming.kind != crate::message_model::MessageKind::Unknown {
+        let gained_contact = self.merge_contact(incoming);
+        if allows_media && incoming.kind != crate::message_model::MessageKind::Unknown
+            && incoming.kind != crate::message_model::MessageKind::Contact
+        {
             self.kind = incoming.kind;
         }
         // A system notice's text is built by the parser (e.g. poll votes); a stale label
@@ -373,7 +378,8 @@ impl ChatMessage {
             self.media_size = incoming.media_size;
         }
         self.delivery = self.delivery.merge(incoming.delivery);
-        gained_media_group
+        gained_contact
+            || gained_media_group
             || notice_text_changed
             || gained_oa_card
             || gained_media_size
@@ -393,6 +399,9 @@ impl ChatMessage {
     /// `"banner"` card for cached OA notifications that carry `link_thumb` + `link_title`/`link_desc`
     /// without a `link_url`. Returns `None` for empty cards or legacy call bubbles.
     pub fn effective_oa_card(&self) -> Option<OaRichCard> {
+        if self.kind == crate::message_model::MessageKind::Contact {
+            return None;
+        }
         let mut best: Option<OaRichCard> = self.oa_card.clone().filter(|c| !c.is_empty());
         let needs_wire_upgrade = best.as_ref().is_none_or(|c| {
             c.banner_thumb.is_none()
@@ -805,7 +814,7 @@ pub const EDIT_WINDOW_SECS: i64 = 15 * 60;
 /// `true` khi tin của mình, là text thuần (không sticker/link/file/quote),
 /// chưa thu hồi, và còn trong 15 phút.
 pub fn can_edit_message(msg: &ChatMessage, now_ms: i64) -> bool {
-    if !msg.is_outgoing {
+    if !msg.is_outgoing || msg.kind == crate::message_model::MessageKind::Contact {
         return false;
     }
     if msg.sticker_id.is_some() {
@@ -9559,6 +9568,9 @@ pub(crate) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         })
         .or_else(|| it.get("msg"));
 
+    let contact = contact::Card::parse(&msg_type, raw_content_val);
+    // An attachment id or avatar thumbnail is not a sticker or a shared photo.
+    let raw_content_val = raw_content_val.filter(|_| contact.is_none());
     let mut sticker_meta = raw_content_val.and_then(extract_sticker_info);
     if sticker_meta.is_none()
         && (msg_type == "chat.sticker" || msg_type == "sticker" || msg_type == "5")
@@ -9608,7 +9620,7 @@ pub(crate) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
     }
     let is_undo_type = matches!(msg_type.as_str(), "chat.undo" | "undo" | "31");
     let wire_location =
-        if !is_voice_msg && !is_video_msg && !is_undo_type && sticker_meta.is_none() {
+        if contact.is_none() && !is_voice_msg && !is_video_msg && !is_undo_type && sticker_meta.is_none() {
             crate::location::extract_location_from_wire(raw_content_val, it, &msg_type)
         } else {
             None
@@ -9841,7 +9853,7 @@ pub(crate) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         };
     }
 
-    let location = if is_undo_type {
+    let location = if is_undo_type || contact.is_some() {
         None
     } else {
         wire_location
@@ -10063,7 +10075,13 @@ pub(crate) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         }
     }
 
-    let msg_kind = if is_poll_event {
+    let msg_kind = if let Some(card) = contact {
+        content = card.summary();
+        link_title = card.title;
+        link_desc = card.detail;
+        link_thumb = card.thumb;
+        crate::message_model::MessageKind::Contact
+    } else if is_poll_event {
         crate::message_model::MessageKind::System
     } else if sticker_meta.is_some() {
         crate::message_model::MessageKind::Sticker

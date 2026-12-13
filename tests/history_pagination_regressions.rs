@@ -97,10 +97,9 @@ fn oldest_msg_id_skips_zero_and_synthetic_ids() {
 }
 
 #[test]
-fn hydrate_single_thread_returns_raw_rows_before_ram_dedup() {
+fn hydrate_single_thread_counts_rows_even_on_an_idempotent_reload() {
     let mut store = MessageStore::open(":memory:").unwrap();
-    // Target thread has 3 raw SQLite rows where two share identical text within 5 seconds,
-    // so RAM dedup collapses them into 2 messages while raw_rows remains 3.
+    // Different server ids remain distinct even with identical bodies two seconds apart.
     store
         .upsert_message(&sample_stored_msg("t_target", "1001", "hello", 10_000))
         .unwrap();
@@ -121,7 +120,9 @@ fn hydrate_single_thread_returns_raw_rows_before_ram_dedup() {
     };
     let raw_rows = store.hydrate_single_thread(&mut target, 50).unwrap();
     assert_eq!(raw_rows, 3); // (INV-4)
-    assert_eq!(target.messages.len(), 2);
+    assert_eq!(target.messages.len(), 3);
+    assert_eq!(store.hydrate_single_thread(&mut target, 50).unwrap(), 3);
+    assert_eq!(target.messages.len(), 3);
     assert!(target.messages.iter().all(|m| m.text != "other msg"));
 }
 

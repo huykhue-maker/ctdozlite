@@ -9,6 +9,7 @@ Nhevio là bản tùy biến không chính thức của ctdozlite do Nguyễn Hu
 - Bản Lite biên dịch với `--no-default-features --features lite`. Sync V2 tiếp tục dùng Wasmtime và Cranelift. Giữ Sync V2 cho đến khi có bằng chứng đầy đủ về độ tin cậy của Sync V1 trên dữ liệu được phép dùng.
 - TUI, REST/MCP, tác nhân và tích hợp tự động hóa, lịch gửi, xem trước tài liệu trong app và trình cập nhật tự động thuộc Full. Lite giữ thao tác mở và lưu tệp.
 - Ưu tiên bảo vệ phiên, RAM thấp, CPU thấp và pin. Giữ nguyên các hành vi giao thức đã xác minh. Chỉ bật tính năng bổ sung khi nó phục vụ trực tiếp phạm vi trên.
+- Theo dõi [mức hoàn thiện và kiểm tra từng chức năng](docs/lite/FEATURE_COMPLETENESS.md).
 
 <a name="delivery"></a>
 ## Ba sản phẩm bàn giao trên Windows

@@ -5,6 +5,7 @@
 
 Đối chiếu GitHub `lite/implementation` theo [AGENTS](AGENTS.md), đọc [phạm vi và tiêu chí](PROJECT_SPEC.md#scope). RC.10 đang ở **Preview**, chưa đủ điều kiện phát hành. Giữ nguyên RC.9 và hồ sơ người dùng.
 
+- **Tin nhắn** trên nền `50326066` và diff thẻ liên hệ, snapshot, định danh khi nạp lại. Lite đích đạt 85 ca, 2 bỏ qua, 8 invariants đạt. Tự rà soát và xem fixture Xvfb sáng/tối. [Ma trận và nghiệm thu Windows](docs/lite/FEATURE_COMPLETENESS.md) còn mở. Có thể revert mốc này, không đổi schema.
 - **Đã triển khai** danh sách thành viên, Dark Mode và chẩn đoán tính đúng tại mốc `7aa6a90`. [Bằng chứng và ca thử RC.10](HANDOVER_HISTORY.md#rc10-evidence).
 - **Runtime Log** tại `174636f`. Công tắc [Cài đặt chung → Chẩn đoán](RUNTIME_LOG_SPEC.md) áp dụng khi thoát hẳn và mở lại. Fixture tiến trình riêng tái hiện ghi log dù tắt trước sửa, đạt sau sửa. Linux Lite 453 và Full 511 đạt, mỗi bộ bỏ qua 4 phép đo. Invariants 8/8, Clippy hai cấu hình còn cảnh báo. RustSec ngoại tuyến `9af89d8` báo 0 lỗ hổng, 7 unmaintained, 2 unsound, 5 yanked.
 - **Setup Preview** trên nền `2873d1d` và diff [ADR-0005](docs/adr/0005-setup-preview.md). Đã tái hiện regex từ chối phiên bản Preview. Sau sửa, PowerShell 7.4.19 đạt 35 kiểm tra, Linux TestKit 6, invariants 8/8. Kiểm tra index tổng hợp từ chối SKIP, TestKit bị sửa và phát hành Preview. RustSec cùng snapshot cho TestKit báo 0 lỗ hổng và 1 unmaintained.

@@ -7914,6 +7914,23 @@ pub mod testkit_fixture {
         app.settings.animations_enabled = false;
         app.settings.enable_notifications = false;
         match scene {
+            "cards" => {
+                let thread = &mut app.threads[0];
+                thread.messages.clear();
+                for (row, content) in [
+                    serde_json::json!({"action":"recommened.user","title":"An Nhiên","description":"Nhóm thiết kế"}),
+                    serde_json::json!({"title":"Trần Minh Châu · Ban tổ chức chương trình tình nguyện cuối tuần"}),
+                    serde_json::json!({}),
+                ].into_iter().enumerate() {
+                    if let Some(mut message) = crate::chat::parse_chat_message(&serde_json::json!({
+                        "msgId":format!("card-{row}"),"msgType":"chat.contact","content":content,
+                        "uidFrom":"87","dName":names[0],"ts":now - (3 - row as i64) * 60_000
+                    })) {
+                        message.time = format!("15:{:02}", 48 + row);
+                        thread.messages.push(message);
+                    }
+                }
+            }
             "chat" => {}
             "toast" => app.show_toast("Đã lưu cài đặt."),
             "attachment" => {

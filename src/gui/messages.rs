@@ -1,5 +1,7 @@
 use super::*;
 
+mod contact;
+
 // Chat Bubble & Sticker Widget Rendering
 
 pub(super) fn strip_recall_prefix(s: &str) -> &str {
@@ -2587,6 +2589,11 @@ pub(super) fn render_message_body(
         ui.add_space(4.0);
     }
 
+    if contact::visible(msg) {
+        contact::show(ui, msg, pal, max_text_width);
+        return None;
+    }
+
     let sender_label = if msg.is_outgoing {
         "Bạn".to_string()
     } else if !msg.sender.is_empty() && msg.sender != "0" {
@@ -2943,32 +2950,6 @@ pub(super) fn render_message_body(
                         .strong(),
                 );
                 let detail = card_text.strip_prefix("[Vị trí]").unwrap_or(card_text).trim();
-                if !detail.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(detail).size(12.2).color(meta_col)).wrap());
-                }
-            });
-        return None;
-    }
-    if msg.kind == crate::message_model::MessageKind::Contact
-        || card_text.starts_with("[Danh thiếp]")
-    {
-        egui::Frame::none()
-            .fill(pal.bg_elevated)
-            .stroke(Stroke::new(1.0_f32, pal.border))
-            .rounding(Rounding::same(8.0))
-            .inner_margin(Margin::symmetric(10.0, 7.0))
-            .show(ui, |ui| {
-                ui.set_max_width(max_text_width);
-                ui.label(
-                    RichText::new(format!("{} Danh thiếp Zalo", lucide::USER))
-                        .size(13.0)
-                        .color(text_col)
-                        .strong(),
-                );
-                let detail = card_text
-                    .strip_prefix("[Danh thiếp]")
-                    .unwrap_or(card_text)
-                    .trim();
                 if !detail.is_empty() {
                     ui.add(egui::Label::new(RichText::new(detail).size(12.2).color(meta_col)).wrap());
                 }
@@ -5576,7 +5557,9 @@ pub(super) fn render_chat_bubble(
         && !is_oa_card
         && !is_location_card
         && extract_message_link_view(msg).is_some();
-    let has_interactive_card = is_call_card
+    let is_contact_card = contact::visible(msg);
+    let has_interactive_card = is_contact_card
+        || is_call_card
         || is_oa_card
         || is_location_card
         || has_link_card
@@ -5651,7 +5634,9 @@ pub(super) fn render_chat_bubble(
     } else {
         0.0_f32
     };
-    let content_width = (if has_sticker {
+    let content_width = (if is_contact_card {
+        max_text_width.min(282.0)
+    } else if has_sticker {
         116.0_f32
     } else if is_call_card {
         max_text_width.min(256.0)

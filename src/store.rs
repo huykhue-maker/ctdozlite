@@ -2789,6 +2789,10 @@ impl MessageStore {
         }
         let saved_msgs = self.messages_for(&t.id, limit_per_thread)?;
         let raw_rows = saved_msgs.len();
+        let mut unkeyed: Vec<_> = t.messages.iter().enumerate()
+            .filter(|(_, m)| m.storage_message_id().is_empty() && m.backup_media_ref.is_none())
+            .map(|(i, _)| i)
+            .collect();
         for sm in saved_msgs {
                 let time = if sm.ts > 0 {
                     crate::clock::message_time(sm.ts)
@@ -2845,15 +2849,7 @@ impl MessageStore {
                             ts: sm.ts,
                             ..Default::default()
                         };
-                        if let Some(existing) = t.messages.iter_mut().find(|existing| {
-                            (!cm.id.is_empty() && existing.storage_message_id() == cm.id)
-                                || (existing.text == cm.text
-                                    && existing.is_outgoing == cm.is_outgoing
-                                    && (existing.ts == cm.ts
-                                        || (existing.ts != 0
-                                            && cm.ts != 0
-                                            && (existing.ts - cm.ts).abs() < 5000)))
-                        }) {
+                        if let Some(existing) = matching_cached_message(&mut t.messages, &cm, &mut unkeyed) {
                             existing.text = cm.text.clone();
                             existing.translation = None;
                             existing.link_url = None;
@@ -3001,7 +2997,17 @@ impl MessageStore {
                 });
                 let mut final_text = sm.text;
                 let is_tombstone = crate::chat::is_location_tombstone_text(&final_text);
-                if !is_tombstone && location.is_none() {
+                let is_contact = matches!(sm.msg_type.as_str(), "chat.contact" | "contact");
+                if is_contact {
+                    sticker_id = None;
+                    sticker_cate_id = None;
+                    sticker_type = None;
+                    link_url = None;
+                    link_src = None;
+                    oa_card = None;
+                    location = None;
+                }
+                if !is_tombstone && !is_contact && location.is_none() {
                     location =
                         crate::location::extract_location_from_text(&final_text).or_else(|| {
                             link_url
@@ -3040,7 +3046,7 @@ impl MessageStore {
                         link_title = None;
                         link_desc = None;
                     }
-                } else if is_video_url || link_src.as_deref() == Some("Video Zalo") {
+                } else if !is_contact && (is_video_url || link_src.as_deref() == Some("Video Zalo")) {
                     link_src = Some("Video Zalo".to_string());
                     link_title = Some("Video".to_string());
                     final_kind = crate::message_model::MessageKind::Video;
@@ -3116,26 +3122,13 @@ impl MessageStore {
                 )? {
                     cm.backup_media_ref = Some(format!("backup-media:{}", cm.id));
                 }
-                if let Some(existing) = t.messages.iter_mut().find(|existing| {
-                    // Preserve the legacy cache heuristic without conflating restored IDs.
-                    let can_match_by_content = existing.id.is_empty()
-                        || cm.id.is_empty()
-                        || (!existing.is_restored()
-                            && !cm.is_restored()
-                            && existing.backup_media_ref.is_none()
-                            && cm.backup_media_ref.is_none());
-                    (!cm.id.is_empty() && existing.storage_message_id() == cm.id)
-                        || (can_match_by_content
-                            && existing.text == cm.text
-                            && existing.is_outgoing == cm.is_outgoing
-                            && (existing.ts == cm.ts
-                                || (existing.ts != 0
-                                    && cm.ts != 0
-                                    && (existing.ts - cm.ts).abs() < 5000)))
-                }) {
+                if let Some(existing) = matching_cached_message(&mut t.messages, &cm, &mut unkeyed) {
                     if existing.link_title.as_deref() == Some("sendBubbleMessage") {
                         existing.link_title = None;
                         existing.link_desc = None;
+                    }
+                    if existing.storage_message_id() == cm.id && !cm.id.is_empty() {
+                        existing.merge_contact(&cm);
                     }
                     let stale_sync_v2_cache = !cm.text.is_empty()
                         && (existing.text.trim().is_empty()
@@ -3265,6 +3258,33 @@ impl MessageStore {
     }
 }
 
+// Only an unkeyed legacy row can fall back to content. Equal labels and nearby
+// timestamps are common for albums, polls and repeated replies.
+fn matching_cached_message<'a>(
+    messages: &'a mut [ChatMessage],
+    incoming: &ChatMessage,
+    unkeyed: &mut Vec<usize>,
+) -> Option<&'a mut ChatMessage> {
+    if !incoming.id.is_empty() {
+        if let Some(index) = messages.iter().position(|m| m.storage_message_id() == incoming.id) {
+            return messages.get_mut(index);
+        }
+    }
+    let mut candidates = unkeyed.iter().enumerate().filter(|(_, index)| {
+        let m = &messages[**index];
+        m.is_outgoing == incoming.is_outgoing
+            && (m.sender.is_empty() || m.sender == incoming.sender)
+            && m.text == incoming.text
+            && m.ts == incoming.ts
+    });
+    let (slot, _) = candidates.next()?;
+    if candidates.next().is_some() {
+        return None;
+    }
+    // Consume at most one match per page. Never grant a wire or attachment id by text.
+    messages.get_mut(unkeyed.swap_remove(slot))
+}
+
 impl From<&ChatMessage> for StoredMessage {
     fn from(m: &ChatMessage) -> Self {
         let mut meta = serde_json::Map::new();
@@ -3294,29 +3314,25 @@ impl From<&ChatMessage> for StoredMessage {
             }
             "chat.location".to_string()
         } else {
+            use crate::message_model::MessageKind;
             match m.kind {
-                crate::message_model::MessageKind::Action => "chat.list.action".to_string(),
-                crate::message_model::MessageKind::WebContent => "chat.webcontent".to_string(),
-                kind if m.is_restored() => {
-                    use crate::message_model::MessageKind;
-                    match kind {
-                        MessageKind::Photo => "chat.photo",
-                        MessageKind::Video => "chat.video",
-                        MessageKind::Voice => "chat.voice",
-                        MessageKind::Sticker => "chat.sticker",
-                        MessageKind::File => "chat.file",
-                        MessageKind::Link => "chat.recommended",
-                        MessageKind::Location => "chat.location",
-                        MessageKind::Contact => "chat.contact",
-                        MessageKind::Gif => "chat.gif",
-                        MessageKind::Recall => "chat.undo",
-                        MessageKind::System => "chat.system",
-                        MessageKind::Delete => "chat.delete",
-                        _ => "chat.text",
-                    }.to_string()
-                }
-                _ => "chat.text".to_string(),
+                MessageKind::Action => "chat.list.action",
+                MessageKind::WebContent => "chat.webcontent",
+                MessageKind::Photo => "chat.photo",
+                MessageKind::Video => "chat.video",
+                MessageKind::Voice => "chat.voice",
+                MessageKind::Sticker => "chat.sticker",
+                MessageKind::File => "chat.file",
+                MessageKind::Link => "chat.recommended",
+                MessageKind::Location => "chat.location",
+                MessageKind::Contact => "chat.contact",
+                MessageKind::Gif => "chat.gif",
+                MessageKind::System => "chat.system",
+                MessageKind::Recall if m.is_restored() => "chat.undo",
+                MessageKind::Delete if m.is_restored() => "chat.delete",
+                _ => "chat.text",
             }
+            .to_string()
         };
         if let Some(ref rid) = m.reply_to_id {
             meta.insert("reply_to_id".into(), serde_json::json!(rid));
