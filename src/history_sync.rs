@@ -482,6 +482,7 @@ where
 pub(crate) struct PhoneSyncReport {
     pub(crate) added: usize,
     pub(crate) active_threads: usize,
+    pub(crate) persisted_threads: usize,
     pub(crate) phone_result: Option<Result<usize, String>>,
     pub(crate) warnings: Vec<String>,
 }
@@ -1095,11 +1096,11 @@ where
     let mut snapshot = threads.clone();
     let db_path_clone = db_path.clone();
     let uin_for_cache = uin_str.clone();
-    let (db_added, hydrated_threads) = tokio::task::spawn_blocking(move || -> Result<(usize, Vec<Thread>)> {
+    let (db_added, hydrated_threads, persisted_threads) = tokio::task::spawn_blocking(move || -> Result<_> {
         let mut st = MessageStore::open(&db_path_clone)?;
         let n = persist_sync_snapshot(&mut st, &mut snapshot)?;
         chat::save_threads_cache_for(&uin_for_cache, &snapshot);
-        Ok((n, snapshot))
+        Ok((n, snapshot, st.persisted_conversation_count()?))
     })
     .await??;
     *threads = hydrated_threads;
@@ -1117,19 +1118,20 @@ where
     let active_threads = threads.iter().filter(|t| !t.messages.is_empty()).count();
     let final_msg = if !warnings.is_empty() {
         format!(
-            "⚠️ Đồng bộ chưa đầy đủ: +{added} tin nhắn ({active_threads} hội thoại), {} lỗi tải dữ liệu (vd. {})",
+            "⚠️ Đồng bộ chưa đầy đủ: +{added} tin nhắn (đã lưu {persisted_threads} hội thoại có tin, đã nạp {active_threads}), {} lỗi tải dữ liệu (vd. {})",
             warnings.len(),
             warnings[0]
         )
     } else if let Some(Err(error)) = &phone_result {
         format!("Đồng bộ chưa đầy đủ. {error}")
     } else {
-        format!("Đã cập nhật {added} tin nhắn. Có {active_threads} hội thoại có tin nhắn.")
+        format!("Đã cập nhật {added} tin nhắn. Đã lưu {persisted_threads} hội thoại có tin, đã nạp {active_threads}.")
     };
     on_progress(1.0, final_msg);
     Ok(PhoneSyncReport {
         added,
         active_threads,
+        persisted_threads,
         phone_result,
         warnings,
     })
@@ -1922,8 +1924,8 @@ pub(crate) static BACKUP_REGISTRY: std::sync::LazyLock<BackupRegistry> =
     std::sync::LazyLock::new(BackupRegistry::default);
 
 static NOISED_TO_THREAD_ID: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<String, (String, bool)>>,
-> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    std::sync::Mutex<PartitionMap>,
+> = std::sync::LazyLock::new(Default::default);
 
 /// Xóa toàn bộ state/key đồng bộ điện thoại trong bộ nhớ khi chuyển/đăng xuất tài khoản.
 pub fn reset_for_account_switch() {
@@ -1957,43 +1959,48 @@ pub fn sync_v2_batch_lock() -> &'static tokio::sync::Mutex<()> {
     &SYNC_V2_BATCH_LOCK
 }
 
-/// Ghi nhận ánh xạ `noised_id` <-> `real_thread_id` trả về từ `/api/znoise`.
+type PartitionMap = std::collections::HashMap<String, Option<(String, bool)>>;
+
+/// Replace the lookup snapshot. A bare ID shared by two namespaces is ambiguous.
 pub fn record_sync_v2_partition_map(entries: &[(String, String, bool)]) {
-    if let Ok(mut map) = NOISED_TO_THREAD_ID.lock() {
-        for (noised_id, real_id, is_group) in entries {
-            let nid = noised_id.trim();
-            let rid = real_id.trim();
-            if nid.is_empty() || rid.is_empty() {
-                continue;
-            }
-            let prefix = if *is_group { "group/" } else { "oneone/" };
-            map.insert(nid.to_string(), (rid.to_string(), *is_group));
-            map.insert(format!("{prefix}{nid}"), (rid.to_string(), *is_group));
+    let mut next = PartitionMap::new();
+    for (noised, real, group) in entries {
+        let (id, target) = (noised.trim(), real.trim());
+        if id.is_empty() || target.is_empty() {
+            continue;
         }
+        let prefix = if *group { "group/" } else { "oneone/" };
+        for key in [id.to_owned(), format!("{prefix}{id}")] {
+            let value = (target.to_owned(), *group);
+            let slot = next.entry(key).or_insert_with(|| Some(value.clone()));
+            if slot.as_ref() != Some(&value) {
+                *slot = None;
+            }
+        }
+    }
+    if let Ok(mut map) = NOISED_TO_THREAD_ID.lock() {
+        *map = next;
     }
 }
 
-/// Ánh xạ `part.id` (`oneone/<noised_id>`, `group/<noised_id>`, hoặc `<noised_id>`)
-/// về `(real_thread_id, is_group_hint)`.
-pub fn map_sync_v2_partition_id(raw_part_id: &str) -> (String, Option<bool>) {
-    let trimmed = raw_part_id.trim();
-    let is_group_hint = if trimmed.starts_with("group/") {
-        Some(true)
-    } else if trimmed.starts_with("oneone/") {
-        Some(false)
+/// Never substitute a bare group mapping for an explicit direct partition or vice versa.
+/// An empty target signals a conflict that must not reach persistence.
+pub fn map_sync_v2_partition_id(raw: &str) -> (String, Option<bool>) {
+    let id = raw.trim();
+    let (bare, hint) = if let Some(value) = id.strip_prefix("group/") {
+        (value, Some(true))
+    } else if let Some(value) = id.strip_prefix("oneone/") {
+        (value, Some(false))
     } else {
-        None
+        (id, None)
     };
-    let bare = trimmed
-        .strip_prefix("group/")
-        .or_else(|| trimmed.strip_prefix("oneone/"))
-        .unwrap_or(trimmed);
-    if let Ok(map) = NOISED_TO_THREAD_ID.lock() {
-        if let Some((real_id, is_grp)) = map.get(trimmed).or_else(|| map.get(bare)) {
-            return (real_id.clone(), Some(*is_grp));
-        }
+    let Ok(map) = NOISED_TO_THREAD_ID.lock() else {return (String::new(), None)};
+    match map.get(id) {
+        Some(Some((real, group))) => (real.clone(), Some(*group)),
+        Some(None) => (String::new(), None),
+        None if hint.is_some() && map.contains_key(bare) => (String::new(), None),
+        None => (bare.to_owned(), hint),
     }
-    (bare.to_string(), is_group_hint)
 }
 
 /// Kiểm tra + đánh dấu `(sync_id, batch_type, url)` đã xử lý chưa (tránh xử lý
@@ -2770,7 +2777,12 @@ fn decode_sync_v2_proto_message(
     my_name: &str,
     peer_thread_name: &str,
 ) -> crate::store::StoredMessage {
-    let (mapped_sender, _) = map_sync_v2_partition_id(&m.sender_id);
+    let (mapped_sender, group) = map_sync_v2_partition_id(&m.sender_id);
+    let mapped_sender = if group == Some(true) || mapped_sender.is_empty() {
+        m.sender_id.clone()
+    } else {
+        mapped_sender
+    };
     let is_outgoing = (!uin.is_empty()) && (mapped_sender == uin || m.sender_id == uin);
     let sender_name = if is_outgoing {
         my_name.to_string()
@@ -3342,16 +3354,14 @@ async fn import_sync_v2_message_phases(
         let mut imported = 0;
         const MESSAGES_PER_TRANSACTION: usize = 256;
         for part in partitions {
-            let (mut thread_id, is_group_hint) = map_sync_v2_partition_id(&part.id);
-            let thread_known = cached_threads.iter().any(|t| t.id == thread_id);
-            if !thread_known && is_group_hint != Some(true) {
-                if let Some(peer_uid) = part.messages.iter().find_map(|m| {
-                    let sid = m.sender_id.trim();
-                    (!sid.is_empty() && sid != uin && sid.bytes().all(|b| b.is_ascii_digit()))
-                        .then(|| sid.to_string())
-                }) {
-                    thread_id = peer_uid;
-                }
+            let (thread_id, is_group_hint) = map_sync_v2_partition_id(&part.id);
+            let existing = cached_threads.iter().find(|t| t.id == thread_id);
+            if thread_id.is_empty() || thread_id == "0"
+                || existing.is_some_and(|t| is_group_hint.is_some_and(|kind| t.is_group != kind))
+                || (existing.is_none() && is_group_hint.is_none())
+            {
+                record(Event::SyncMappingConflict);
+                anyhow::bail!("Không xác định được hội thoại của phân vùng đồng bộ.");
             }
             if !thread_id.is_empty() && !cached_threads.iter().any(|t| t.id == thread_id) {
                 let short: String = thread_id.chars().take(8).collect();

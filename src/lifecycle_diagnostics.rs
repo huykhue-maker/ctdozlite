@@ -71,6 +71,7 @@ pub enum Event {
     SyncRequestStopped,
     SyncCorrelationMissing,
     SyncHistoricalControlsSkipped,
+    SyncMappingConflict,
     SyncPhoneImported,
     WindowMinimized,
     WindowRestored,

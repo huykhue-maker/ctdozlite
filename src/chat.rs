@@ -12525,9 +12525,7 @@ pub async fn resolve_thread_partitions(s: &Session, threads: &[Thread]) -> Vec<S
         }
     }
 
-    if !noised_to_real.is_empty() {
-        crate::history_sync::record_sync_v2_partition_map(&noised_to_real);
-    }
+    crate::history_sync::record_sync_v2_partition_map(&noised_to_real);
     partitions
 }
 

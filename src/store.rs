@@ -1789,6 +1789,13 @@ impl MessageStore {
     ) -> Result<usize> {
         anyhow::ensure!(!thread.id.is_empty() && thread.id != "0", "Thiếu mã hội thoại.");
         self.write_transaction(parent, |store| {
+            let conflict: bool = store.conn.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM threads WHERE thread_id = ?1 AND is_group != ?2)"
+            )?.query_row(params![thread.id, thread.is_group], |r| r.get(0))?;
+            if conflict {
+                crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::SyncMappingConflict);
+                anyhow::bail!("Loại hội thoại không khớp với lịch sử đã lưu.");
+            }
             let mut inserted = 0;
             let mut newest: Option<i64> = None;
             for message in messages {
@@ -1980,6 +1987,8 @@ impl MessageStore {
              VALUES (?1, ?2, ?3, ?4, CASE WHEN ?5 < 0 THEN 0 ELSE ?5 END, CASE WHEN ?6 < 0 THEN 0 ELSE ?6 END, ?7, ?8)
              ON CONFLICT(thread_id) DO UPDATE SET
                  name = CASE
+                     WHEN threads.last_ts > excluded.last_ts AND ?9 = 0
+                          AND TRIM(COALESCE(threads.name, '')) != '' THEN threads.name
                      WHEN excluded.contact_name != 0
                           AND excluded.name IS NOT NULL AND TRIM(excluded.name) != ''
                      THEN excluded.name
@@ -2008,12 +2017,15 @@ impl MessageStore {
                      ELSE COALESCE(NULLIF(threads.name, ''), excluded.name)
                  END,
                  contact_name = CASE
+                     WHEN threads.last_ts > excluded.last_ts AND ?9 = 0 THEN threads.contact_name
                      WHEN excluded.contact_name != 0
                           AND excluded.name IS NOT NULL AND TRIM(excluded.name) != ''
                      THEN 1
                      ELSE threads.contact_name
                  END,
-                 is_group = excluded.is_group,
+                 is_group = CASE
+                     WHEN threads.last_ts > excluded.last_ts OR (?9 = 0 AND threads.last_ts > 0)
+                     THEN threads.is_group ELSE excluded.is_group END,
                  last_ts = MAX(COALESCE(last_ts, 0), excluded.last_ts),
                  vanish_duration_sec = CASE
                      WHEN ?5 < 0 THEN threads.vanish_duration_sec
@@ -2037,6 +2049,7 @@ impl MessageStore {
                 vanish_start,
                 t.last_read_msg_id,
                 if contact_name { 1i64 } else { 0i64 },
+                vanish_from_user,
             ],
         )?;
         if vanish_from_user {
@@ -2145,6 +2158,18 @@ impl MessageStore {
             list.push(r?);
         }
         Ok(list)
+    }
+
+    /// Count conversations with persisted messages independently of GUI hydration.
+    ///
+    /// # Errors
+    /// Propagates SQLite failures instead of reporting an empty history.
+    pub fn persisted_conversation_count(&self) -> Result<usize> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(DISTINCT thread_id) FROM messages WHERE thread_id NOT IN ('', '0')",
+            [], |row| row.get(0),
+        )?;
+        Ok(usize::try_from(count)?)
     }
 
     /// Đếm toàn bộ tin đã lưu của 1 thread (không cap) — dùng cho thống kê nhóm.

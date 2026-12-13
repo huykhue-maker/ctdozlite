@@ -1120,7 +1120,7 @@ pub enum GuiEvent {
         requested: bool,
         threads: Vec<Thread>,
         added: usize,
-        active_threads: usize,
+        persisted_threads: Option<usize>,
         cancelled: bool,
         error: Option<String>,
         /// Only a requested phone transfer has a result, independent of cloud activity.
@@ -1300,6 +1300,11 @@ pub fn phone_sync_completion_message(
         .map(|first| format!(" · {} lỗi tải dữ liệu (vd. {first})", warnings.len()))
         .unwrap_or_default();
     format!("{summary} Tổng cộng {added} tin mới. Đang hiển thị tin trong {active_threads} hội thoại.{warning_note}")
+}
+
+/// Separate SQLite coverage from the subset of conversations resident in the GUI.
+pub fn persisted_summary(count: usize) -> String {
+    format!(" SQLite đã lưu tin trong {count} hội thoại.")
 }
 
 #[derive(Debug, Clone)]
@@ -7230,7 +7235,7 @@ impl ZaloGuiApp {
                     requested,
                     threads,
                     added,
-                    active_threads,
+                    persisted_threads,
                     cancelled,
                     error,
                     phone_result,
@@ -7290,14 +7295,18 @@ impl ZaloGuiApp {
                         continue;
                     }
                     self.phone_sync_progress = 0.0;
-                    let msg = phone_sync_completion_message(
+                    let loaded = self.threads.iter().filter(|t| !t.messages.is_empty()).count();
+                    let mut msg = phone_sync_completion_message(
                         added,
-                        active_threads,
+                        loaded,
                         cancelled,
                         error.as_deref(),
                         phone_result.as_ref(),
                         &warnings,
                     );
+                    if let Some(count) = persisted_threads {
+                        msg.push_str(&persisted_summary(count));
+                    }
                     self.phone_sync_status = msg.clone();
                     self.status_msg = msg.clone();
                     self.show_toast(msg);

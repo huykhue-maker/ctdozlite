@@ -7548,7 +7548,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 if !active || stopped {
                                     if send_phone_prompt {
                                         let _ = gui_tx_clone.send(GuiEvent::PhoneSyncFinished {
-                                            epoch, requested: true, threads: Vec::new(), added: 0, active_threads: 0,
+                                            epoch, requested: true, threads: Vec::new(), added: 0, persisted_threads: None,
                                             cancelled: stopped,
                                             error: (!active).then(|| "Phiên đăng nhập đã thay đổi.".into()),
                                             phone_result: None, warnings: Vec::new(),
@@ -7596,7 +7596,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 requested: send_phone_prompt,
                                                 threads,
                                                 added: report.added,
-                                                active_threads: report.active_threads,
+                                                persisted_threads: Some(report.persisted_threads),
                                                 cancelled,
                                                 error: None,
                                                 phone_result: report.phone_result,
@@ -7609,7 +7609,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 requested: send_phone_prompt,
                                                 threads,
                                                 added: 0,
-                                                active_threads: 0,
+                                                persisted_threads: None,
                                                 cancelled,
                                                 error: Some("Không thể cập nhật lịch sử. Hãy kiểm tra phiên đăng nhập và dung lượng ổ đĩa.".into()),
                                                 phone_result: None,
