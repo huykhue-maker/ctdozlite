@@ -116,6 +116,7 @@ pub(super) async fn handle_mobile_sync_controls(
                         let _ = wtx.send(WorkerCmd::SyncPhoneMessages {
                             threads: known,
                             send_phone_prompt: false,
+                            epoch: crate::account_manager::account_epoch(),
                         });
                     }
                 }
@@ -156,14 +157,15 @@ pub(super) async fn handle_mobile_sync_controls(
             }
             crate::chat::MobileSyncControlEvent::BackupReady {
                 url,
-                file_name,
                 encrypted_key,
                 ..
             } => {
                 if !crate::history_sync::mark_backup_url_seen(&url) {
                     continue;
                 }
-                let status_dl = format!("📥 Đang tải và giải mã gói đồng bộ tin nhắn ({file_name})…");
+                use crate::lifecycle_diagnostics::{record, Event};
+                record(Event::SyncV1PackageReceived);
+                let status_dl = "📥 Đang tải và giải mã gói đồng bộ tin nhắn…".to_owned();
                 crate::history_sync::set_last_mobile_sync_status(Some(status_dl.clone()));
                 let _ = gui_tx.send(GuiEvent::StatusUpdate(status_dl));
                 ctx.request_repaint();
@@ -180,7 +182,11 @@ pub(super) async fn handle_mobile_sync_controls(
                         }
                     }
                     Err(e) => {
-                        let err_note = format!("⚠️ Không thể giải mã gói đồng bộ ({file_name}): {e}");
+                        record(Event::SyncV1PackageFailed);
+                        let err_note = match e.downcast_ref::<crate::history_sync::MobileBackupReadError>() {
+                            Some(stage) => format!("⚠️ Lỗi đọc gói đồng bộ. {stage}"),
+                            None => "⚠️ Không thể tải, giải mã hoặc nhập gói đồng bộ V1.".to_owned(),
+                        };
                         crate::history_sync::set_last_mobile_sync_status(Some(err_note.clone()));
                         if session_matches_active(&s) {
                             let _ = gui_tx.send(GuiEvent::StatusUpdate(err_note));
@@ -331,7 +337,13 @@ pub(super) async fn handle_mobile_sync_controls(
                     continue;
                 }
                 if let MobileSyncV1Status::Failed(code) = status {
-                    let note = format!("⚠️ Lỗi đồng bộ V1 từ điện thoại (mã {code})");
+                    use crate::lifecycle_diagnostics::{record, Event};
+                    record(if code == -1 {
+                        Event::SyncV1ErrorMinusOne
+                    } else {
+                        Event::SyncV1TransferFailed
+                    });
+                    let note = format!("Lỗi chuyển dữ liệu V1 (mã {code}).");
                     crate::history_sync::set_last_mobile_sync_status(Some(note.clone()));
                     let _ = gui_tx.send(GuiEvent::StatusUpdate(note));
                     ctx.request_repaint();
@@ -716,6 +728,7 @@ pub enum WorkerCmd {
     SyncPhoneMessages {
         threads: Vec<Thread>,
         send_phone_prompt: bool,
+        epoch: u64,
     },
     SetProxy {
         proxy_url: String,
@@ -2992,6 +3005,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                 ));
                 // Each permit covers the BLOB, decode, and result until the GUI consumes it.
                 let backup_image_sem = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
+                let sync_queue = crate::history_sync::SyncQueue::default();
                 while let Some(cmd) = cmd_rx.recv().await {
                     match cmd {
                         WorkerCmd::PickDesktopBackup { operation } => {
@@ -3913,6 +3927,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                                     WorkerCmd::SyncPhoneMessages {
                                                                         threads: sync_snapshot,
                                                                         send_phone_prompt: false,
+                                                                        epoch: crate::account_manager::account_epoch(),
                                                                     },
                                                                 );
                                                             }
@@ -7277,6 +7292,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                             WorkerCmd::SyncPhoneMessages {
                                                                 threads: sync_snapshot,
                                                                 send_phone_prompt: false,
+                                                                epoch: crate::account_manager::account_epoch(),
                                                             },
                                                         );
                                                     }
@@ -7496,73 +7512,113 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         WorkerCmd::SyncPhoneMessages {
                             mut threads,
                             send_phone_prompt,
+                            epoch,
                         } => {
+                            use crate::history_sync::{SyncReservation, PHONE_SYNC_CANCEL, PHONE_SYNC_RUNNING};
+                            use crate::lifecycle_diagnostics::{record, Event, Operation, Span};
                             use std::sync::atomic::Ordering;
-                            if crate::history_sync::PHONE_SYNC_RUNNING.swap(true, Ordering::SeqCst)
-                            {
-                                let _ = gui_tx.send(GuiEvent::StatusUpdate(
-                                    "⚠️ Tiến trình đồng bộ tin nhắn đang chạy ngầm, vui lòng chờ trong giây lát…".into(),
-                                ));
-                                egui_ctx.request_repaint();
+                            if epoch != crate::account_manager::account_epoch() {
                                 continue;
                             }
-                            crate::history_sync::PHONE_SYNC_CANCEL.store(false, Ordering::Relaxed);
+                            let Some(reservation) = sync_queue.reserve(send_phone_prompt) else {
+                                continue;
+                            };
                             let session_clone = session.clone();
                             let poll_clone = poll_state.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
+                                let _permit = match reservation {
+                                    SyncReservation::Ready(permit) => permit,
+                                    SyncReservation::Waiting(queue) => {
+                                        record(Event::SyncQueued);
+                                        if gui_tx_clone.send(GuiEvent::PhoneSyncProgress {
+                                            epoch,
+                                            progress: 0.05,
+                                            status: "Đã nhận yêu cầu. Đồng bộ điện thoại sẽ bắt đầu khi cập nhật nền kết thúc.".into(),
+                                        }).is_err() {
+                                            return;
+                                        }
+                                        let Ok(permit) = queue.acquire_owned().await else {
+                                            return;
+                                        };
+                                        permit
+                                    }
+                                };
                                 let s = session_clone.lock().await.clone();
+                                if epoch != crate::account_manager::account_epoch() {
+                                    return;
+                                }
+                                let active = session_matches_active(&s);
+                                let stopped = send_phone_prompt && PHONE_SYNC_CANCEL.load(Ordering::Acquire);
+                                if !active || stopped {
+                                    if send_phone_prompt {
+                                        let _ = gui_tx_clone.send(GuiEvent::PhoneSyncFinished {
+                                            epoch, requested: true, threads: Vec::new(), added: 0, active_threads: 0,
+                                            cancelled: stopped,
+                                            error: (!active).then(|| "Phiên đăng nhập đã thay đổi.".into()),
+                                            phone_result: None, warnings: Vec::new(),
+                                        });
+                                    }
+                                    return;
+                                }
+                                PHONE_SYNC_RUNNING.store(send_phone_prompt, Ordering::Release);
                                 let gui_tx_prog = gui_tx_clone.clone();
-                                let ctx_prog = ctx_clone.clone();
-                                let span = crate::lifecycle_diagnostics::Span::begin(
-                                    crate::lifecycle_diagnostics::Operation::PhoneSync, None);
+                                let operation = if send_phone_prompt { Operation::PhoneSync } else { Operation::ServerRefresh };
+                                let span = Span::begin(operation, None);
                                 let res = crate::history_sync::sync_phone_messages_with_report(
                                     &s,
                                     &poll_clone,
                                     &mut threads,
                                     send_phone_prompt,
                                     move |progress, status| {
+                                        if !send_phone_prompt {
+                                            return;
+                                        }
                                         let _ = gui_tx_prog.send(GuiEvent::PhoneSyncProgress {
+                                            epoch,
                                             progress,
                                             status,
                                         });
-                                        ctx_prog.request_repaint();
                                     },
                                 )
                                 .await;
-                                span.finish(res.is_ok(), res.as_ref().ok().map(|report| report.added as u64));
-                                let cancelled = crate::history_sync::PHONE_SYNC_CANCEL
-                                    .load(Ordering::Relaxed);
-                                // Read while PHONE_SYNC_RUNNING is still set: a new run clears
-                                // this global as soon as it starts.
-                                let phone_error = crate::history_sync::last_phone_sync_error();
+                                let cancelled = send_phone_prompt && PHONE_SYNC_CANCEL.load(Ordering::Acquire);
+                                let complete = !cancelled && res.as_ref().is_ok_and(|report| {
+                                    report.warnings.is_empty()
+                                        && (!send_phone_prompt || matches!(report.phone_result, Some(Ok(_))))
+                                });
+                                span.finish(complete, res.as_ref().ok().map(|report| report.added as u64));
                                 #[cfg(feature = "history-sync-v2")]
                                 if crate::history_sync::sync_v2_inflight_count() == 0 {
                                     // Release compiled code before a new request can reuse the slot.
                                     let _ = tokio::task::spawn_blocking(crate::zproto_host::release_compiled_cache).await;
                                 }
-                                if session_matches_active(&s) {
+                                if epoch == crate::account_manager::account_epoch() && session_matches_active(&s) {
                                     match res {
                                         Ok(report) => {
                                             let _ = gui_tx_clone.send(GuiEvent::PhoneSyncFinished {
+                                                epoch,
+                                                requested: send_phone_prompt,
                                                 threads,
                                                 added: report.added,
                                                 active_threads: report.active_threads,
                                                 cancelled,
                                                 error: None,
-                                                phone_error,
+                                                phone_result: report.phone_result,
                                                 warnings: report.warnings,
                                             });
                                         }
-                                        Err(e) => {
+                                        Err(_) => {
                                             let _ = gui_tx_clone.send(GuiEvent::PhoneSyncFinished {
+                                                epoch,
+                                                requested: send_phone_prompt,
                                                 threads,
                                                 added: 0,
                                                 active_threads: 0,
                                                 cancelled,
-                                                error: Some(e.to_string()),
-                                                phone_error,
+                                                error: Some("Không thể cập nhật lịch sử. Hãy kiểm tra phiên đăng nhập và dung lượng ổ đĩa.".into()),
+                                                phone_result: None,
                                                 warnings: Vec::new(),
                                             });
                                         }

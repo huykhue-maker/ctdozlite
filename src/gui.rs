@@ -1111,17 +1111,20 @@ pub enum GuiEvent {
         error: Option<String>,
     },
     PhoneSyncProgress {
+        epoch: u64,
         progress: f32,
         status: String,
     },
     PhoneSyncFinished {
+        epoch: u64,
+        requested: bool,
         threads: Vec<Thread>,
         added: usize,
         active_threads: usize,
         cancelled: bool,
         error: Option<String>,
-        /// Why the phone (Sync V2) step could not start, captured by the worker for this run.
-        phone_error: Option<String>,
+        /// Only a requested phone transfer has a result, independent of cloud activity.
+        phone_result: Option<Result<usize, String>>,
         warnings: Vec<String>,
     },
     /// Result of pinning/unpinning a single chat message through the group-board API.
@@ -1273,35 +1276,30 @@ pub enum GuiEvent {
     ForgotLockSignedOut,
 }
 
-/// Summary shown when phone sync ends. `phone_error` explains why the phone step
-/// could not start (e.g. Zalo PC missing) while the Cloud/group phases still ran.
-fn phone_sync_completion_message(
+/// Describe this run without attributing all new messages to the same source.
+pub fn phone_sync_completion_message(
     added: usize,
     active_threads: usize,
     cancelled: bool,
     error: Option<&str>,
-    phone_error: Option<&str>,
+    phone_result: Option<&Result<usize, String>>,
     warnings: &[String],
 ) -> String {
     if let Some(err) = error {
         return format!("⚠️ Đồng bộ thất bại: {err}");
     }
-    let prefix = if cancelled {
-        "Đã dừng"
-    } else if !warnings.is_empty() {
-        "Đồng bộ chưa đầy đủ"
-    } else {
-        "Đã hoàn tất"
-    };
-    let phone_note = match phone_error {
-        Some(err) => format!("Không đồng bộ được từ điện thoại: {err}"),
-        None => "Lịch sử điện thoại chưa được tải vào ứng dụng.".to_string(),
+    let summary = match phone_result {
+        _ if cancelled => "Đã dừng đồng bộ.".to_owned(),
+        Some(Err(err)) => format!("Đồng bộ chưa đầy đủ. {err}"),
+        Some(Ok(0)) => "Đã xử lý gói từ điện thoại. Không có tin mới được nhập.".to_owned(),
+        Some(Ok(count)) => format!("Đã nhập {count} tin mới từ điện thoại."),
+        None => "Chỉ có kết quả từ máy chủ. Chưa xác nhận nhập lịch sử cá nhân.".to_owned(),
     };
     let warning_note = warnings
         .first()
         .map(|first| format!(" · {} lỗi tải dữ liệu (vd. {first})", warnings.len()))
         .unwrap_or_default();
-    format!("{prefix} yêu cầu: {added} tin mới từ Cloud/Nhóm ({active_threads} hội thoại). {phone_note}{warning_note}")
+    format!("{summary} Tổng cộng {added} tin mới. Đang hiển thị tin trong {active_threads} hội thoại.{warning_note}")
 }
 
 #[derive(Debug, Clone)]
@@ -4096,6 +4094,28 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Submit once from either entry point, including during a background refresh.
+    fn request_phone_sync(&mut self) {
+        if self.phone_sync_progress > 0.0 {
+            return;
+        }
+        crate::history_sync::PHONE_SYNC_CANCEL.store(false, std::sync::atomic::Ordering::Release);
+        let sent = WORKER_TX.get().is_some_and(|tx| {
+            tx.send(WorkerCmd::SyncPhoneMessages {
+                threads: self.threads.clone(),
+                send_phone_prompt: true,
+                epoch: crate::account_manager::account_epoch(),
+            }).is_ok()
+        });
+        self.phone_sync_status = if sent {
+            self.phone_sync_progress = 0.05;
+            "Đang chuẩn bị yêu cầu đồng bộ từ điện thoại…".into()
+        } else {
+            "Không gửi được yêu cầu. Hãy mở lại Nhevio.".into()
+        };
+        self.show_toast(self.phone_sync_status.clone());
+    }
+
     /// Hand the worker's poll timer the thread ids/names it maps incoming messages onto.
     fn publish_known_threads(&self) {
         if let Ok(mut known) = KNOWN_THREADS.lock() {
@@ -4539,6 +4559,8 @@ impl ZaloGuiApp {
 
     /// Reset UI session state shared across normal logout and forgot-passcode sign-out.
     fn reset_session_ui_after_logout(&mut self) {
+        self.phone_sync_status.clear();
+        self.phone_sync_progress = 0.0;
         self.reset_backup_ui();
         set_backup_media_scope("");
         self.image_viewer = None;
@@ -5526,6 +5548,8 @@ impl ZaloGuiApp {
                     avatar,
                     threads,
                 } => {
+                    self.phone_sync_status.clear();
+                    self.phone_sync_progress = 0.0;
                     // Worker đã snapshot DB acc cũ trước khi switch — flush pending
                     // ở đây phòng trường hợp GUI còn draft treo chưa kịp lưu.
                     self.flush_group_note_pending();
@@ -7193,21 +7217,28 @@ impl ZaloGuiApp {
                         self.show_toast(format!("Không thể chuyển mục hội thoại: {err}"));
                     }
                 }
-                GuiEvent::PhoneSyncProgress { progress, status } => {
-                    self.phone_sync_progress = progress;
+                GuiEvent::PhoneSyncProgress { epoch, progress, status } => {
+                    if epoch != crate::account_manager::account_epoch() {
+                        continue;
+                    }
+                    self.phone_sync_progress = progress.max(0.05);
                     self.phone_sync_status = status.clone();
                     self.status_msg = status;
                 }
                 GuiEvent::PhoneSyncFinished {
+                    epoch,
+                    requested,
                     threads,
                     added,
                     active_threads,
                     cancelled,
                     error,
-                    phone_error,
+                    phone_result,
                     warnings,
                 } => {
-                    self.phone_sync_progress = 0.0;
+                    if epoch != crate::account_manager::account_epoch() {
+                        continue;
+                    }
                     if added > 0 || !threads.is_empty() {
                         self.history_reached_start.clear();
                         self.hydrated_threads.clear();
@@ -7251,12 +7282,20 @@ impl ZaloGuiApp {
                         self.settings.save();
                         self.persist_threads_async();
                     }
+                    self.thread_list_cache = None;
+                    if !requested {
+                        if let Some(reason) = error.or_else(|| warnings.into_iter().next()) {
+                            self.status_msg = format!("Cập nhật nền chưa đầy đủ. {reason}");
+                        }
+                        continue;
+                    }
+                    self.phone_sync_progress = 0.0;
                     let msg = phone_sync_completion_message(
                         added,
                         active_threads,
                         cancelled,
                         error.as_deref(),
-                        phone_error.as_deref(),
+                        phone_result.as_ref(),
                         &warnings,
                     );
                     self.phone_sync_status = msg.clone();

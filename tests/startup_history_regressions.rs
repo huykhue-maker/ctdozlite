@@ -1,6 +1,50 @@
 use zalo_rust::chat::{ChatMessage, Thread};
 use zalo_rust::store::{MessageStore, StoredMessage, StoredThread};
 
+#[test]
+fn roster_snapshot_has_no_chat_time_until_real_activity_arrives() {
+    let mut group = Thread {
+        is_group: true,
+        id: "group_123".into(),
+        time: "08:07".into(),
+        preview: "Nhóm · 6 thành viên".into(),
+        ..Default::default()
+    };
+    assert!(group.is_roster_only_group());
+    assert_eq!(group.sidebar_timestamp(1_780_000_100_000), "");
+    group.preview = "Tin nhắn thật".into();
+    assert!(!group.is_roster_only_group());
+    group.preview = "Nhóm · 6 thành viên".into();
+    group.presentation.last_message_id = "msg-1".into();
+    assert!(!group.is_roster_only_group());
+    group.presentation.last_message_id.clear();
+    group.messages.push(ChatMessage::default());
+    assert!(!group.is_roster_only_group());
+}
+
+#[test]
+fn inbox_orders_pins_then_cached_and_loaded_history_before_rosters() {
+    let mut cached = Thread {
+        is_group: true,
+        id: "group_42".into(),
+        ..Default::default()
+    };
+    cached.presentation.last_message_ts = 1_780_000_001;
+    assert!(!cached.is_roster_only_group());
+    let loaded = fixture_thread("direct", "msg-2");
+    let roster = Thread {
+        is_group: true,
+        id: "group_123".into(),
+        ..Default::default()
+    };
+    let mut rows = [roster, loaded, cached];
+    rows.sort_by_cached_key(|t| t.inbox_sort_key(&[]));
+    assert_eq!(rows.each_ref().map(|t| t.id.as_str()), ["group_42", "direct", "group_123"]);
+    let pins = vec!["g123".to_string()];
+    rows.sort_by_cached_key(|t| t.inbox_sort_key(&pins));
+    assert_eq!(rows[0].id, "group_123");
+}
+
 fn fixture_thread(id: &str, message_id: &str) -> Thread {
     let mut thread = Thread {
         id: id.into(),

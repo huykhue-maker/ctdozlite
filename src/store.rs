@@ -1776,16 +1776,34 @@ impl MessageStore {
         Ok(rows > 0)
     }
 
-    /// Persists a page of decoded messages as one unit. The caller bounds the page size.
-    pub(crate) fn persist_message_batch<'a>(
+    /// Persist phone history and its sidebar entry in the same transaction.
+    /// The next refresh may start from a snapshot taken before the phone replied.
+    ///
+    /// # Errors
+    /// Rejects a mixed or unidentified conversation and rolls back on write failure.
+    pub fn persist_mobile_batch<'a>(
         &mut self,
+        thread: &Thread,
         messages: impl IntoIterator<Item = &'a StoredMessage>,
         parent: Option<u64>,
     ) -> Result<usize> {
+        anyhow::ensure!(!thread.id.is_empty() && thread.id != "0", "Thiếu mã hội thoại.");
         self.write_transaction(parent, |store| {
             let mut inserted = 0;
+            let mut newest: Option<i64> = None;
             for message in messages {
+                anyhow::ensure!(message.thread_id == thread.id, "Gói tin sai hội thoại.");
                 inserted += usize::from(store.upsert_message(message)?);
+                newest = Some(newest.unwrap_or_default().max(message.ts));
+            }
+            if let Some(last_ts) = newest {
+                store.upsert_thread(&StoredThread {
+                    thread_id: thread.id.clone(),
+                    name: thread.name.clone(),
+                    is_group: thread.is_group,
+                    last_ts,
+                    ..Default::default()
+                })?;
             }
             Ok(inserted)
         })

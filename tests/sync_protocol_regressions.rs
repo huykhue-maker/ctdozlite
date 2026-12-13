@@ -13,6 +13,102 @@ use zalo_rust::socket::{extract_queue_cursor, pull_frame_with_cursor, CMD_CTRL_P
 use zalo_rust::store::{persist_threads, MessageStore, StoredMessage};
 use zalo_rust::zproto_host::ZprotoHost;
 
+#[tokio::test]
+async fn manual_sync_waits_for_startup_and_redundant_refresh_is_coalesced() {
+    use zalo_rust::history_sync::{SyncQueue, SyncReservation};
+    let queue = SyncQueue::default();
+    let background = queue.reserve(false).unwrap();
+    assert!(queue.reserve(false).is_none());
+    let Some(SyncReservation::Waiting(waiting)) = queue.reserve(true) else {
+        panic!("manual sync must be retained");
+    };
+    let task = tokio::spawn(waiting.acquire_owned());
+    tokio::task::yield_now().await;
+    assert!(!task.is_finished());
+    drop(background);
+    let permit = tokio::time::timeout(std::time::Duration::from_secs(2), task)
+        .await.unwrap().unwrap().unwrap();
+    assert!(queue.reserve(false).is_none());
+    drop(permit);
+    assert!(matches!(queue.reserve(true), Some(SyncReservation::Ready(_))));
+}
+
+fn phone_row(id: usize) -> StoredMessage {
+    StoredMessage {
+        msg_id: format!("msg-{id}"),
+        thread_id: "user-1".into(),
+        sender_id: "user-1".into(),
+        sender_name: "User A".into(),
+        text: format!("Fixture {id}"),
+        msg_type: "webchat".into(),
+        ts: 1_790_000_000_000 + id as i64,
+        is_outgoing: false,
+        raw_json: String::new(),
+    }
+}
+
+#[test]
+fn refresh_after_phone_import_discovers_direct_chat_without_counting_old_rows_again() {
+    use zalo_rust::{chat::Thread, history_sync::persist_sync_snapshot};
+    let mut db = MessageStore::open(":memory:").unwrap();
+    let contact = Thread { id: "user-1".into(), ..Default::default() };
+    let rows: Vec<_> = (1..=102).map(phone_row).collect();
+    assert_eq!(db.persist_mobile_batch(&contact, &rows, None).unwrap(), 102);
+    assert_eq!(db.persist_mobile_batch(&contact, &rows, None).unwrap(), 0);
+    for _ in 0..3 {
+        let mut snapshot = vec![Thread {
+            id: "group_555".into(),
+            is_group: true,
+            ..Default::default()
+        }];
+        assert_eq!(persist_sync_snapshot(&mut db, &mut snapshot).unwrap(), 0);
+        let direct = snapshot.iter().find(|t| t.id == "user-1").unwrap();
+        assert!(!direct.is_group);
+        assert_eq!(direct.messages.len(), 100);
+        assert_eq!(direct.messages.last().unwrap().text, "Fixture 102");
+        assert_eq!(db.count_messages("user-1").unwrap(), 102);
+    }
+}
+
+#[test]
+fn mixed_phone_batch_rolls_back_before_publication() {
+    let mut db = MessageStore::open(":memory:").unwrap();
+    let contact = zalo_rust::chat::Thread { id: "user-1".into(), ..Default::default() };
+    let mut other = phone_row(2);
+    other.thread_id = "user-2".into();
+    assert!(db.persist_mobile_batch(&contact, &[phone_row(1), other], None).is_err());
+    assert_eq!(db.count_messages("user-1").unwrap(), 0);
+    assert!(db.all_threads().unwrap().is_empty());
+}
+
+#[test]
+fn matched_v1_minus_one_is_not_a_timeout_or_a_user_rejection() {
+    let controls = extract_mobile_sync_controls(&json!({
+        "controls": [{"act_type": "syncmsgmb", "act": "transfer_error",
+            "data": {"pc_name": "Test PC", "public_key": "test-key", "error_code": -1}}]
+    }));
+    assert!(matches!(controls.as_slice(), [MobileSyncControlEvent::SyncV1Status {
+        status: MobileSyncV1Status::Failed(-1), ..
+    }]));
+}
+
+#[test]
+fn cloud_activity_does_not_mask_a_phone_error() {
+    use zalo_rust::gui::phone_sync_completion_message as summary;
+    let failed = Err("Lỗi đồng bộ V1 (mã -1)".to_owned());
+    let note = summary(22, 3, false, None, Some(&failed), &[]);
+    assert!(note.contains("chưa đầy đủ"));
+    assert!(note.contains("22 tin") && note.contains("mã -1"));
+    assert!(!note.contains("hoàn tất"));
+    assert!(!summary(0, 0, false, None, Some(&failed), &[]).contains("hoàn tất"));
+    let automatic = summary(4, 2, false, None, None, &[]);
+    assert!(!automatic.contains("điện thoại"));
+    assert!(!automatic.contains("hoàn tất"));
+    let success = summary(7, 2, false, None, Some(&Ok(5)), &[]);
+    assert!(success.contains("5 tin") && !success.contains("chưa"));
+    assert!(summary(0, 0, true, None, None, &[]).starts_with("Đã dừng"));
+}
+
 #[test]
 fn zproto_host_rejects_different_invalid_bytes_after_loading_a_module() {
     let wasm = [

@@ -1,5 +1,12 @@
 use super::*;
 
+fn fixture_thread() -> Thread {
+    Thread {
+        id: "fixture-thread".into(),
+        ..Default::default()
+    }
+}
+
 fn fixture_message(n: usize) -> StoredMessage {
     StoredMessage {
         msg_id: format!("fixture-message-{n}"),
@@ -30,7 +37,7 @@ fn write_failure_rolls_back_a_sync_page_including_earlier_inserts() {
     let mut changed = existing.clone();
     changed.text = "Synthetic update".into();
 
-    assert!(store.persist_message_batch([&new, &changed], None).is_err());
+    assert!(store.persist_mobile_batch(&fixture_thread(), [&new, &changed], None).is_err());
     assert!(store.conn.is_autocommit());
     assert_eq!(
         store.messages_for_all("fixture-thread").unwrap(),
@@ -42,11 +49,11 @@ fn write_failure_rolls_back_a_sync_page_including_earlier_inserts() {
         .execute_batch("DROP TRIGGER fixture_update_fails")
         .unwrap();
     assert_eq!(
-        store.persist_message_batch([&new, &changed], None).unwrap(),
+        store.persist_mobile_batch(&fixture_thread(), [&new, &changed], None).unwrap(),
         1
     );
     assert_eq!(
-        store.persist_message_batch([&new, &changed], None).unwrap(),
+        store.persist_mobile_batch(&fixture_thread(), [&new, &changed], None).unwrap(),
         0
     );
     assert_eq!(store.count_messages("fixture-thread").unwrap(), 2);
@@ -64,11 +71,11 @@ fn competing_writer_leaves_page_clean_and_retryable() {
         .unwrap();
     competitor.execute_batch("BEGIN IMMEDIATE").unwrap();
     let entry = fixture_message(1);
-    assert!(store.persist_message_batch([&entry], None).is_err());
+    assert!(store.persist_mobile_batch(&fixture_thread(), [&entry], None).is_err());
     assert!(store.conn.is_autocommit());
     assert_eq!(store.count_messages("fixture-thread").unwrap(), 0);
     competitor.execute_batch("ROLLBACK").unwrap();
-    assert_eq!(store.persist_message_batch([&entry], None).unwrap(), 1);
+    assert_eq!(store.persist_mobile_batch(&fixture_thread(), [&entry], None).unwrap(), 1);
     let check: String = store
         .conn
         .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
@@ -91,7 +98,7 @@ fn synthetic_sync_v2_batch_benchmark() {
         let start = std::time::Instant::now();
         if batched {
             for rows in batch.chunks(256) {
-                assert_eq!(store.persist_message_batch(rows, None).unwrap(), rows.len());
+                assert_eq!(store.persist_mobile_batch(&fixture_thread(), rows, None).unwrap(), rows.len());
             }
         } else {
             for row in &batch {

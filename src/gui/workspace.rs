@@ -641,8 +641,7 @@ impl ZaloGuiApp {
                         ui.painter()
                             .rect_filled(sync_rect, Rounding::same(11.0), pal.bg_hover);
                     }
-                    let sync_busy =
-                        self.phone_sync_progress > 0.0 && self.phone_sync_progress < 1.0;
+                    let sync_busy = self.phone_sync_progress > 0.0;
                     draw_icon_refresh(
                         ui.painter(),
                         sync_rect.center(),
@@ -668,17 +667,7 @@ impl ZaloGuiApp {
                         ))
                         .clicked()
                     {
-                        self.phone_sync_progress = 0.05;
-                        self.phone_sync_status =
-                            "📲 Đang gửi yêu cầu đồng bộ tin nhắn tới điện thoại…".into();
-                        let threads = self.threads.clone();
-                        if let Some(tx) = WORKER_TX.get() {
-                            let _ = tx.send(WorkerCmd::SyncPhoneMessages {
-                                threads,
-                                send_phone_prompt: true,
-                            });
-                        }
-                        self.show_toast("📲 Đang gửi yêu cầu đồng bộ tin nhắn tới điện thoại…");
+                        self.request_phone_sync();
                     }
 
                     ui.add_space(6.0);
@@ -1574,6 +1563,8 @@ impl ZaloGuiApp {
                     self.threads.iter().take(64).for_each(|t| {
                         t.id.hash(&mut h);
                         t.preview.hash(&mut h);
+                        t.presentation.last_message_ts.hash(&mut h);
+                        t.presentation.pinned.hash(&mut h);
                         t.messages.len().hash(&mut h);
                     });
                     if let Some(t) = self.threads.get(self.selected_thread_index) {
@@ -1642,12 +1633,29 @@ impl ZaloGuiApp {
                                 is_archived,
                                 thread_hidden,
                             );
-                            // Chat Folders (WaveA3): folder active lọc thêm theo rule.
+                            // Group discovery is separate from conversation activity.
+                            let roster_only = t.is_roster_only_group();
+                            if roster_only
+                                && self.thread_filter == ThreadFilter::All
+                                && query.is_empty()
+                                && self.settings.active_chat_folder.trim().is_empty()
+                                && !self.settings.show_all_contacts
+                                && *idx != self.selected_thread_index
+                                && !t.inbox_pinned(&self.settings.pinned_threads)
+                                && !t.unread.has_badge()
+                                && self.unread_counts.get(&t.id).copied().unwrap_or(0) == 0
+                                && self.reaction_unread_counts.get(&t.id).copied().unwrap_or(0) == 0
+                                && !self.draft_threads.contains(&t.id)
+                            {
+                                return false;
+                            }
                             let pass_folder = self.thread_passes_active_folder(t);
                             let not_hidden = !thread_hidden || !query.is_empty();
                             // Like official Zalo: hide contacts that have never had any messages unless
                             // actively searching, explicitly enabled in settings, or currently selected.
-                            let has_messages = !t.messages.is_empty()
+                            let has_messages = roster_only
+                                || !t.messages.is_empty()
+                                || t.presentation.last_message_ts > 0
                                 || !t.preview.trim().is_empty()
                                 || t.name.contains("Cloud của tôi")
                                 || self.settings.show_all_contacts
@@ -1668,41 +1676,8 @@ impl ZaloGuiApp {
                         .map(|(i, _)| i)
                         .collect();
 
-                    filtered_indices.sort_by(|&a, &b| {
-                        let ta = &self.threads[a];
-                        let tb = &self.threads[b];
-                        let a_pinned = ta.name.contains("Cloud của tôi")
-                            || ta.presentation.pinned
-                            || self.settings.pinned_threads.contains(&ta.id)
-                            || crate::chat::is_pinned_in_list(
-                                &ta.id,
-                                ta.is_group,
-                                &self.settings.pinned_threads,
-                            );
-                        let b_pinned = tb.name.contains("Cloud của tôi")
-                            || tb.presentation.pinned
-                            || self.settings.pinned_threads.contains(&tb.id)
-                            || crate::chat::is_pinned_in_list(
-                                &tb.id,
-                                tb.is_group,
-                                &self.settings.pinned_threads,
-                            );
-                        if a_pinned != b_pinned {
-                            return b_pinned.cmp(&a_pinned);
-                        }
-                        let ts_a = ta
-                            .messages
-                            .iter()
-                            .map(|m| normalize_ts_ms(m.ts))
-                            .max()
-                            .unwrap_or(0);
-                        let ts_b = tb
-                            .messages
-                            .iter()
-                            .map(|m| normalize_ts_ms(m.ts))
-                            .max()
-                            .unwrap_or(0);
-                        ts_b.cmp(&ts_a)
+                    filtered_indices.sort_by_cached_key(|&idx| {
+                        self.threads[idx].inbox_sort_key(&self.settings.pinned_threads)
                     });
 
                     let msg_hits: crate::gui::MsgHits =
@@ -1962,9 +1937,9 @@ impl ZaloGuiApp {
                                     text_left
                                 };
                                 let row_time = format_sidebar_time(
-                                    t.messages.last().map(|m| m.ts).unwrap_or(0),
+                                    t.sidebar_activity_ts(),
                                     now_unix,
-                                    &t.time,
+                                    t.sidebar_time_fallback(),
                                 );
                                 let tw = if row_time.is_empty() {
                                     0.0
@@ -2000,7 +1975,7 @@ impl ZaloGuiApp {
                                 );
 
                                 let time_right = row_rect.right() - 9.0;
-                                if !row_time.is_empty() {
+                                if !row_time.is_empty() || is_pinned_cloud || is_muted || is_hidden {
                                     let is_thread_unread = self.unread_counts.get(&t.id).copied().unwrap_or(0) > 0;
                                     let time_col = if is_thread_unread { pal.primary } else { pal.text_muted };
                                     ui.painter().text(
@@ -7393,7 +7368,15 @@ impl ZaloGuiApp {
                                                 ui.add_space(60.0);
                                                 ui.label(
                                                     RichText::new(
-                                                        "Chưa có tin nhắn trong cuộc trò chuyện này.",
+                                                        if self.hydrating_threads.contains(&thread.id) {
+                                                            "Đang tải tin nhắn đã lưu…"
+                                                        } else if crate::history_sync::PHONE_SYNC_RUNNING.load(std::sync::atomic::Ordering::Acquire)
+                                                            || (thread.is_group && crate::history_sync::RUNNING.load(std::sync::atomic::Ordering::Acquire))
+                                                        {
+                                                            "Đang đồng bộ tin nhắn…"
+                                                        } else {
+                                                            "Chưa có tin nhắn trên máy này."
+                                                        },
                                                     )
                                                     .size(14.0)
                                                     .color(pal.text_muted),

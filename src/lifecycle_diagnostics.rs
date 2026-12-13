@@ -46,7 +46,19 @@ pub enum Event {
     LoginFailed,
     InitialSync,
     SyncRequested,
+    SyncQueued,
     SyncFallback,
+    SyncV2InitFailed,
+    SyncV2DispatchFailed,
+    SyncV2NoResponse,
+    SyncV1Accepted,
+    SyncV1PackageReceived,
+    SyncV1PackageFailed,
+    SyncV1RequestFailed,
+    SyncV1ErrorMinusOne,
+    SyncV1TransferFailed,
+    SyncConfirmationTimeout,
+    SyncPhoneImported,
     WindowMinimized,
     WindowRestored,
     TrayEnter,
@@ -95,7 +107,21 @@ impl Event {
     fn subsystem(self) -> &'static str {
         match self {
             Self::LoginBegin | Self::LoginComplete | Self::LoginFailed => "auth",
-            Self::InitialSync | Self::SyncRequested | Self::SyncFallback => "sync",
+            Self::InitialSync
+            | Self::SyncRequested
+            | Self::SyncQueued
+            | Self::SyncFallback
+            | Self::SyncV2InitFailed
+            | Self::SyncV2DispatchFailed
+            | Self::SyncV2NoResponse
+            | Self::SyncV1Accepted
+            | Self::SyncV1PackageReceived
+            | Self::SyncV1PackageFailed
+            | Self::SyncV1RequestFailed
+            | Self::SyncV1ErrorMinusOne
+            | Self::SyncV1TransferFailed
+            | Self::SyncConfirmationTimeout
+            | Self::SyncPhoneImported => "sync",
             Self::NetworkDisconnected | Self::NetworkReconnected | Self::ReconnectScheduled
             | Self::NetworkAuthenticationRefused | Self::NetworkAccessRefused | Self::NetworkBackoffRequested => {
                 "network"
@@ -122,6 +148,7 @@ pub enum Operation {
     SqliteCommit,
     SqliteRollback,
     PhoneSync,
+    ServerRefresh,
     SyncV2Batch,
     SyncV2Download,
     SyncV2Decode,
@@ -138,6 +165,7 @@ impl Operation {
         match self {
             Self::HistorySnapshot | Self::SqliteBeginImmediate | Self::SqliteCommit | Self::SqliteRollback => "sqlite",
             Self::PhoneSync
+            | Self::ServerRefresh
             | Self::SyncV2Batch
             | Self::SyncV2Decode
             | Self::SyncV2TransformPersist => "sync",

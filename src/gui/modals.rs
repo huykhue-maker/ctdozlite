@@ -2869,7 +2869,7 @@ impl ZaloGuiApp {
                                                     ui.set_max_width(card_w);
                                                     ui.label(
                                                         RichText::new(
-                                                            "Gửi yêu cầu đến ứng dụng Zalo trên điện thoại để cập nhật tin nhắn cá nhân và nhóm gần đây về máy tính.",
+                                                            "Khi mở Nhevio, ứng dụng chỉ cập nhật từ máy chủ. Để lấy lịch sử cá nhân, hãy mở Zalo trên điện thoại và bấm nút bên dưới.",
                                                         )
                                                         .color(pal.text_primary)
                                                         .size(13.0),
@@ -2877,15 +2877,13 @@ impl ZaloGuiApp {
                                                     ui.add_space(4.0);
                                                     ui.label(
                                                         RichText::new(
-                                                            "Lưu ý: Điện thoại cần kết nối mạng và mở ứng dụng Zalo để xác nhận yêu cầu đồng bộ.",
+                                                            "Nếu điện thoại hiện yêu cầu, hãy xác nhận đồng bộ.",
                                                         )
                                                         .color(pal.text_secondary)
                                                         .size(12.2),
                                                     );
                                                     ui.add_space(10.0);
-                                                    if crate::history_sync::PHONE_SYNC_RUNNING
-                                                        .load(std::sync::atomic::Ordering::Relaxed)
-                                                    {
+                                                    if self.phone_sync_progress > 0.0 {
                                                         let safe_prog = if self.phone_sync_progress.is_finite() {
                                                             self.phone_sync_progress.clamp(0.05, 1.0)
                                                         } else {
@@ -2914,21 +2912,20 @@ impl ZaloGuiApp {
                                                     } else {
                                                         if settings_btn_primary(
                                                             ui,
-                                                            format!("{} Bắt đầu đồng bộ", lucide::REFRESH),
+                                                            format!("{} Đồng bộ từ điện thoại", lucide::REFRESH),
                                                             pal,
                                                         )
                                                         .clicked()
                                                         {
                                                             trigger_phone_sync = true;
                                                         }
-                                                        if !self.phone_sync_status.is_empty() {
-                                                            ui.add_space(6.0);
-                                                            ui.label(
-                                                                RichText::new(&self.phone_sync_status)
-                                                                    .color(pal.text_secondary)
-                                                                    .size(12.0),
-                                                            );
-                                                        }
+                                                        ui.add_space(6.0);
+                                                        let status = if self.phone_sync_status.is_empty() {
+                                                            "Chưa yêu cầu đồng bộ từ điện thoại trong lần mở này."
+                                                        } else {
+                                                            self.phone_sync_status.as_str()
+                                                        };
+                                                        ui.label(RichText::new(status).color(pal.text_secondary).size(12.0));
                                                     }
                                                 });
                                             });
@@ -2941,8 +2938,9 @@ impl ZaloGuiApp {
                                                     ui.set_max_width(card_w);
                                                     ui.label(RichText::new("Tải lịch sử tin nhắn nhóm và Cloud của tôi từ máy chủ Zalo (tối đa 1.000 tin nhắn mỗi cuộc trò chuyện).").color(pal.text_primary).size(13.0));
                                                     ui.add_space(6.0);
-                                                    let total_msgs: usize = self.threads.iter().map(|t| t.messages.len()).sum();
-                                                    ui.label(RichText::new(format!("Đã lưu {} cuộc trò chuyện ({} tin nhắn) trên máy.", self.threads.len(), total_msgs)).color(pal.text_secondary).size(12.2));
+                                                    let loaded = self.threads.iter().filter(|t| !t.messages.is_empty()).count();
+                                                    let direct = self.threads.iter().filter(|t| !t.messages.is_empty() && !t.is_group && !t.name.contains("Cloud của tôi")).count();
+                                                    ui.label(RichText::new(format!("Đã nạp tin nhắn cho {loaded} hội thoại, trong đó có {direct} hội thoại cá nhân.")).color(pal.text_secondary).size(12.2));
                                                     ui.add_space(10.0);
                                                     if crate::history_sync::RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
                                                         ui.label(RichText::new(&self.status_msg).color(pal.primary_hover).size(12.5));
@@ -5397,16 +5395,7 @@ impl ZaloGuiApp {
             self.show_toast(format!("Bắt đầu đồng bộ lịch sử {n} hội thoại nhóm/Cloud…"));
         }
         if trigger_phone_sync {
-            self.phone_sync_progress = 0.05;
-            self.phone_sync_status = "📲 Đang gửi yêu cầu đồng bộ tin nhắn tới điện thoại…".into();
-            let threads = self.threads.clone();
-            if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::SyncPhoneMessages {
-                    threads,
-                    send_phone_prompt: true,
-                });
-            }
-            self.show_toast("📲 Đang yêu cầu đồng bộ tin nhắn từ điện thoại…");
+            self.request_phone_sync();
             ctx.request_repaint();
         }
         if apply_proxy_now {

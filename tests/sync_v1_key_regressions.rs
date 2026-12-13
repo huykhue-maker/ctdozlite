@@ -11,6 +11,112 @@ use zalo_rust::{
     session::Session,
 };
 
+// Synthetic directory and XZ stream, based on the two prefixes in re-notes/android-zdb4.md.
+fn sample_archive(marker: u8) -> Vec<u8> {
+    let mut bytes = b"ZDB4.0".to_vec();
+    bytes.push(marker);
+    bytes.resize(14, 0);
+    bytes.extend(2u32.to_be_bytes());
+    for (name, size) in [("11.db", 3u32), ("group_12.db", 4)] {
+        bytes.extend((name.len() as u32).to_be_bytes());
+        bytes.extend(name.as_bytes());
+        bytes.extend(size.to_be_bytes());
+    }
+    lzma_rs::xz_compress(&mut &b"abcdefg"[..], &mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn android_zdb4_and_legacy_headers_preserve_directory_and_xz_payload() {
+    for marker in [0, 2] {
+        let mut archive = sample_archive(marker);
+        archive.extend([0u8; 10]);
+        let decoded = zalo_rust::history_sync::decode_mobile_backup(&archive).unwrap();
+        assert_eq!(decoded.files, [("11.db".into(), 3), ("group_12.db".into(), 4)]);
+        assert_eq!(decoded.payload, b"abcdefg");
+    }
+}
+
+#[test]
+fn android_zdb4_rejects_unknown_headers_and_incomplete_archives() {
+    use zalo_rust::history_sync::decode_mobile_backup;
+    let archive = sample_archive(2);
+    for len in 0..archive.len() {
+        assert!(decode_mobile_backup(&archive[..len]).is_err(), "length {len}");
+    }
+    assert!(decode_mobile_backup(&sample_archive(1)).is_err());
+    for offset in [0, 5, 14, 18, 27, 50] {
+        let mut bad = archive.clone();
+        bad[offset] ^= 0xff;
+        assert!(decode_mobile_backup(&bad).is_err(), "offset {offset}");
+    }
+}
+
+#[test]
+fn android_archive_to_direct_inbox_survives_cold_start_and_reimport() {
+    use rusqlite::Connection;
+    use zalo_rust::chat::Thread;
+    use zalo_rust::history_sync::{decode_mobile_backup, import_mobile_conversation, persist_sync_snapshot};
+    use zalo_rust::store::MessageStore;
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("fixture.db");
+    {
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE ChatContent (SenderId, CliMsgId, GlbMsgId, MsgType, TimeStamp, MsgContent, BinNet);
+             INSERT INTO ChatContent VALUES
+             (11, NULL, 12345, 0, 1790000000000, 'Tin thử đến', NULL),
+             (22, 12346, NULL, 0, 1790000001000, 'Tin thử đi', NULL);",
+        ).unwrap();
+    }
+    let database = std::fs::read(path).unwrap();
+    let mut archive = b"ZDB4.0\x02".to_vec();
+    archive.resize(14, 0);
+    archive.extend(1u32.to_be_bytes());
+    archive.extend(5u32.to_be_bytes());
+    archive.extend(b"11.db");
+    archive.extend((database.len() as u32).to_be_bytes());
+    lzma_rs::xz_compress(&mut database.as_slice(), &mut archive).unwrap();
+    let decoded = decode_mobile_backup(&archive).unwrap();
+    assert_eq!(decoded.files, [("11.db".into(), database.len())]);
+    let staged = temp.path().join("0.db");
+    std::fs::write(&staged, decoded.payload).unwrap();
+    let src = Connection::open(staged).unwrap();
+    let history = temp.path().join("history.db");
+    let contact = Thread { id: "user-1".into(), ..Default::default() };
+    for expected in [2, 0] {
+        let mut store = MessageStore::open(history.to_str().unwrap()).unwrap();
+        let result = import_mobile_conversation(
+            &src, &mut store, &contact, Some(11), &Default::default(), ("user-2", "Tôi"),
+        ).unwrap();
+        assert_eq!(result, Some((expected, 0)));
+        drop(store);
+        let mut store = MessageStore::open(history.to_str().unwrap()).unwrap();
+        let mut sidebar = Vec::new();
+        assert_eq!(persist_sync_snapshot(&mut store, &mut sidebar).unwrap(), 0);
+        assert_eq!(sidebar.len(), 1);
+        assert_eq!(sidebar[0].id, "user-1");
+        assert!(!sidebar[0].is_group);
+        assert_eq!(sidebar[0].messages.len(), 2);
+        assert_eq!(sidebar[0].messages[0].text, "Tin thử đến");
+        assert!(!sidebar[0].messages[0].is_outgoing);
+        assert!(sidebar[0].messages[1].is_outgoing);
+        assert_eq!(sidebar[0].sidebar_activity_ts(), 1790000001000);
+    }
+}
+
+#[test]
+fn android_unknown_schema_does_not_look_like_an_empty_successful_import() {
+    let src = rusqlite::Connection::open_in_memory().unwrap();
+    let mut store = zalo_rust::store::MessageStore::open(":memory:").unwrap();
+    let outcome = zalo_rust::history_sync::import_mobile_conversation(
+        &src, &mut store, &Default::default(), None, &Default::default(), ("user-2", "Tôi"),
+    ).unwrap();
+    assert!(outcome.is_none());
+    assert!(store.all_threads().unwrap().is_empty());
+}
+
 struct RestoreDirectory(PathBuf);
 
 impl Drop for RestoreDirectory {

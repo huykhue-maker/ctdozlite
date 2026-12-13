@@ -11,6 +11,7 @@ Mỗi dòng JSON hoàn chỉnh gồm `unix_ms` (UTC epoch, millisecond), `event`
 Reader đọc từng dòng và chỉ giữ object đúng schema có newline. Bỏ Markdown, dữ liệu lỗi định dạng, dòng cuối rách và dòng có hậu tố `[incomplete]`. So sánh theo commit, session và trạng thái. Thời gian thao tác đo bằng monotonic clock. Nhiều span có thể chồng lên nhau. Bản ghi event hàng đợi có `data.elapsed_session_us` từ lúc logger được khởi tạo sau khi khóa hồ sơ. Các mẫu và aggregate có timestamp của thời điểm writer tạo hàng.
 
 - `OPERATION_COMPLETE` gồm operation cố định, ID kỹ thuật cục bộ trong phiên, parent tùy chọn, `duration_us`, `ok` và `items`. Ý nghĩa items tùy operation. ID không chứa thông tin tài khoản. Không đo CPU theo từng span.
+- Từ RC.10 Preview 3, `server_refresh` ghi lượt cập nhật nền. Chỉ lượt do người dùng yêu cầu mới ghi `phone_sync`. Thao tác này có `ok=false` nếu người dùng dừng, có lỗi tải dữ liệu hoặc bước điện thoại không hoàn tất. `items` đếm tin mới ghi vào SQLite từ các nguồn trong lượt đó, không tính tin nạp lại từ máy. Số này có thể dương dù bước điện thoại thất bại.
 - Các pha `sync_v2_batch` ghi thời lượng lô và số insert. `sync_v2_download` ghi thời gian đến cuối response body và byte nhận. `sync_v2_decode` bao gồm khởi tạo Wasmtime nếu cần, giải mã, giải nén và parse, với số phân vùng đã đọc. `sync_v2_transform_persist` gộp biến đổi và việc ghi SQLite, với số insert mới và cờ lỗi ghi. `sync_v2_hydrate` đọc lại dữ liệu cho cache, với số hội thoại. `thread_cache_write` đo snapshot file atomic, với số hội thoại.
 - `RESOURCE_SAMPLE` ghi số đo tiến trình Nhevio, số supervisor codec do app sở hữu và ngữ cảnh `profile_code` (0 chưa xác định, 1 Eco, 2 Balanced, 3 Performance), `on_ac`, `memory_load_pct` và `idle`. Idle là trạng thái minimize, tray hoặc cửa sổ mất focus. CPU chia theo khoảng thời gian thực giữa hai mẫu: một logical core bận toàn kỳ là 100% trên thang `cpu_one_logical_pct`; `cpu_machine_pct` chia thêm số logical processor từ mọi nhóm Windows. Mẫu đầu không có phần trăm CPU.
 - `AGGREGATE` gồm count/total/mean/max theo microsecond và tổng volume cho GUI, drain, texture và Wasmtime. Histogram GUI có cận trên 2/4/8/16/32/64/128 ms và một bucket lớn hơn 128 ms. P50 và P95 cần ít nhất 20 giá trị. P99 cần ít nhất 100. Giá trị là cận trên bucket chứa nearest rank. Nếu percentile nằm trong bucket mở hoặc mẫu thiếu, giá trị là `null`. Bộ đếm atomic có thể qua ranh giới kỳ đo theo thứ tự khác nhau. Dùng histogram và số đếm để đối chiếu.
@@ -18,6 +19,29 @@ Reader đọc từng dòng và chỉ giữ object đúng schema có newline. B�
 - `PANIC_OBSERVED` là hook Rust đã quan sát một panic. Panic có thể được bắt và ứng dụng tiếp tục. Từ RC.7, `CRASH_DETECTED` dành cho panic thoát khỏi ranh giới gọi GUI và được truyền tiếp để tiến trình kết thúc theo cơ chế chuẩn. `GUI_EXIT_ERROR` ghi khi lời gọi GUI trả lỗi. `ABNORMAL_TERMINATION` cho biết log phiên trước thiếu bản ghi kết thúc hoặc dấu hiệu đạt giới hạn. Sự kiện này không quy nguyên nhân. Bản ghi cuối do logger tạo theo cơ chế best effort. Mất điện, kill hoặc lỗi ổ đĩa có thể mất cả batch.
 
 Hai mốc GUI có phạm vi riêng. `FIRST_WINDOW_VISIBLE` đánh dấu callback GUI đầu tiên làm mốc gần đúng. `APPLICATION_READY` đánh dấu callback chính đầu tiên không bị bỏ. Đây là thời điểm phần UI hoàn tất, không xác minh đã đăng nhập, hoàn tất đồng bộ hoặc Windows compositor đã trình bày khung hình.
+
+## Chẩn đoán đồng bộ điện thoại từ mã phát triển RC.10
+
+Đọc các sự kiện trong cùng phiên. Nếu chỉ có `server_refresh`, chưa có bằng chứng ứng dụng bắt đầu gửi yêu cầu tới điện thoại. Các sự kiện dưới đây chỉ ghi tên bước. Không gửi tệp phiên, khóa, mã QR hoặc nội dung hội thoại khi báo lỗi.
+
+| Sự kiện | Điều quan sát được |
+| --- | --- |
+| `SYNC_QUEUED` | Yêu cầu thủ công đang chờ lượt cập nhật trước kết thúc. |
+| `SYNC_REQUESTED` | Bắt đầu xử lý yêu cầu thủ công. Chưa xác nhận điện thoại đã nhận yêu cầu. |
+| `SYNC_V2_INIT_FAILED` | Không khởi tạo được phiên V2. |
+| `SYNC_V2_DISPATCH_FAILED` | Đã khởi tạo nhưng không gửi thành công yêu cầu V2. |
+| `SYNC_V2_NO_RESPONSE` | Không ghi nhận trạng thái trong khoảng thăm dò V2. |
+| `SYNC_FALLBACK` | Chuyển sang thử V1. |
+| `SYNC_V1_REQUEST_FAILED` | Không chuẩn bị được yêu cầu V1 hoặc không nhận được phản hồi chấp nhận. |
+| `SYNC_V1_ACCEPTED` | Máy chủ chấp nhận yêu cầu V1. Chưa biết điện thoại có hiện hộp thoại hay không. |
+| `SYNC_V1_PACKAGE_RECEIVED` | Nhận thông báo có gói V1 để tải. Chưa xác nhận đã tải hoặc đọc được gói. |
+| `SYNC_V1_PACKAGE_FAILED` | Có lỗi tải, giải mã, đọc hoặc nhập gói V1. Một phần dữ liệu có thể đã được lưu. |
+| `SYNC_V1_ERROR_MINUS_ONE` | Nhận lỗi chuyển dữ liệu V1 mã `-1` khớp với yêu cầu đang chạy. Chưa xác định nguyên nhân. |
+| `SYNC_V1_TRANSFER_FAILED` | Nhận mã lỗi chuyển dữ liệu V1 khác. |
+| `SYNC_CONFIRMATION_TIMEOUT` | Hết thời gian chờ xác nhận. |
+| `SYNC_PHONE_IMPORTED` | Bước nhận dữ liệu điện thoại báo hoàn tất, có thể có 0 tin mới. |
+
+Khi thử trên Android với tài khoản thử nghiệm, giữ Zalo đang mở, yêu cầu đồng bộ một lần và ghi nhận riêng việc hộp thoại có xuất hiện hay không. Nếu có xác nhận, kiểm tra tin nhắn mẫu trong hội thoại cá nhân sau khi mở lại. Việc tải được Nhóm và Cloud không xác nhận đồng bộ từ điện thoại.
 
 ## Nguồn và giới hạn
 

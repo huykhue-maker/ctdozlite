@@ -1128,6 +1128,7 @@ impl Thread {
         }
     }
 
+    /// Latest message time, including summaries loaded before message bodies.
     pub fn sidebar_activity_ts(&self) -> i64 {
         self.messages
             .iter()
@@ -1139,12 +1140,47 @@ impl Thread {
             .unwrap_or(0)
     }
 
+    /// Older snapshots stored the roster fetch time and a generated member count.
+    pub fn is_roster_only_group(&self) -> bool {
+        self.is_group
+            && self.messages.is_empty()
+            && self.presentation.last_message_ts <= 0
+            && self.presentation.last_message_id.is_empty()
+            && (self.preview.trim().is_empty()
+                || self.preview.strip_prefix("Nhóm · ")
+                    .and_then(|s| s.strip_suffix(" thành viên"))
+                    .is_some_and(|count| count.parse::<u64>().is_ok()))
+    }
+
+    /// Include local pins while the server pin list is still loading.
+    pub fn inbox_pinned(&self, pins: &[String]) -> bool {
+        self.name.contains("Cloud của tôi")
+            || self.presentation.pinned
+            || pins.contains(&self.id)
+            || is_pinned_in_list(&self.id, self.is_group, pins)
+    }
+
+    /// Keep stable ordering within equally recent conversations.
+    pub fn inbox_sort_key(&self, pins: &[String]) -> (bool, std::cmp::Reverse<i64>, bool) {
+        (
+            !self.inbox_pinned(pins),
+            std::cmp::Reverse(self.sidebar_activity_ts()),
+            self.is_roster_only_group(),
+        )
+    }
+
+    /// Ignore synthetic clock labels from legacy group snapshots.
+    pub fn sidebar_time_fallback(&self) -> &str {
+        if self.is_roster_only_group() { "" } else { &self.time }
+    }
+
+    /// Format the most recent activity for a sidebar row.
     pub fn sidebar_timestamp(&self, now_ms: i64) -> String {
         let ts = self.sidebar_activity_ts();
         if ts > 0 {
             crate::clock::sidebar_time_at(ts, now_ms)
         } else {
-            self.time.clone()
+            self.sidebar_time_fallback().to_owned()
         }
     }
 
@@ -7491,7 +7527,7 @@ pub async fn get_groups(s: &Session) -> Result<Vec<Thread>> {
                 id: grid.clone(),
                 name: format!("Nhóm {}", grid),
                 preview: String::new(),
-                time: crate::clock::now_clock(),
+                time: String::new(),
                 avatar: None,
                 is_group: true,
                 messages: Vec::new(),
