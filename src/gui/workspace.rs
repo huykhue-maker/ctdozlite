@@ -1,4 +1,5 @@
 use super::*;
+mod drawer;
 
 /// Computes the vertical height reserved for the central chat message ScrollArea
 /// so the composer toolbar and optional sticker picker remain visible on compact windows (e.g. 480x360).
@@ -3787,15 +3788,14 @@ impl ZaloGuiApp {
                                     // Compact utility pills (Đồng bộ · Tin đánh dấu · Đã lưu)
                                     let pill_gap = 6.0_f32;
                                     let pill_pad = 14.0_f32;
-                                    let pill_w =
-                                        ((drawer_w - pill_pad * 2.0 - pill_gap * 2.0) / 3.0).max(66.0);
                                     egui::Frame::none()
                                         .inner_margin(Margin::symmetric(pill_pad, 0.0))
                                         .show(ui, |ui| {
+                                            let pill_w = drawer::action_width(ui.available_width(), pill_gap);
                                             ui.horizontal(|ui| {
                                                 ui.spacing_mut().item_spacing.x = pill_gap;
                                                 if ui
-                                                    .add(
+                                                    .add_sized(Vec2::new(pill_w, 25.0),
                                                         egui::Button::new(
                                                             RichText::new(format!("{} Đồng bộ", lucide::REFRESH))
                                                                 .size(10.8)
@@ -3804,7 +3804,7 @@ impl ZaloGuiApp {
                                                         .fill(pal.bg_elevated)
                                                         .stroke(Stroke::new(1.0_f32, pal.border))
                                                         .rounding(Rounding::same(6.0))
-                                                        .min_size(Vec2::new(pill_w, 25.0)),
+                                                        .truncate(),
                                                     )
                                                     .on_hover_cursor(CursorIcon::PointingHand)
                                                     .clicked()
@@ -3826,7 +3826,7 @@ impl ZaloGuiApp {
 
                                                 let star_active = self.filter_starred_only;
                                                 if ui
-                                                    .add(
+                                                    .add_sized(Vec2::new(pill_w, 25.0),
                                                         egui::Button::new(
                                                             RichText::new(if star_active {
                                                                 "Hiện tất cả"
@@ -3847,7 +3847,7 @@ impl ZaloGuiApp {
                                                         })
                                                         .stroke(Stroke::new(1.0_f32, pal.border))
                                                         .rounding(Rounding::same(6.0))
-                                                        .min_size(Vec2::new(pill_w, 25.0)),
+                                                        .truncate(),
                                                     )
                                                     .on_hover_cursor(CursorIcon::PointingHand)
                                                     .clicked()
@@ -3856,7 +3856,7 @@ impl ZaloGuiApp {
                                                 }
 
                                                 if ui
-                                                    .add(
+                                                    .add_sized(Vec2::new(pill_w, 25.0),
                                                         egui::Button::new(
                                                             RichText::new(format!("{} Đã lưu", lucide::STAR))
                                                                 .size(10.8)
@@ -3865,7 +3865,7 @@ impl ZaloGuiApp {
                                                         .fill(pal.bg_elevated)
                                                         .stroke(Stroke::new(1.0_f32, pal.border))
                                                         .rounding(Rounding::same(6.0))
-                                                        .min_size(Vec2::new(pill_w, 25.0)),
+                                                        .truncate(),
                                                     )
                                                     .on_hover_cursor(CursorIcon::PointingHand)
                                                     .clicked()
@@ -4033,37 +4033,7 @@ impl ZaloGuiApp {
                                                         );
 
                                                         ui.add_space(4.0);
-                                                        ui.vertical(|ui| {
-                                                            ui.horizontal(|ui| {
-                                                                ui.label(
-                                                                    RichText::new(truncate_chars(
-                                                                        &m.name, 16,
-                                                                    ))
-                                                                    .size(12.0)
-                                                                    .color(pal.text_primary)
-                                                                    .strong(),
-                                                                );
-                                                                if m.role == "creator" {
-                                                                    ui.label(
-                                                                        RichText::new(
-                                                                            "Trưởng nhóm",
-                                                                        )
-                                                                        .size(9.5)
-                                                                        .color(Color32::from_rgb(
-                                                                            245, 158, 11,
-                                                                        )),
-                                                                    );
-                                                                } else if m.role == "admin" {
-                                                                    ui.label(
-                                                                        RichText::new("Phó nhóm")
-                                                                            .size(9.5)
-                                                                            .color(
-                                                                                pal.primary_hover,
-                                                                            ),
-                                                                    );
-                                                                }
-                                                            });
-                                                        });
+                                                        drawer::member_label(ui, pal, &m.name, &m.role);
 
                                                         ui.with_layout(
                                                             Layout::right_to_left(Align::Center),
