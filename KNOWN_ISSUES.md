@@ -2,10 +2,12 @@
 
 ## RC.10 · Đồng bộ điện thoại
 
-- Android `-1` chưa rõ nguyên nhân. Cần thiết bị thử được cấp quyền để kiểm tra lời nhắc xác nhận, gói đến khi khởi động, hội thoại cá nhân, nhóm, hủy, thử lại và mở lại sau khởi động. Giữ nguyên yêu cầu xác nhận. Gói V1 không kèm mã theo lượt nên vẫn không thể phân biệt mọi bản phát lại cùng danh tính.
+- **Sau kiểm thử Windows local2** tại [mốc bàn giao](HANDOVER.md). Người thử thấy tin cá nhân và nhóm sau đồng bộ V1, nghi số thành viên nhóm chưa đúng. Chưa có đối chứng để kết luận. Cần thử tổng thành viên so với danh sách đã tải một phần, sau tải lại và sau khi mở lại.
+- Chưa xác minh lưu bền sau lượt nhập thành công, hủy rồi thử lại và chống trùng trên Android. Đã thấy một lỗi tải V1 và một lần hết thời gian khi điện thoại còn chuẩn bị. V2 chưa phản hồi trong các lượt này. Còn có trang bị giữ mốc, dù lỗi ngắt WebSocket ngay khi gặp trang không đọc được đã được sửa.
+- Android `-1` chưa rõ nguyên nhân. Cần thiết bị thử được cấp quyền để kiểm tra thêm gói đến khi khởi động và khả năng lặp lại kết quả. Giữ nguyên yêu cầu xác nhận. Gói V1 không kèm mã theo lượt nên vẫn không thể phân biệt mọi bản phát lại cùng danh tính.
 - Trang điều khiển hỏng hoặc thiếu tương quan có thể giữ con trỏ cho tới khi có trang hợp lệ. Khi V2 vượt giới hạn hoặc gặp lỗi sau khi đã ghi một phần, cần chạy lại đồng bộ. Không xóa SQLite. Không dùng số hội thoại GUI làm thước đo toàn bộ lịch sử.
 - Clippy Full với `-D warnings` chưa đạt. Cần rà hai cảnh báo unsound của `lru 0.12.5` trong cây Full cùng các gói ngừng bảo trì hoặc đã bị rút. Không thay phiên bản phụ thuộc trong đợt sửa đồng bộ.
-- Chưa phát hành RC.10. Cần build Windows x64, đối chiếu SHA và ZIP, kiểm tra chức năng trên Windows cùng xác nhận thiết bị. [Bằng chứng và giới hạn](RC10_SYNC_INVESTIGATION.md)
+- Chưa phát hành RC.10. Sau khi nghiệm thu đầy đủ cần build cấu hình phát hành Windows x64 và xác minh lại SHA, ZIP và bộ cài. [Bằng chứng và giới hạn](RC10_SYNC_INVESTIGATION.md)
 
 ## RC.9 trên ASUS
 

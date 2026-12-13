@@ -1,5 +1,27 @@
 # Bàn giao Zalo Lite
 
+## RC.10 trên Windows và Android · 13/12/2026
+
+**Người thử đã thấy đủ tin nhắn mẫu trong hội thoại cá nhân và nhóm ở lượt thứ ba.** Đây là quan sát trên một thiết bị được phép thử. Chưa nghiệm thu phát hành. Việc cần làm tiếp theo là đối chiếu **số thành viên nhóm** và hoàn tất kiểm tra mở lại, hủy và chống trùng.
+
+### Mã đã thử
+
+- Nhánh `lite/implementation`. Preview local2 được build trước khi commit, trên nền `c5a48ca75f6706b08a8ccc96478b8e5975c0034a`. Đã đối chiếu bản vá lúc build trùng với `git diff --binary c5a48ca..945b50b`. Hai commit mã là `5e95891` và `945b50b1df14ecac216fa5eb3e295ec980b1fffd`. Không nhận diện bản vá chỉ bằng nhãn `0.1.7-rc.10-preview.3`.
+- Windows x64 MSVC, Rust 1.100.1, Lite debug, Cargo offline và lockfile đã có. Bản cuối đạt 451 bài Lite, bỏ qua 3 bài đo. Windows TestKit đạt 9, bỏ qua 2 trên cùng máy. Cả 8 quy tắc mã nguồn đạt. Đã kiểm tra PE AMD64, thông tin phiên bản, DLL app-local, lựa chọn hồ sơ Unicode, GUI và 19 tệp theo manifest ZIP sau giải nén. Các cảnh báo biên dịch vẫn còn.
+- ZIP thử local2 dài 32.193.603 byte, SHA-256 `e4dbc6aec2725f31e984be3c832548294fe9d02ec2b8de327e65eb6090e9d7a5`. Nhevio.exe có SHA-256 `12a81d865db895db98acf68a636ba119ea0b3ab30acb2ced68c5c1716f11ac02`. Chỉ lưu định danh phục vụ đối chiếu. Các bản chạy thử được dọn khỏi máy theo yêu cầu. RC.9 đã cài và hồ sơ thật được giữ riêng. Chưa tạo ZIP Portable phát hành hoặc Setup RC.10.
+
+### Ba lượt trên cùng hồ sơ thử riêng
+
+1. V2 không phản hồi trong thời gian thăm dò, V1 được chấp nhận. Android báo đang chuẩn bị. Có `SYNC_V1_PACKAGE_RECEIVED`, sau khoảng 174 ms có `SYNC_V1_DOWNLOAD_FAILED`. Chưa xác định nguyên nhân tải lỗi. Sau đó nhiều lần `SYNC_CURSOR_HELD` đi kèm ngắt WebSocket tức thì. Fixture loopback tái hiện trang hỏng ngắt cả kênh nhận tin trực tiếp. Sau khi sửa, vẫn giữ mốc cũ, không yêu cầu trang kế tiếp từ trang lỗi và kênh khác nhận được tin.
+2. local1 đã tách các mã lỗi tải và sửa vòng ngắt kết nối. Người thử đồng ý trên Android, điện thoại vẫn chuẩn bị khi Nhevio hết 90 giây. Có `SYNC_CORRELATION_MISSING`, `SYNC_CONFIRMATION_TIMEOUT`, chưa có gói mới. Không gán mọi sự kiện thiếu mã lượt cho thao tác đồng ý.
+3. local2 dành một khoảng chờ gói tối đa 180 giây từ tín hiệu dương V1 đầu tiên trong cửa sổ chờ ban đầu. Tín hiệu này không cấp quyền và không được dùng làm kết quả đồng bộ. Có `SYNC_V1_PREPARATION_WAIT`, `SYNC_V1_PACKAGE_RECEIVED`, rồi `phone_sync` kết thúc với `ok=true`. Gói tới khoảng 78,5 giây sau khi V1 được chấp nhận, vẫn trong 90 giây cũ. Chưa chứng minh thay đổi thời gian là nguyên nhân thành công. V2 vẫn không phản hồi. Chưa giải thích được mã Android `-1` ở các bản trước.
+
+### Tiếp quản
+
+- Người thử nghi số thành viên nhóm chưa đúng. Chưa có cặp số đối chứng. Kiểm tra `src/gui/workspace.rs` ưu tiên độ dài `group_members_map` và `src/gui.rs` ghi `members.len()` vào `presentation.member_count`. Đối chiếu tổng do nguồn nhóm cung cấp với số bản ghi đã tải, trường hợp phân trang, danh sách rỗng, tải lại và khởi động lại. Tái hiện bằng dữ liệu tổng hợp trước khi sửa. Không đưa tên nhóm, thành viên hoặc ảnh chat vào Git.
+- Chưa thử mở lại **sau lần nhập thành công**, hủy giữa chừng rồi thử lại và đối chiếu từng tin mẫu không trùng trên máy thật. Chờ thiết bị được phép thử và dịch vụ sẵn sàng. Không lấy số tin mới hay số hội thoại đang nạp làm tiêu chí duy nhất.
+- Xem [điều tra đã hoàn thành](RC10_SYNC_INVESTIGATION.md), [giới hạn V1](re-notes/android-v1-controls.md) và [chẩn đoán](RUNTIME_LOG_SPEC.md). Chỉ thu mã bước đã lọc. Tiếp tục giữ xác nhận Android, giới hạn dịch vụ và hồ sơ RC.9. Không sử dụng tài khoản thật trên Cloud.
+
 ## RC.10 · Các mốc sau d36f249
 
 - Kiểm tra [ma trận bằng chứng](RC10_SYNC_INVESTIGATION.md). Đã sửa xử lý trang điều khiển lồng nhau, kiểm tra tương quan và chặn gửi yêu cầu khởi tạo lần hai sau lỗi. Đã chạy kiểm thử đích Lite cùng kiểm thử thư viện, mute và 8 quy tắc.
