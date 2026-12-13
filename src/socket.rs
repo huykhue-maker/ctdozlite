@@ -805,7 +805,11 @@ async fn run_once(
                     }
                 };
                 use crate::chat::control_page::{field, page};
-                let node = page(&payload).ok_or_else(|| anyhow::anyhow!("Invalid control page"))?;
+                // The parser already recorded SyncCursorHeld. Do not acknowledge this
+                // page, request its successor or disconnect unrelated live queues.
+                let Some(node) = page(&payload) else {
+                    continue;
+                };
                 let cursor = extract_queue_cursor(cmd, sub_cmd, &payload);
                 if cmd == CMD_HAS_MSG {
                     if let (Some(qid), Some(ids)) = (

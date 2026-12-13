@@ -102,6 +102,26 @@ async fn reconnect_uses_saved_cursor_and_respects_denial_and_cooldown() {
         CMD_CTRL_PULL_CTRL
     );
 
+    // A rejected control page must neither move the cursor nor break other queues.
+    let invalid = json!({"data":{"controls":"broken","lastActionId":"99","more":1}});
+    let direct = json!({"data":{"lastActionId":"7"}});
+    for (cmd, payload) in [
+        (CMD_CTRL_PULL_CTRL, &invalid),
+        (CMD_CTRL_PULL_CTRL, &invalid),
+        (CMD_PUSH_MSG_1_1, &direct),
+    ] {
+        ws.send(Message::Binary(encode_frame(cmd, 1, 1, Some(payload)).into()))
+            .await
+            .unwrap();
+    }
+    let next_event = timeout(DEADLINE, events.recv())
+        .await
+        .expect("a held page disconnected the live stream")
+        .unwrap();
+    assert_eq!(next_event.cmd, CMD_PUSH_MSG_1_1);
+    assert_eq!(next_event.payload, direct);
+    assert!(timeout(Duration::from_millis(100), ws.next()).await.is_err());
+
     reconnect_after_resume();
     let (stream, _) = timeout(DEADLINE, listener.accept()).await.unwrap().unwrap();
     let mut ws = timeout(DEADLINE, tokio_tungstenite::accept_async(stream))
