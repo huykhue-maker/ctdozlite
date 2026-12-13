@@ -1987,7 +1987,7 @@ impl MessageStore {
              VALUES (?1, ?2, ?3, ?4, CASE WHEN ?5 < 0 THEN 0 ELSE ?5 END, CASE WHEN ?6 < 0 THEN 0 ELSE ?6 END, ?7, ?8)
              ON CONFLICT(thread_id) DO UPDATE SET
                  name = CASE
-                     WHEN threads.last_ts > excluded.last_ts AND ?9 = 0
+                     WHEN threads.last_ts > excluded.last_ts
                           AND TRIM(COALESCE(threads.name, '')) != '' THEN threads.name
                      WHEN excluded.contact_name != 0
                           AND excluded.name IS NOT NULL AND TRIM(excluded.name) != ''
@@ -2017,7 +2017,7 @@ impl MessageStore {
                      ELSE COALESCE(NULLIF(threads.name, ''), excluded.name)
                  END,
                  contact_name = CASE
-                     WHEN threads.last_ts > excluded.last_ts AND ?9 = 0 THEN threads.contact_name
+                     WHEN threads.last_ts > excluded.last_ts THEN threads.contact_name
                      WHEN excluded.contact_name != 0
                           AND excluded.name IS NOT NULL AND TRIM(excluded.name) != ''
                      THEN 1
@@ -2036,6 +2036,13 @@ impl MessageStore {
                      ELSE excluded.vanish_started_at_sec
                  END,
                  last_read_msg_id = CASE
+                     WHEN threads.last_ts > excluded.last_ts AND threads.is_group != excluded.is_group
+                     THEN threads.last_read_msg_id
+                     WHEN threads.last_read_msg_id NOT GLOB '*[^0-9]*'
+                          AND excluded.last_read_msg_id NOT GLOB '*[^0-9]*'
+                          AND (length(ltrim(threads.last_read_msg_id, '0')), ltrim(threads.last_read_msg_id, '0'))
+                            > (length(ltrim(excluded.last_read_msg_id, '0')), ltrim(excluded.last_read_msg_id, '0'))
+                     THEN threads.last_read_msg_id
                      WHEN excluded.last_read_msg_id IS NOT NULL AND excluded.last_read_msg_id != ''
                      THEN excluded.last_read_msg_id
                      ELSE threads.last_read_msg_id
@@ -2503,13 +2510,16 @@ impl MessageStore {
     pub fn hydrate_thread_summaries(&self, threads: &mut Vec<Thread>) -> Result<()> {
         use rusqlite::OptionalExtension;
 
-        self.merge_stored_thread_metadata(threads)?;
+        let conflicts = self.merge_stored_thread_metadata(threads)?;
         let mut latest = self.conn.prepare(
             "SELECT msg_id, COALESCE(sender_id, ''), COALESCE(sender_name, ''),
                     COALESCE(substr(text, 1, 512), ''), ts, COALESCE(is_outgoing, 0)
              FROM messages WHERE thread_id = ?1 ORDER BY ts DESC LIMIT 1",
         )?;
         for thread in threads {
+            if conflicts.contains(&thread.id) {
+                continue;
+            }
             let row = latest
                 .query_row([&thread.id], |row| {
                     Ok((
@@ -2524,7 +2534,9 @@ impl MessageStore {
                 .optional()?;
             if let Some((id, sender_id, sender, text, ts, outgoing)) = row {
                 let meta = &mut thread.presentation;
-                if thread.preview.is_empty() || ts > meta.last_message_ts {
+                let stored = crate::clock::normalize_ts_ms(ts);
+                let live = crate::clock::normalize_ts_ms(meta.last_message_ts);
+                if stored > live || (stored == live && thread.preview.is_empty()) {
                     if !text.is_empty() {
                         thread.preview = text.replace('\n', " ");
                     }
@@ -2544,33 +2556,45 @@ impl MessageStore {
         Ok(())
     }
 
-    fn merge_stored_thread_metadata(&self, threads: &mut Vec<Thread>) -> Result<()> {
+    // A conversation ID alone cannot resolve a direct/group collision. Never
+    // copy the other conversation's preview, read point or rows into a live chat.
+    fn merge_stored_metadata(&self, thread: &mut Thread, st: &StoredThread, contact: bool) -> bool {
+        let live = thread.messages.iter().map(|m| crate::clock::normalize_ts_ms(m.ts))
+            .fold(crate::clock::normalize_ts_ms(thread.presentation.last_message_ts), i64::max);
+        if thread.is_group != st.is_group && (live > 0 || thread.is_group) {
+            crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::SyncMappingConflict);
+            return false;
+        }
+        let stale = live > crate::clock::normalize_ts_ms(st.last_ts);
+        let placeholder = thread.name.trim().is_empty()
+            || crate::chat::is_placeholder_thread_name(&thread.name, &thread.id)
+            || crate::chat::is_generic_thread_name(&thread.name);
+        if contact && (!stale || placeholder) {
+            crate::chat::adopt_thread_name(thread, st.name.clone(), true);
+        } else if !thread.presentation.contact_name && placeholder && !st.name.trim().is_empty()
+            && !crate::chat::is_placeholder_thread_name(&st.name, &st.thread_id)
+        {
+            thread.name = st.name.clone();
+        }
+        thread.is_group = st.is_group;
+        apply_stored_vanish(thread, st, self);
+        merge_stored_read_point(&mut thread.unread, &st.last_read_msg_id);
+        true
+    }
+
+    fn merge_stored_thread_metadata(&self, threads: &mut Vec<Thread>) -> Result<std::collections::HashSet<String>> {
+        let mut conflicts = std::collections::HashSet::new();
         crate::chat::deduplicate_threads(threads, None);
 
-        let stored_threads = self.all_threads_with_contact_flag().unwrap_or_default();
+        let stored_threads = self.all_threads_with_contact_flag()?;
         for (st, st_contact_name) in stored_threads {
             if st.thread_id.is_empty() || st.thread_id == "0" {
                 continue;
             }
             if let Some(existing) = threads.iter_mut().find(|t| t.id == st.thread_id) {
-                if !st.name.trim().is_empty() {
-                    if st_contact_name {
-                        crate::chat::adopt_thread_name(existing, st.name.clone(), true);
-                    } else if !existing.presentation.contact_name
-                        && !crate::chat::is_placeholder_thread_name(&st.name, &st.thread_id)
-                        && (existing.name.trim().is_empty()
-                            || crate::chat::is_placeholder_thread_name(&existing.name, &existing.id)
-                            || crate::chat::is_generic_thread_name(&existing.name))
-                    {
-                        existing.name = st.name.clone();
-                    }
+                if !self.merge_stored_metadata(existing, &st, st_contact_name) {
+                    conflicts.insert(st.thread_id);
                 }
-                existing.is_group = existing.is_group || st.is_group;
-                apply_stored_vanish(existing, &st, self);
-                // Khôi phục read-point đã lưu (#119, #565): chỉ tiến, không lùi.
-                // SQLite có thể giữ 100 trong khi RAM đã 200 (đọc tiếp sau hydrate):
-                // gán thẳng sẽ đếm lại tin 150 thành unread.
-                merge_stored_read_point(&mut existing.unread, &st.last_read_msg_id);
             } else if !st.is_group
                 && st.name.contains("Cloud của tôi")
                 && threads
@@ -2626,7 +2650,7 @@ impl MessageStore {
             }
         }
 
-        Ok(())
+        Ok(conflicts)
     }
 
     /// Hydrate `threads` with persisted threads and message history from SQLite.
@@ -2636,7 +2660,7 @@ impl MessageStore {
         threads: &mut Vec<Thread>,
         limit_per_thread: usize,
     ) -> Result<usize> {
-        self.merge_stored_thread_metadata(threads)?;
+        let conflicts = self.merge_stored_thread_metadata(threads)?;
 
         // Primary-key lookups for the messages actually in memory. This used to load every
         // (msg_id, thread_id) row in the database into a HashMap on each call. One transaction
@@ -2657,6 +2681,9 @@ impl MessageStore {
 
         let mut loaded_count = 0;
         for t in threads.iter_mut() {
+            if conflicts.contains(&t.id) {
+                continue;
+            }
             let (_, added) = self.hydrate_thread_messages(
                 t,
                 limit_per_thread,
@@ -2690,21 +2717,9 @@ impl MessageStore {
     /// Returns an error if SQLite queries or the read transaction fail.
     pub fn hydrate_single_thread(&self, thread: &mut Thread, limit: usize) -> Result<usize> {
         if let Some((st, st_contact_name)) = self.thread_with_contact_flag(&thread.id)? {
-            if !st.name.trim().is_empty() {
-                if st_contact_name {
-                    crate::chat::adopt_thread_name(thread, st.name.clone(), true);
-                } else if !thread.presentation.contact_name
-                    && !crate::chat::is_placeholder_thread_name(&st.name, &st.thread_id)
-                    && (thread.name.trim().is_empty()
-                        || crate::chat::is_placeholder_thread_name(&thread.name, &thread.id)
-                        || crate::chat::is_generic_thread_name(&thread.name))
-                {
-                    thread.name = st.name.clone();
-                }
+            if !self.merge_stored_metadata(thread, &st, st_contact_name) {
+                return Ok(0);
             }
-            thread.is_group = thread.is_group || st.is_group;
-            apply_stored_vanish(thread, &st, self);
-            merge_stored_read_point(&mut thread.unread, &st.last_read_msg_id);
         }
 
         let tx = self

@@ -841,7 +841,7 @@ async fn run_once(
                     let id = format!("req_{req_id}");
                     req_id += 1;
                     send_with_deadline(&mut ws, Message::Binary(
-                        pull_next_frame(cmd, sub_cmd, &id, last_id, pre_ids.unwrap_or_else(|| json!([]))).into(),
+                        pull_next_frame(cmd, sub_cmd, &id, last_id, pre_ids.unwrap_or_else(|| json!([]))),
                     )).await?;
                     trace(format!("-> pull next {qkey} {id}"));
                 }
