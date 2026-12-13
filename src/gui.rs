@@ -8019,6 +8019,24 @@ pub mod testkit_fixture {
             let visuals = &style.visuals;
             let foreground = palette(visuals.dark_mode).text_primary;
             assert!(super::theme::contrast_ratio(foreground, visuals.panel_fill) >= 4.5);
+            let p = palette(visuals.dark_mode);
+            for (fg, bg) in [
+                (p.bubble_in_text, p.bubble_in_bg),
+                (p.bubble_in_meta, p.bubble_in_bg),
+                (p.bubble_out_text, p.bubble_out_bg),
+                (p.bubble_out_meta, p.bubble_out_bg),
+                (p.text_primary, p.bg_input),
+                (p.text_secondary, p.bg_selected),
+                (p.text_muted, p.bg_elevated),
+            ] {
+                assert!(super::theme::contrast_ratio(fg, bg) >= 4.5, "{theme:?} {fg:?} {bg:?}");
+            }
+            if p.is_dark {
+                for bg in [p.bg_selected, p.bg_sidebar, p.bg_hover, p.bg_elevated, p.bg_input] {
+                    assert!(super::theme::contrast_ratio(p.text_muted, bg) >= 4.5);
+                    assert!(super::theme::contrast_ratio(p.primary, bg) >= 4.5);
+                }
+            }
             if cfg!(feature = "lite") {
                 let controls = palette(visuals.dark_mode);
                 assert!(super::theme::contrast_ratio(controls.primary_fg, controls.primary) >= 4.5);

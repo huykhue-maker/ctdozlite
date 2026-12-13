@@ -1,5 +1,9 @@
 # Việc còn xác minh
 
+## RC.10 · Giao diện tối
+
+Ảnh minh họa và fixture Linux không chứng minh độ khớp với từng phiên bản Zalo PC. Còn phải kiểm tra Windows, DPI, System theme và màu do người dùng đặt. Hình xem trước Dark trong Settings cũng đổi màu khi ứng dụng đang ở Light.
+
 ## RC.10 · Thành viên nhóm
 
 Đã sửa đường ghi đè tổng bằng kích thước danh sách. Chưa đối chứng nhóm thật trên Windows. Snapshot cũ có tổng đúng bằng độ dài danh sách nhưng thiếu dấu xác minh có thể từng bị ghi đè. Hiển thị chưa rõ tổng tới khi có metadata tin cậy. Danh sách một phần không chứng minh đã tải đủ hồ sơ. Xem kịch bản ngắt mạng, làm mới, chuyển tài khoản và khởi động lại trong HANDOVER.md.

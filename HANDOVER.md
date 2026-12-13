@@ -1,5 +1,11 @@
 # Bàn giao Zalo Lite
 
+## RC.10 · Dark Mode
+
+TestKitFixture trên Linux Xvfb 1160 × 720 với dữ liệu tổng hợp, hai cảnh chat và settings ở cả hai chế độ. Ảnh Light khác ở thời gian động và hình xem trước Dark trong Settings. Kiểm thử tương phản fixture đã qua. Xem DESIGN_SYSTEM.md về nguồn và màu lấy mẫu.
+
+Trên Windows x64 kiểm tra 100%, 125% và 150% DPI, chuyển Light → Dark → System, mở Settings và menu, di chuột, chọn hội thoại và kiểm tra tin đến, tin đi, thời gian, ô nhập, logo và tên ứng dụng. Đổi màu nhấn và bong bóng, khởi động lại, kiểm tra tùy chỉnh còn hiệu lực rồi khôi phục mặc định. Không nghiệm thu nếu chữ bị cắt, khó đọc hoặc màu tùy chỉnh bị ghi đè.
+
 ## RC.10 · Thành viên nhóm sau mốc 5392831
 
 Đã tái hiện bằng dữ liệu tổng hợp ba lỗi ở bản gốc gồm ID trùng, mất tổng khi hợp nhất và danh sách rỗng có tổng bằng 0 không cập nhật. Worker cũ còn biến lỗi thành danh sách rỗng và GUI gán độ dài cho tổng. Bản sửa chỉ nhận tổng từ totalMember, giữ riêng số ID, độ đầy đủ, kết quả tải hồ sơ và chủ sở hữu lượt tải. Hai nhãn dùng chung member_summary. Không thêm phân trang. Hồi quy ở rc10_group_members và rc10_correctness_log.

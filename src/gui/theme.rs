@@ -85,39 +85,40 @@ impl ThemePalette {
     }
 
     pub(super) fn dark() -> Self {
-        // Atom One Dark + WCAG 2.1 AA compliant contrast tokens (>= 4.5:1)
+        // Shared charcoal surfaces and blue accents. See DESIGN_SYSTEM.md.
+        let rgb = Color32::from_rgb;
         Self {
             is_dark: true,
-            bg_app: Color32::from_rgb(34, 38, 43),          // #22262B
-            bg_sidebar: Color32::from_rgb(34, 38, 43),      // #22262B
-            bg_chat_canvas: Color32::from_rgb(29, 32, 37),  // #1D2025
-            bg_elevated: Color32::from_rgb(40, 45, 51),     // #282D33
-            bg_hover: Color32::from_rgb(46, 51, 58),        // #2E333A
-            bg_selected: Color32::from_rgb(31, 52, 77),     // #1F344D
-            bg_input: Color32::from_rgb(26, 29, 34),        // #1A1D22 (darker than bg_elevated)
-            bg_input_track: Color32::from_rgb(31, 35, 41),  // #1F2329 segmented track
-            border: Color32::from_rgb(55, 61, 69),          // #373D45
-            text_primary: Color32::from_rgb(230, 233, 238), // #E6E9EE
-            text_secondary: Color32::from_rgb(170, 178, 190), // #AAB2BE
-            text_muted: Color32::from_rgb(142, 150, 164),   // #8E96A4 (4.66-5.48:1)
-            primary: Color32::from_rgb(37, 99, 235),        // #2563EB (5.17:1 with white)
-            primary_hover: Color32::from_rgb(96, 165, 250), // #60A5FA (4.99-5.51:1 on dark)
-            accent_online: Color32::from_rgb(74, 222, 128), // #4ADE80 (7.96-9.37:1 on dark)
-            danger: Color32::from_rgb(220, 38, 38),         // #DC2626 (4.83:1 with white)
-            danger_text: Color32::from_rgb(248, 113, 113),  // #F87171 (5.02-5.91:1 on dark)
-            warning: Color32::from_rgb(251, 191, 36),       // #FBBF24 (8.31-9.79:1 on dark)
-            reaction_star: Color32::from_rgb(251, 191, 36), // #FBBF24
-            code_bg: Color32::from_rgb(22, 25, 29),         // #16191D
-            link_text: Color32::from_rgb(96, 165, 250),     // #60A5FA
-            primary_fg: Color32::WHITE,
-            bubble_out_bg: Color32::from_rgb(31, 52, 77),     // #1F344D
-            bubble_out_text: Color32::from_rgb(235, 240, 246), // #EBF0F6
-            bubble_out_meta: Color32::from_rgb(157, 178, 204), // #9DB2CC (5.84:1)
-            bubble_in_bg: Color32::from_rgb(40, 45, 51),      // #282D33
-            bubble_in_border: Color32::from_rgb(55, 61, 69),  // #373D45
-            bubble_in_text: Color32::from_rgb(230, 233, 238), // #E6E9EE
-            bubble_in_meta: Color32::from_rgb(150, 159, 174), // #969FAE (5.20:1)
-        }.with_lite_identity()
+            bg_app: rgb(20, 22, 26),
+            bg_sidebar: rgb(27, 30, 35),
+            bg_chat_canvas: rgb(20, 22, 26),
+            bg_elevated: rgb(37, 40, 46),
+            bg_hover: rgb(50, 54, 61),
+            bg_selected: rgb(35, 63, 98),
+            bg_input: rgb(32, 35, 40),
+            bg_input_track: rgb(25, 27, 32),
+            border: rgb(66, 72, 80),
+            text_primary: rgb(237, 240, 245),
+            text_secondary: rgb(197, 204, 214),
+            text_muted: rgb(175, 185, 200),
+            primary: rgb(121, 182, 255),
+            primary_hover: rgb(164, 207, 255),
+            accent_online: rgb(74, 222, 128),
+            danger: rgb(220, 38, 38),
+            danger_text: rgb(255, 147, 147),
+            warning: rgb(251, 191, 36),
+            reaction_star: rgb(251, 191, 36),
+            code_bg: rgb(16, 18, 22),
+            link_text: rgb(154, 206, 255),
+            primary_fg: rgb(10, 27, 49),
+            bubble_out_bg: rgb(31, 52, 77),
+            bubble_out_text: rgb(238, 245, 255),
+            bubble_out_meta: rgb(190, 211, 239),
+            bubble_in_bg: rgb(40, 45, 51),
+            bubble_in_border: rgb(66, 72, 80),
+            bubble_in_text: rgb(237, 240, 245),
+            bubble_in_meta: rgb(175, 185, 200),
+        }
     }
 
     pub(super) fn light() -> Self {
@@ -164,42 +165,21 @@ impl ThemePalette {
     #[cfg(feature = "lite")]
     fn with_lite_identity(mut self) -> Self {
         let rgb = Color32::from_rgb;
-        if self.is_dark {
-            self.bg_app = rgb(18, 30, 31);
-            self.bg_sidebar = rgb(22, 36, 37);
-            self.bg_chat_canvas = rgb(15, 25, 27);
-            self.bg_elevated = rgb(27, 43, 43);
-            self.bg_hover = rgb(33, 54, 52);
-            self.bg_selected = rgb(33, 65, 58);
-            self.bg_input = rgb(16, 28, 29);
-            self.bg_input_track = rgb(20, 34, 35);
-            self.border = rgb(52, 74, 73);
-            self.text_primary = rgb(224, 239, 235);
-            self.text_secondary = rgb(174, 202, 195);
-            self.text_muted = rgb(143, 174, 167);
-            self.primary = rgb(114, 210, 181);
-            self.primary_hover = rgb(164, 232, 211);
-            self.primary_fg = rgb(15, 40, 35);
-            self.bubble_out_bg = rgb(28, 67, 59);
-            self.bubble_out_text = self.text_primary;
-            self.bubble_out_meta = self.text_secondary;
-        } else {
-            self.bg_app = rgb(245, 249, 248);
-            self.bg_sidebar = rgb(246, 250, 249);
-            self.bg_chat_canvas = rgb(234, 243, 240);
-            self.bg_hover = rgb(233, 244, 240);
-            self.bg_selected = rgb(216, 239, 230);
-            self.bg_input_track = rgb(225, 239, 234);
-            self.border = rgb(198, 218, 212);
-            self.text_primary = rgb(23, 45, 42);
-            self.text_secondary = rgb(63, 85, 79);
-            self.text_muted = rgb(74, 100, 94);
-            self.primary = rgb(18, 100, 84);
-            self.primary_hover = rgb(14, 79, 69);
-            self.bubble_out_bg = rgb(210, 237, 226);
-            self.bubble_out_text = self.text_primary;
-            self.bubble_out_meta = self.text_secondary;
-        }
+        self.bg_app = rgb(245, 249, 248);
+        self.bg_sidebar = rgb(246, 250, 249);
+        self.bg_chat_canvas = rgb(234, 243, 240);
+        self.bg_hover = rgb(233, 244, 240);
+        self.bg_selected = rgb(216, 239, 230);
+        self.bg_input_track = rgb(225, 239, 234);
+        self.border = rgb(198, 218, 212);
+        self.text_primary = rgb(23, 45, 42);
+        self.text_secondary = rgb(63, 85, 79);
+        self.text_muted = rgb(74, 100, 94);
+        self.primary = rgb(18, 100, 84);
+        self.primary_hover = rgb(14, 79, 69);
+        self.bubble_out_bg = rgb(210, 237, 226);
+        self.bubble_out_text = self.text_primary;
+        self.bubble_out_meta = self.text_secondary;
         self.link_text = self.primary_hover;
         self.bubble_in_bg = self.bg_elevated;
         self.bubble_in_border = self.border;

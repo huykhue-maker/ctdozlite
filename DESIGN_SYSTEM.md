@@ -4,10 +4,23 @@ Biểu tượng là chữ N trong bong bóng thoại. Xanh ngọc đậm #124D4C
 
 Typographic mặc định dùng Be Vietnam Pro đi kèm và font fallback Unicode hiện có. Dùng ngữ nghĩa palette của egui với bề mặt ứng dụng, sidebar, khung hội thoại, selection, input, nút chính, thông báo và metadata tin nhắn. Ưu tiên màu đủ tương phản, focus nhìn thấy được, padding theo bội 4 DIP và không dùng blur. Test ảnh bằng hồ sơ tổng hợp trước khi coi thay đổi bố cục đạt.
 
-- Bề mặt sáng dùng trắng pha xanh và chữ xanh than. Bề mặt tối dùng xanh than, tên cuộc trò chuyện sáng và điểm nhấn bạc hà. Màu nút và chữ trên nút được tách riêng.
+- Bề mặt sáng dùng trắng pha xanh và chữ xanh than. Bề mặt tối dùng xám than, tên cuộc trò chuyện sáng và điểm nhấn xanh dương. Màu nút và chữ trên nút được tách riêng.
 - QR và số điện thoại dùng điều khiển chọn tab của egui. Bố cục hai cột xuất hiện từ 760 DIP. Ở cửa sổ hẹp, logo và form xếp dọc trong vùng cuộn.
 - Dùng palette cho sidebar, tìm kiếm, bong bóng, khung soạn tin, menu, popup cuộc gọi và Settings. Hội thoại có tiêu đề rõ và màn hình trống chỉ hướng dẫn bước tiếp theo.
 
 RC.3 kiểm tra giao diện hội thoại, tệp đính kèm, xem ảnh, cuộc gọi, Cài đặt và thông báo trong ứng dụng bằng widget production ở chế độ xem trước. Dải Cài đặt hẹp giữ nhãn trợ năng và tooltip khi dùng icon. Nút gửi, badge chưa đọc và phóng ảnh sử dụng màu chữ của palette. Viền focus hỗ trợ điều hướng trên các nút được vẽ riêng.
 
 Để tạo lại fixture giao diện, build `TestKitFixture` với `--no-default-features --features lite,testkit-ui-preview`. Chạy `TestKitFixture --preview-ui <thư-mục-mới-tuyệt-đối> <chat|attachment|image|call|settings|toast> <dark|light> [rộng] [cao]`. Fixture tạo thư mục mới và không khởi động worker phiên. Kiểm thử widget cuộc gọi không cần thiết bị nghe gọi. Thử toast và cơ chế thông báo desktop Windows trong các lượt riêng. ZIP chỉ có fixture benchmark `testkit-fixtures`.
+
+## RC.10 · Dark Mode
+
+Nguồn màu là [ảnh giới thiệu Dark Mode của Zalo PC trong bản phân phối công khai](https://github.com/kenshichi/ZaloPC4Linux/blob/HEAD/pc-dist/assets/inapp-welcome-screen-06-darkmode.336078e876ae12bf42474586745397f0.png), Git blob `b22420e02951b386387dbb1b3f900ef3150609ce`. Ảnh minh họa tính năng qua kho bên thứ ba, chưa xác minh bằng ảnh chụp trực tiếp từ Windows của nhà phát hành. [Ảnh giao diện song song](https://github.com/nguyendaihoanh/zalo-pc-oa-switcher/blob/main/docs/screenshots/song-song.png) là bản dựng HTML, chỉ tham khảo cách phân lớp. Không đưa tài sản của bên thứ ba vào ứng dụng.
+
+| Vùng | Mẫu sRGB trên ảnh 1826 × 1326, gốc trái trên |
+| --- | --- |
+| Thanh dọc và nền chat | #14161A tại (204,620) và (1160,448) |
+| Danh sách | #1B1E23 tại (461,851) |
+| Tin nhận | #282D33 tại (951,880) |
+| Tin gửi | #1F344D tại (1456,1027) |
+
+Những màu khác là lựa chọn xấp xỉ cho Nhevio. Ví dụ vùng chọn #233F62, hover #32363D, ô nhập #202328, hộp thoại #25282E, viền #424850, chữ #EDF0F5, điểm nhấn #79B6FF. Áp dụng trong ThemePalette::dark cho Lite và Full. Light và các tùy chỉnh vẫn qua đường xử lý hiện hành. Kiểm thử fixture yêu cầu tương phản ít nhất 4,5:1 cho các cặp chữ và nền được kiểm tra.
