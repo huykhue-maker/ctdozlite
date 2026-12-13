@@ -4722,6 +4722,8 @@ impl ZaloGuiApp {
                 }
             }
         }
+        use crate::lifecycle_diagnostics::images::{count, Stage};
+        count(&key, Stage::Uploaded);
         let tex = ctx.load_texture(&key, image, options);
         install_uploaded_texture(
             &mut self.sticker_textures,
@@ -6340,6 +6342,8 @@ impl ZaloGuiApp {
                             key,
                             PendingTextureUpload { image, backup: None },
                         ) {
+                            use crate::lifecycle_diagnostics::images::{count, Stage};
+                            count(&evicted, Stage::QueueEviction);
                             self.loading_stickers.remove(&evicted);
                         }
                     }

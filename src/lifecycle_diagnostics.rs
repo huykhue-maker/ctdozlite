@@ -427,6 +427,7 @@ pub(crate) fn first_window(scale: Option<f32>, gl: Option<&eframe::glow::Version
 }
 
 mod correctness;
+pub(crate) mod images;
 pub use correctness::{Check, Finding, RosterCheck};
 pub(crate) use correctness::{Evidence, roster_unavailable, stale_roster, operation_id};
 
@@ -752,6 +753,7 @@ fn writer(rt: &Runtime, mut file: LogFile) {
             let dropped = rt.dropping.swap(0, Relaxed);
             file.write(rt.session, Event::Aggregate, json!({
                 "gui_updates":FRAMES.drain(),"drain":DRAIN.drain(),"texture_uploads":TEXTURES.drain(),
+                "image_stages":images::drain(),
                 "texture_cache":TEXTURE_CACHE.lock().ok().and_then(|snapshot| *snapshot),
                 "texture_evictions":TEXTURE_EVICTIONS.swap(0, Relaxed),
                 "frame_bucket_upper_ms":FRAME_MS,

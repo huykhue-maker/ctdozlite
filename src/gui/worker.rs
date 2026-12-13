@@ -6024,6 +6024,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::FetchStickerImage { key, url } => {
+                            use crate::lifecycle_diagnostics::images::{count, http_failure, Stage};
+                            count(&key, Stage::Requested);
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
@@ -6069,6 +6071,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
 
                                 let (bytes_opt, from_network, permanent_fail, decode_hint) =
                                     if let Ok(disk_bytes) = std::fs::read(&cache_path) {
+                                        count(&key, Stage::CacheHit);
                                         (Some(disk_bytes), false, false, url.clone())
                                     } else if !url.starts_with("http://")
                                         && !url.starts_with("https://")
@@ -6083,6 +6086,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         let fetch_url = crate::store::jxl_to_jpg_url(&url);
                                         let mut permanent = false;
                                         let mut hint = fetch_url.clone();
+                                        count(&key, Stage::Network);
                                         let mut body = match client
                                             .get(&fetch_url)
                                             .timeout(std::time::Duration::from_secs(12))
@@ -6092,17 +6096,22 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             .await
                                         {
                                             Ok(resp) if resp.status().is_success() => {
-                                                resp.bytes().await.ok()
+                                                resp.bytes().await.inspect_err(|_| count(&key, Stage::BodyError)).ok()
                                             }
                                             Ok(resp) => {
+                                                count(&key, http_failure(resp.status().as_u16()));
                                                 if matches!(resp.status().as_u16(), 403 | 404 | 410) {
                                                     permanent = true;
                                                 }
                                                 None
                                             }
-                                            Err(_) => None,
+                                            Err(error) => {
+                                                count(&key, if error.is_timeout() { Stage::Timeout } else { Stage::Transport });
+                                                None
+                                            }
                                         };
                                         if body.is_none() && fetch_url != url {
+                                            count(&key, Stage::Network);
                                             hint = url.clone();
                                             body = match client
                                                 .get(&url)
@@ -6114,15 +6123,17 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             {
                                                 Ok(resp) if resp.status().is_success() => {
                                                     permanent = false;
-                                                    resp.bytes().await.ok()
+                                                    resp.bytes().await.inspect_err(|_| count(&key, Stage::BodyError)).ok()
                                                 }
                                                 Ok(resp) => {
+                                                    count(&key, http_failure(resp.status().as_u16()));
                                                     if !matches!(resp.status().as_u16(), 403 | 404 | 410) {
                                                         permanent = false;
                                                     }
                                                     None
                                                 }
-                                                Err(_) => {
+                                                Err(error) => {
+                                                    count(&key, if error.is_timeout() { Stage::Timeout } else { Stage::Transport });
                                                     permanent = false;
                                                     None
                                                 }
@@ -6157,8 +6168,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             || bytes.starts_with(b"<?xml")
                                             || bytes.windows(5).any(|w| w == b"<svg "));
                                     if is_svg {
-                                        // SVG không decode được bằng image crate: fail vĩnh viễn,
-                                        // không xoá cache, bubble hiển thị link fallback (#5508).
+                                        // The raster image decoder cannot handle SVG. Keep the link fallback.
+                                        count(&key, Stage::DecodeError);
                                         let _ = gui_tx_clone.send(GuiEvent::StickerImageFailed {
                                             key,
                                             permanent: true,
@@ -6168,6 +6179,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     }
                                     let decoded = decode_image_with_fallback(&bytes, &decode_hint);
                                     let Some((mut dyn_img, transcoded_png)) = decoded else {
+                                        count(&key, Stage::DecodeError);
                                         if !from_network {
                                             // Corrupt cache entry: drop it so the next request refetches.
                                             let _ = std::fs::remove_file(&cache_path);
@@ -6179,9 +6191,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         ctx_clone.request_repaint();
                                         return;
                                     };
+                                    count(&key, Stage::Decoded);
                                     if from_network {
                                         let to_cache = transcoded_png.as_deref().unwrap_or(&bytes);
-                                        let _ = std::fs::write(&cache_path, to_cache);
+                                        if std::fs::write(&cache_path, to_cache).is_err() {
+                                            count(&key, Stage::CacheWriteError);
+                                        }
                                     }
                                     let max_dim = target_decode_max_dim(&key);
                                     if !key.starts_with("ava_")
@@ -6191,7 +6206,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     }
                                     {
                                         let mut rgba = dyn_img.to_rgba8();
-                                        // Apply smooth anti-aliased circular alpha mask for avatar textures (`ava_*`)
+                                        // Only legacy avatar keys use the circular alpha mask.
                                         if key.starts_with("ava_") {
                                             let side = rgba.width().min(rgba.height()).clamp(32, 160);
                                             let x0 = (rgba.width() - side) / 2;
