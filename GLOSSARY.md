@@ -2,7 +2,7 @@
 
 Ubiquitous language for `ctdozlite`. Use these terms verbatim in issues, ADRs, tests and code identifiers; do not drift to synonyms.
 
-> Purpose: keep protocol vocabulary, UI vocabulary and storage vocabulary aligned. Update via `/domain-modeling` when a term is resolved or renamed.
+> Purpose: keep protocol vocabulary, UI vocabulary and storage vocabulary aligned. When a term changes, follow the [domain standard](docs/standards/domain-docs.md).
 
 ## Session & Authentication
 
@@ -38,7 +38,7 @@ Ubiquitous language for `ctdozlite`. Use these terms verbatim in issues, ADRs, t
 
 | Term | Definition | Avoid |
 | :--- | :--- | :--- |
-| **Worker** | Tokio task owning all network, disk and crypto work; communicates with the UI via `WorkerCmd` / `WorkerEvent`. | "backend", "service" |
+| **Worker** | Tokio worker responsible for network, disk and crypto work. The GUI sends `WorkerCmd` and receives `GuiEvent`. | "backend", "service" |
 | **UI thread** | The egui/ratatui event loop; must never block on I/O. | "frontend" |
 | **Store** | Local SQLite database managed by `MessageStore`. | "cache" (cache is non-authoritative) |
 | **Call** | VoIP session (audio/video) handled by `src/call.rs` and `src/audio.rs`. | "phone" |

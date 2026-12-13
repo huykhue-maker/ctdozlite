@@ -1,8 +1,8 @@
 # Issue Tracking & Triage Standards
 
-Issues, specs and tickets live in **GitHub Issues** for `ctdoteam1110/ctdozlite`. Use the `gh` CLI for every operation.
+For Nhevio use [the fork](https://github.com/huykhue-maker/ctdozlite) and the [handover](../../HANDOVER.md#checkpoint). A GitHub Issue is optional for work that needs tracking across milestones. Use an existing issue when available. No ticket, label setup or particular client is required for a routine change. Publish issues or comments only when authorized. Verify the target repository first.
 
-> Source of truth for ticket state. Local markdown notes under `re-notes/` are evidence, never tickets.
+The examples below apply when using GitHub Issues. Use the installed GitHub integration or `gh` with the fork selected. Check that labels exist before applying them. Native sub-issues and Wayfinding are optional for larger efforts.
 
 ## 1. CLI Command Conventions
 
@@ -75,14 +75,14 @@ Canonical vocabulary consumed by `/triage`. Do not introduce synonyms.
 2. Link it to the parent:
 
    ```bash
-   CHILD_ID=$(gh api repos/ctdoteam1110/ctdozlite/issues/<child_number> --jq .id)
-   gh api --method POST repos/ctdoteam1110/ctdozlite/issues/<parent_number>/sub_issues -F sub_issue_id=$CHILD_ID
+   CHILD_ID=$(gh api repos/huykhue-maker/ctdozlite/issues/<child_number> --jq .id)
+   gh api --method POST repos/huykhue-maker/ctdozlite/issues/<parent_number>/sub_issues -F sub_issue_id=$CHILD_ID
    ```
 
 3. Query children:
 
    ```bash
-   gh api repos/ctdoteam1110/ctdozlite/issues/<parent_number>/sub_issues \
+   gh api repos/huykhue-maker/ctdozlite/issues/<parent_number>/sub_issues \
      --jq '.[] | "#\(.number): \(.title)"'
    ```
 
@@ -99,9 +99,9 @@ A ticket is actionable only when it carries:
 - [ ] One-sentence outcome (observable behaviour, not file inventory).
 - [ ] Reproduction or acceptance checklist.
 - [ ] Affected area label.
-- [ ] Evidence for protocol changes (capture path, `re-notes/` reference, server `error_code`).
+- [ ] Sanitized evidence for protocol changes (fixture, `re-notes/` reference, known server `error_code`).
 - [ ] Explicit non-goals when scope is easy to over-read.
 
 ## 7. Security Rule
 
-Never paste `session.json`, `zpw_sek`, `zpw_enk`, cookies, IMEI or raw captures containing them into an issue. Redact to `zpw_sek=<redacted>` and attach only sanitized excerpts.
+Use synthetic examples and minimal findings. Keep personal logs, identifiers, raw captures, credentials and session data out of issues. See the [security standard](security-and-cryptography.md).

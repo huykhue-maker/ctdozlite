@@ -12,7 +12,7 @@ Threat model: local desktop client holding a live Zalo session. The main risks a
 | `zpw_enk` (encryption key) | `session.json` | Same; derive AES key in memory only. |
 | Cookies / IMEI | `session.json` | Same; IMEI is a hardware identifier. |
 | Password | memory only | Never persist, never log. |
-| Raw captures | `re-notes/`, `dump/` | Must be sanitized before commit; `dump/` is gitignored. |
+| Raw captures | Outside Git | Commit only synthetic fixtures and sanitized technical conclusions. |
 
 `session.json` and `*.db` are gitignored and documented in `SESSION_SECURITY.md`. Both rules are non-negotiable.
 
@@ -71,9 +71,8 @@ Threat model: local desktop client holding a live Zalo session. The main risks a
 
 ## 6. Logging Rules
 
-- Log identifiers (`thread_id`, `msg_id`) and `error_code`; never cookies, tokens, passwords, phone numbers or message bodies of others.
-- Truncate raw payloads (`truncate(&text, 200)`) and redact known secret fields before logging.
-- Logs are local only; do not add remote telemetry without an ADR and explicit user consent.
+- Use the [Runtime Log allowlist](../../RUNTIME_LOG_SPEC.md) for diagnostic changes. Emit closed event codes, session-local operation IDs and necessary aggregates. Treat untrusted text as data. Never emit account, thread, message or device identifiers, credentials, personal paths, content, URLs, raw errors or payloads. Truncation and hashing do not grant permission to log them.
+- Keep diagnostics local. No auto-upload or telemetry. Share only intentionally reviewed evidence. Test the serialized result with synthetic sentinel values, including error paths.
 
 ---
 
@@ -81,14 +80,14 @@ Threat model: local desktop client holding a live Zalo session. The main risks a
 
 - `cargo audit` before a release; no known-vulnerable dependency ships.
 - Prefer `rustls` (already used) over native TLS for reproducibility.
-- Pin versions in `Cargo.lock`; review lockfile diffs in PRs.
-- New crypto, network or parsing crates need a one-line justification in the PR.
+- Pin versions in `Cargo.lock`; review lockfile diffs before committing.
+- New crypto, network or parsing crates need a one-line justification in the change record.
 
 ---
 
 ## 8. Release & Distribution
 
-- Release artifacts are built by CI from tagged commits; no local unsigned binary is published.
+- Keep public releases on the authorized tagged CI path. Never publish a local unsigned binary. A private Windows preview or an installer built locally for verification is not a public release. Apply the [Nhevio gates](../../PROJECT_SPEC.md#validation) before distribution.
 - Do not embed credentials, dev tokens or debug endpoints in release builds.
 - Keep `dump/`, `qr.png`, `call_relay.json`, `session*.json` out of packaging and artifacts.
 

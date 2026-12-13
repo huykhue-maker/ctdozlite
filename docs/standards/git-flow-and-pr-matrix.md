@@ -1,101 +1,28 @@
-# Git Flow & Pull Request Standards
+# Git and review for Nhevio
 
-## 1. Branch Naming
+Use the fork and branch in [AGENTS](../../AGENTS.md). Direct commits to `lite/implementation` are supported. A review branch or PR is optional unless requested. Base it on the verified working branch and target that same branch. Upstream branch, PR and tagging conventions do not authorize merging, publishing or running releases here.
 
-| Prefix | Use |
-| :--- | :--- |
-| `feature/<kebab-name>` | New capability. |
-| `fix/<kebab-name>` | Bug fix. |
-| `hotfix/<kebab-name>` | Production patch, branched from the release tag. |
-| `core/<kebab-name>` | Architecture, schema, protocol or crypto refactor (Tier 3). |
-| `docs/<kebab-name>` | Documentation only. |
-| `chore/<kebab-name>` | Tooling, deps, CI. |
+## Scale by the highest affected risk
 
-- Branch from `main`; keep branches short-lived.
-- One logical change per branch. Do not mix formatting sweeps with behaviour changes.
-- Rebase on `main` before opening the PR; no merge commits inside a feature branch.
+| Tier | Examples | Minimum evidence |
+| --- | --- | --- |
+| 1. Small | Typo, documentation, narrow presentation change | One observable criterion, focused diff review, relevant link, fixture or visual check. No separate plan. |
+| 2. Standard | Local defect, feature, refactor | Short outcome and non-goals, affected boundaries, regression and neighboring cases, focused review and results. Include a rollback note if state or behavior changes. |
+| 3. High | Architecture, protocol, crypto, account isolation, migrations, deletion, installer or release | Before coding, document alternatives, contracts, failure modes, migration and rollback. Use the [ADR index](../adr/README.md) for durable decisions. Review design and final diff independently. Require relevant platform evidence and human review before release or irreversible rollout. |
 
-## 2. Conventional Commits
+Escalate by impact even for a one-line patch. Split a broad change by independently testable user outcomes. Map each requirement to a change and a check. Identify conflicts, uncovered criteria and unnecessary work before implementation. Keep unresolved checks visible. Reuse an existing decision or handover. A new specification file per task is unnecessary.
 
-**Format**: `<type>(<scope>): <summary>` — header ≤ 72 characters, imperative mood, no trailing period.
+## Review and verification
 
-| Type | Use |
-| :--- | :--- |
-| `feat` | New user-visible capability. |
-| `fix` | Bug fix. |
-| `refactor` | Behaviour-preserving restructure. |
-| `perf` | Performance. |
-| `test` | Tests only. |
-| `docs` | Documentation. |
-| `chore` | Build, deps, tooling. |
-| `ci` | Workflows, packaging. |
-| `style` | Formatting only. |
+- Self-review each diff. For high risk or disputed behavior, give an authorized independent reviewer the acceptance criteria, base and candidate SHAs or exact patch, evidence and unresolved risks. Ask for correctness against scope first, then security, performance, failure paths and maintainability. Reviewers should inspect the source and challenge assumptions.
+- Record findings with severity, file or function, observable consequence and reproduction. Verify feedback against code. Fix blockers, rerun affected checks and request re-review of material changes. Document any disagreement with evidence. If independent review is unavailable, record it as pending, continue safe work and keep the relevant release gate open. Self-review and automated audit are distinct from independent review.
+- Use the [test matrix](testing-and-fixtures.md#checks). Record actual commands, platform, revision, results and remaining risks. A failed, skipped, stale or unavailable check cannot establish a pass. A PR, when used, can summarize what, why, how, verification and rollback with links to existing evidence.
 
-**Scopes** (lowercase, module-aligned): `auth`, `net`, `chat`, `media`, `call`, `ui`, `store`, `crypto`, `session`, `ci`, `docs`, `harness`.
+## Publish a checkpoint
 
-```
-feat(chat): add quote-reply rendering
-fix(session): clear expired zpw_sek before QR re-login
-refactor(store): move schema bootstrap into versioned migrations
-```
+1. Inspect status and diff. Stage only intended files. Review `git diff --cached` and run `git diff --cached --check`. Exclude private data, dumps, logs and build artifacts. Keep unrelated formatting separate.
+2. Make each validated change atomic. Use `<type>(<scope>): <imperative summary>` in English, at most 72 characters, no final period. Types include feat, fix, refactor, perf, test, docs, chore, ci and style. Use a module scope such as chat, store, gui, docs or ci. Explain why in short bullets. Mark breaking changes with `!` and link the decision.
+3. Existing authorization to implement, commit and push covers routine milestones in that scope. Do not demand another plan or confirmation. If publication is outside scope, keep the local result and state what remains. Never force-push over another contributor.
+4. Recheck the remote. If it advanced, reconcile without discarding work and revalidate the combined change. Push with `git push origin HEAD:refs/heads/lite/implementation` and compare the remote SHA to `git rev-parse HEAD`. Report local, pushed and CI status separately. Tagging, public release and destructive actions need their own authority.
 
-Rules:
-
-- Body explains **why**, not a file list; use concise `-` bullets.
-- One commit = one atomic, buildable change.
-- Breaking protocol/schema changes use `!` and an ADR link in the body: `feat(store)!: ...`.
-
-## 3. Adaptive 3-Tier PR Matrix
-
-| Tier | Scope & risk | Requirements |
-| :--- | :--- | :--- |
-| **Tier 1 — Patch** | Typo, comment, docs, dependency bump with no API change. | One-sentence summary, CI green. |
-| **Tier 2 — Standard** | Feature, bugfix, refactor, test. | Conventional Commits, 5-section PR body, tests pass, no new clippy warnings. |
-| **Tier 3 — Enterprise** | Protocol/cipher/schema change, breaking change, release packaging. | Atomic commits, ADR/RFC link, protocol evidence, human audit, manual verification steps. |
-
-### 5-Section PR Body (Tier 2+)
-
-```markdown
-## What
-- ...
-
-## Why
-- ...
-
-## How
-- ...
-
-## Verification
-- [ ] `cargo test --locked`
-- [ ] `cargo clippy --all-targets -- -D warnings`
-- [ ] Manual: <device / flow / observed error_code>
-
-## Risk & Rollback
-- ...
-```
-
-Tier 3 additionally requires: ADR link, capture/evidence reference (`re-notes/...`), and a rollback note for schema or protocol changes.
-
-## 4. Human Audit & Verification Protocol
-
-1. **Inspection & proposal only**: before committing, run `git status` and `git diff`; propose the atomic commit slicing plan and show the formatted Conventional Commit messages.
-2. **No secrets in the diff**: verify `session.json`, `*.db`, `dump/`, `qr.png` and logs are untracked.
-3. **Explicit confirmation required**: never run `git commit` / `git push` until a human approves.
-4. **Commit bodies** use short bullet points, not paragraphs.
-
-## 5. Review Checklist
-
-- [ ] Branch name matches the prefix table.
-- [ ] Commits are atomic and conventional; header ≤ 72 chars.
-- [ ] `cargo fmt --all` and `cargo clippy` clean for touched code.
-- [ ] `cargo test --locked` passes.
-- [ ] Docs/standards updated when behaviour or conventions change.
-- [ ] ADR added or referenced for Tier 3 decisions.
-- [ ] No secrets, logs, databases or capture dumps committed.
-- [ ] PR body follows the tier requirement.
-
-## 6. Releases
-
-- Release tags follow `v<major>.<minor>.<patch>`; `v*` triggers `.github/workflows/ci-release.yml`.
-- A release PR must list the artifact matrix and the tested platforms.
-- Never tag from a dirty worktree or an unsigned-off CI run.
+For optional topic branches use `feature/`, `fix/`, `hotfix/`, `core/`, `docs/` or `chore/` and a short kebab-case name. Public distribution follows the [product gates](../../PROJECT_SPEC.md#validation) and [security standard](security-and-cryptography.md). Upstream `v*` tags can trigger release automation.

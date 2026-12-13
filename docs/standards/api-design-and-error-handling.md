@@ -6,7 +6,7 @@ This project is a client, not a server. The "API" surface is three boundaries:
 | :--- | :--- | :--- |
 | **Zalo HTTP API** | outbound | `session.rs`, `chat.rs`, `login.rs`, `qr.rs`, `media.rs` |
 | **Zalo WebSocket** | bidirectional | `socket.rs` |
-| **UI ↔ Worker IPC** | in-process | `gui/worker.rs` (`WorkerCmd` / `WorkerEvent`) |
+| **UI ↔ Worker IPC** | in-process | `gui/worker.rs` (`WorkerCmd` / `GuiEvent`) |
 
 Plus local filesystem persistence (`store.rs`, `session.json`).
 
@@ -57,7 +57,7 @@ Rules:
 - **`?` over manual matching**; add `.context("...")` when the error crosses a module boundary.
 - **Never swallow errors silently.** `let _ = ...` is only acceptable for best-effort cleanup, and requires a Tier 2 comment.
 - **Never include secrets in error text** — no cookies, `zpw_sek`, `zpw_enk`, tokens or raw `session.json` fragments.
-- **User-facing messages are Vietnamese; log messages are English.**
+- Use Vietnamese for user-facing errors. Emit only [allowlisted diagnostic codes](security-and-cryptography.md#6-logging-rules).
 
 ---
 
@@ -93,7 +93,7 @@ Rules:
 
 ## 6. UI ↔ Worker IPC
 
-- The UI thread sends `WorkerCmd` and renders `WorkerEvent`; it never performs I/O (INV-3).
+- The UI thread sends `WorkerCmd`, applies `GuiEvent` and renders state. Keep blocking I/O off this thread (INV-3).
 - One command variant = one user intent. Do not add a generic `Do(String)` escape hatch.
 - Every command that can fail emits a terminal event (success or error); the UI must not hang on a dropped command.
 - Long-running tasks report progress events rather than blocking the channel.

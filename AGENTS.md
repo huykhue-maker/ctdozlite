@@ -1,100 +1,34 @@
-# AGENTS.md
+# Nhevio engineering entry point
 
-Operating guide for AI agents and humans working in this repository.
+Use this file for Codex Cloud, Codex Local, Google Antigravity and other agents. If the client does not discover it, open it explicitly. No framework, shared chat or local memory is required.
 
-## Project
+## Resume from GitHub
 
-`ctdozlite` (`zalo-rust`) is a native Zalo desktop client written in Rust: `egui` GUI, `ratatui` TUI, a Tokio worker for network I/O, and a local SQLite message store. No Node.js, no Electron, no Chromium.
+1. Check `git status -sb`, `git remote -v` and `git rev-parse HEAD`. Verify [huykhue-maker/ctdozlite](https://github.com/huykhue-maker/ctdozlite) and compare with `git ls-remote origin refs/heads/lite/implementation`. Fetch and fast-forward a clean checkout if behind. Preserve local work and reconcile divergence before publishing. If offline, label the base unverified and recheck before push. Keep `main` and `lite/windows-baseline` untouched.
+2. Read the [current handover](HANDOVER.md#checkpoint) and [product scope](PROJECT_SPEC.md#scope). These and AGENTS are the minimum context. GitHub's branch, committed tests and evidence are shared state. PROJECT_SPEC defines intended behavior. Verify observed behavior against the tested revision, which may precede HEAD. Follow only relevant links to [open issues](KNOWN_ISSUES.md), [detailed requirements](DEVELOPMENT_REQUIREMENTS.md) or history.
+3. Continue the approved scope immediately. Resolve routine choices locally. Ask only for material ambiguity, missing authority or a decision that changes risk or scope. Do not repeat accepted investigations without conflicting evidence.
 
-- Working fork: <https://github.com/huykhue-maker/ctdozlite>
-- Upstream: <https://github.com/ctdoteam1110/ctdozlite>
-- Rust 1.100.1 for Windows Lite CI / edition 2021
-- Product docs are Vietnamese (`docs/`, `README.md`); engineering standards are English (`docs/standards/`)
+## Work to observable outcomes
 
-## Commands
+Use the [risk tiers and review rules](docs/standards/git-flow-and-pr-matrix.md). Keep small tasks inline. For architecture changes review the design before implementation.
 
-| Task | Command |
-| :--- | :--- |
-| Build (debug) | `cargo build --locked` |
-| Build (release binary) | `cargo build --release --locked --bin ctdozlite` |
-| Test | `cargo test --locked` |
-| Format | `cargo fmt --all` |
-| Lint | `cargo clippy --all-targets -- -D warnings` |
-| Run GUI | `cargo run -- --gui` |
-| Run TUI | `cargo run -- --tui --qr` |
+1. State the user outcome, boundaries and measurable pass conditions. Trace the affected data flow, owners, error paths and tests. Reuse verified findings and look for counterexamples. Check relevant standards below.
+2. For a defect, reproduce the original symptom on the affected revision with an isolated fixture. Record expected vs actual, find the first incorrect transition, test one hypothesis against a working case. If blocked, record the gap and test independently verifiable local behavior. Avoid speculative fixes.
+3. Choose the smallest safe change. Add a failing regression where feasible, verify why it fails, implement, rerun, then refactor while green. Include negative and unaffected cases. For each confirmed production defect keep the test or document the obstacle and repeatable manual check.
+4. Review the diff against the original criteria. Check data correctness, privacy, security, resource bounds, cancellation, failure recovery and maintainability. Run [relevant checks](docs/standards/testing-and-fixtures.md#checks) on the final changes. Inspect exit codes, failures, skips and warnings. Map each criterion to observed evidence or a remaining gap.
+5. Update the affected contract and [handover](HANDOVER.md#checkpoint) at meaningful milestones. Commit and push validated changes when authorized, verify remote SHA and report in Vietnamese. Use [validation levels](PROJECT_SPEC.md#validation). Leave device checks open when needed.
 
-`CMAKE_POLICY_VERSION_MINIMUM=3.5` is required when building against CMake 4.x (see `docs/KHAC_PHUC_SU_CO.md`).
+## Find the boundary
 
-## Nhevio Windows Lite
+- Native Rust 2021, derived from [ctdozlite](https://github.com/ctdoteam1110/ctdozlite). Preserve attribution and licenses. `src/main.rs` and `src/lib.rs` are entry points. Lite uses egui in `src/gui.rs` and `src/gui/`. `WorkerCmd` → Tokio in `src/gui/worker.rs` → `GuiEvent`. Keep network, disk, SQLite and crypto off the UI thread. Full also has `src/tui.rs` and `src/ui.rs`.
+- `src/chat.rs`, `src/socket.rs`, `src/history_sync.rs` and its submodules handle conversations, transport and sync. `src/store.rs` owns SQLite. See `src/media.rs`, `src/call.rs` and `src/audio.rs` for media. Preserve account isolation and idempotency.
+- Preserve service limits, user confirmation and authentication in `src/session.rs`, `src/login.rs` and `src/qr.rs`. Hosts belong in `src/endpoints.rs`. Preserve ParamCipher v2 and signkey in `src/param_cipher.rs` and `src/crypto.rs`. Protocol changes need authorized evidence, sanitized notes in `re-notes/` and regression coverage.
+- Use synthetic fixtures and isolated profiles in development and CI. No live accounts in Cloud. Keep personal data, logs, QR, databases, credentials and captures out of Git. Follow [session safety](SESSION_SECURITY.md). For field reports use the [feedback loop](DEVELOPMENT_REQUIREMENTS.md#feedback), [log schema](RUNTIME_LOG_SPEC.md) and [event map](OBSERVABILITY_MAP.md). Trace runtime events in `src/lifecycle_diagnostics.rs`. Review `src/logger.rs` and `src/voip_log.rs` separately for legacy diagnostics.
 
-- Continue from `lite/implementation`. Preserve `lite/windows-baseline` as measurement history. Keep `main` untouched during Lite work.
-- Read [PROJECT_SPEC.md](PROJECT_SPEC.md) and [HANDOVER.md](HANDOVER.md) before choosing the next milestone.
-- Use `--no-default-features --features lite` for the Lite edition. Keep Sync V2, GUI chat, attachments, calling and notifications in scope.
-- On Windows x64, use [the setup script](docs/lite/setup-windows.ps1) and the [portable test guide](docs/lite/RUN_LITE_WINDOWS.md). The workflow named **Nhevio Windows x64** produces the portable artifact.
-- The standalone Windows TestKit lives in [tools/windows-testkit](tools/windows-testkit/README_VI.md). Use its separate manifest and lockfile. Keep TestKit dependencies out of the app.
-- Use isolated temporary profiles and synthetic fixtures. Keep real Zalo accounts, sessions and personal data out of development and CI.
-- Each Cloud task has an isolated workspace. Reuse its checkout and the saved environment when present. [Cloud setup](docs/lite/CODEX_CLOUD.md)
+## Read by task
 
-## Architecture Map
+Read applicable standards before editing. Use English for code comments and standards, Vietnamese for product documentation and UI.
 
-| Path | Responsibility |
-| :--- | :--- |
-| `src/main.rs` | CLI entry; selects GUI or TUI mode |
-| `src/lib.rs` | Library surface shared by binaries and tests |
-| `src/gui.rs`, `src/gui/` | egui app shell, worker bridge, messages, modals, theme, stickers, workspace |
-| `src/gui/worker.rs` | Tokio runtime; `WorkerCmd` / `WorkerEvent` boundary between UI and network |
-| `src/tui.rs`, `src/ui.rs` | ratatui terminal client |
-| `src/chat.rs` | Message and thread operations against the Zalo chat API |
-| `src/session.rs` | `session.json`, cookies, service map, request signing and params |
-| `src/login.rs`, `src/qr.rs` | QR and password login flows |
-| `src/socket.rs` | WebSocket transport, frame codec, push/pull command IDs |
-| `src/param_cipher.rs` | `ParamCipher v2` request encoding |
-| `src/crypto.rs` | AES-CBC/GCM helpers, MD5 `signkey` |
-| `src/media.rs` | Attachments, images, stickers, voice payloads |
-| `src/call.rs`, `src/audio.rs` | VoIP signalling and audio capture/playback |
-| `src/store.rs` | SQLite persistence (`messages`, `threads`) |
-| `src/endpoints.rs` | Single source of truth for service hosts |
-| `src/logger.rs`, `src/voip_log.rs` | Diagnostic logging and call tracing |
-
-## Non-Negotiables
-
-- **Never commit secrets.** `session.json`, `*.db`, cookies, `zpw_sek`, `zpw_enk`, IMEI and capture dumps stay out of Git (`.gitignore`, `SESSION_SECURITY.md`).
-- **No blocking work on the UI thread.** Network, disk and crypto go through `WorkerCmd`; the UI only renders and sends commands.
-- **All hosts live in `src/endpoints.rs`.** Never hardcode a Zalo host elsewhere.
-- **Every outbound request goes through the standard path:** params → `ParamCipher v2` → `signkey` → session cookie attachment.
-- **Comments in English, user-facing strings in Vietnamese.** See the comment taxonomy below.
-- **Do not silently change protocol behaviour.** Any change to params, signing, frame IDs or cipher flow requires evidence (capture, note in `re-notes/`) and a test or documented manual verification.
-
-## Engineering Standards
-
-MUST read the corresponding standard file under `docs/standards/` before modifying related code or tests:
-
-- **Issue tracking & tickets** → `docs/standards/issue-tracker.md`
-- **Domain glossary & ADRs** → `docs/standards/domain-docs.md`
-- **Comments & docstrings** → `docs/standards/code-comment-taxonomy.md`
-- **API calls, IPC, and error handling** → `docs/standards/api-design-and-error-handling.md`
-- **SQLite schema and migrations** → `docs/standards/database-and-migrations.md`
-- **Threads, channels, locks, and races** → `docs/standards/concurrency-and-locking.md`
-- **Tests, fixtures, and benchmarks** → `docs/standards/testing-and-fixtures.md`
-- **Secrets, crypto, and session handling** → `docs/standards/security-and-cryptography.md`
-- **Branches, commits, and PRs** → `docs/standards/git-flow-and-pr-matrix.md`
-
-## Phase 5–6 measurement rules
-
-- Recalculate machine results from hardware JSON, sample CSV, benchmark JSON and run diagnostics. Keep user exports and temporary profiles out of Git.
-- Keep Private Bytes, Working Set and Private Working Set separate. Use complete, steady-state observations for memory slopes and use matching power, display and workload conditions for comparisons.
-- Keep Windows TestKit and its offline fixture out of production dependencies. External process attachment uses query-only handles. TestKit can request Quit through private stdin for an explicitly launched temporary Lite profile.
-- TestKit 1.1 markers describe user observations. Do not report functional validation or real hardware improvements from CI fixtures. [Phase 5–6 evidence](docs/lite/phase-5-6.md)
-
-## Phase 6.1 automatic benchmark
-
-- Standard is the default plan. Exercise the Windows ZIP checks for a full synthetic run, cancellation before start and cancellation after package validation. Preserve finished stage evidence in partial handoffs.
-- Label headless fixture output, interactive Windows observations and authenticated usage separately. Use Job Object ownership for launched processes and read-only handles for external comparisons.
-
-## Nhevio release candidate
-
-- The Windows Lite package stages the built `ctdozlite.exe` as `App/Nhevio.exe`. Preserve the internal app ID, profile paths, session protection and SQLite schema when changing branding. Verify PE metadata, app-local DLLs, the daily ZIP and the Developer TestKit ZIP on the Windows runner.
-- Use the same silhouette and theme tokens for the app and TestKit. Inspect startup with a temporary profile and fixture UI at narrow widths, and verify Windows DPI and keyboard input on-device. [Design system](DESIGN_SYSTEM.md)
-- Benchmark Standard before changing runtime defaults. Keep Windows observations distinct from Linux and fixture results. Record the exact artifact commit and ZIP SHA-256 in `HANDOVER.md`. [Performance baseline](PERFORMANCE_BASELINE.md)
-
-- Phạm vi phát triển mới nhất và checklist tiếp quản được lưu trong [DEVELOPMENT_REQUIREMENTS.md](DEVELOPMENT_REQUIREMENTS.md).
+- [API and IPC](docs/standards/api-design-and-error-handling.md) · [Concurrency](docs/standards/concurrency-and-locking.md) · [SQLite](docs/standards/database-and-migrations.md) · [Security](docs/standards/security-and-cryptography.md)
+- [Tests](docs/standards/testing-and-fixtures.md) · [Comments](docs/standards/code-comment-taxonomy.md) · [Domain and ADRs](docs/standards/domain-docs.md) · [Issues](docs/standards/issue-tracker.md)
+- [Cloud setup](docs/lite/CODEX_CLOUD.md) · [Windows setup](docs/lite/setup-windows.ps1) · [Design](DESIGN_SYSTEM.md) · [Benchmarks](PERFORMANCE_BASELINE.md) · [Windows deliverables](PROJECT_SPEC.md#delivery)

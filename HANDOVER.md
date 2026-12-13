@@ -1,5 +1,25 @@
-# Bàn giao Zalo Lite
+# Bàn giao Nhevio
 
+<a name="checkpoint"></a>
+## Tiếp quản ngay · 13/12/2026
+
+Đối chiếu HEAD của `lite/implementation` trên GitHub theo [AGENTS](AGENTS.md). Mốc mã ứng dụng gần nhất ở lần rà này là [7aa6a90](https://github.com/huykhue-maker/ctdozlite/commit/7aa6a90132ca232d3fc42810dca017daf28b2c54). Thay đổi quy trình chỉ sửa Markdown. Các phần sau checkpoint là bằng chứng theo thời điểm. Chỉ đọc phần liên quan.
+
+- **Đã xác minh** ở mốc mã trên bằng fixture Linux. Đã sửa số thành viên, Dark Mode và kiểm tra tính đúng. [Kết quả và ca thử](#rc10-evidence) gồm Lite 452, Full 510 đạt. Số liệu này thuộc lượt trước.
+- **Giả thuyết** về việc tăng thời gian chờ giúp V1 thành công chưa được chứng minh. [Windows local2](#local2) nhận gói sau 78,5 giây, vẫn trong ngưỡng cũ 90 giây.
+- **Chưa giải quyết** gồm Android `-1`, thiếu đối chứng nhóm thật và [giới hạn bộ cài](KNOWN_ISSUES.md#setup). Setup còn ghim RC.9. Không thử gỡ trên hồ sơ cá nhân.
+- **Chờ xác minh** khi tiếp tục RC.10. Dùng bản dựng đúng SHA trên Windows x64 và hồ sơ thử riêng, chạy các ca chức năng, nhóm và giao diện dưới đây. Cần thiết bị được phép để kiểm tra đồng bộ, mở lại, hủy và chống trùng. Chưa đủ điều kiện phát hành theo [chuẩn sản phẩm](PROJECT_SPEC.md#validation).
+
+Khi bàn giao, cập nhật khối này thay vì nối thêm danh sách đọc. Giữ bằng chứng cũ theo mốc. Ghi ngắn gọn mục tiêu, SHA đã thử hoặc base và diff, môi trường, tiêu chí → phép thử → kết quả, loại review, câu hỏi mở và bước tiếp theo có thể thực hiện. Với bản dựng, ghi thêm hash và nơi xác minh artifact. Phân biệt công việc chưa push với trạng thái GitHub. Không chép log cá nhân hoặc dự đoán SHA của commit đang viết.
+
+### Nguồn của thay đổi quy trình
+
+Đối chiếu trực tiếp hai kho chính thức tại các revision dưới đây. Không cài hoặc nhúng framework. Tự rà soát diff tài liệu trên Cloud Linux, kiểm tra đích liên kết, lệnh với manifest và script, phạm vi thay đổi và 8 quy tắc bằng `python3 scripts/check_invariants.py`. Không build lại ứng dụng hay chạy bộ cài trong lượt này.
+
+- [Superpowers](https://github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills) cung cấp cách truy nguyên, thử đỏ rồi xanh, review theo diff và [kiểm chứng trước khi kết luận](https://github.com/obra/superpowers/blob/522986dabe61efd8bee711a6ffe30df679cf6195/skills/verification-before-completion/SKILL.md). Dùng checkpoint Git thay [hook nạp ngữ cảnh](https://github.com/obra/superpowers/blob/522986dabe61efd8bee711a6ffe30df679cf6195/hooks/session-start) để các máy và agent đọc cùng bằng chứng. Không bắt buộc worktree hoặc agent con cho mọi việc.
+- [GitHub Spec Kit](https://github.com/github/spec-kit/blob/425e9b14305d3e19547f36b9371c849c96fe6a74/templates/spec-template.md) gắn tình huống với tiêu chí đo được. Dùng [kiểm tra độ phủ và mâu thuẫn](https://github.com/github/spec-kit/blob/425e9b14305d3e19547f36b9371c849c96fe6a74/templates/commands/analyze.md) và [đường sửa lỗi riêng](https://github.com/github/spec-kit/blob/425e9b14305d3e19547f36b9371c849c96fe6a74/workflows/bugfix/workflow.yml). Giữ kết quả trong tài liệu sẵn có. Không yêu cầu bộ tệp sinh tự động hay vòng duyệt lặp lại cho thay đổi nhỏ đã được phép.
+
+<a name="rc10-evidence"></a>
 ## RC.10 · Tính đúng chức năng và Runtime Log
 
 Các mốc `acf2f03` và `5d3d0c0` lần lượt sửa dữ liệu nhóm và bảng màu. Sau đó bổ sung `FUNCTIONAL_CHECK` trong cùng NHEVIO_RUNTIME.md. Xem [schema và phép đo](RUNTIME_LOG_SPEC.md) và [bảng truy vết](OBSERVABILITY_MAP.md). Dùng commit đầy đủ trên từng dòng log, không nhận diện mã qua nhãn preview.
@@ -27,6 +47,7 @@ Trên Windows x64 kiểm tra 100%, 125% và 150% DPI, chuyển Light → Dark �
 
 Nghiệm thu Windows x64 trên hồ sơ thử riêng với nhóm được phép đối chiếu. Ghi tổng nguồn tại cùng thời điểm, mở header và ngăn thông tin, tìm theo tên rồi bỏ lọc. Tổng phải giữ nguyên, phần đã tải phải đếm ID khác nhau. Ngắt mạng khi làm mới, kiểm tra dữ liệu cũ và trạng thái lỗi. Nối lại, làm mới hai lần, chuyển tài khoản khi còn tải rồi quay lại. Chỉ kết quả mới nhất đúng tài khoản được áp dụng. Thoát sạch, mở lại ngoại tuyến, đối chiếu tổng đã xác minh và kiểm tra GROUP_ROSTER theo RUNTIME_LOG_SPEC.md. Không gửi dữ liệu nhận dạng.
 
+<a name="local2"></a>
 ## RC.10 trên Windows và Android · 13/12/2026
 
 **Người thử đã thấy đủ tin nhắn mẫu trong hội thoại cá nhân và nhóm ở lượt thứ ba.** Đây là quan sát trên một thiết bị được phép thử. Chưa nghiệm thu phát hành. Việc cần làm tiếp theo là đối chiếu **số thành viên nhóm** và hoàn tất kiểm tra mở lại, hủy và chống trùng.

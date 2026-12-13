@@ -1,5 +1,11 @@
 # Việc còn xác minh
 
+<a name="setup"></a>
+## Bộ cài Windows
+
+- [Đầu vào](packaging/windows/portable-input.ps1) và [Setup](packaging/windows/nhevio.iss) ghim RC.9. CI Windows Lite tạo hai ZIP. Chưa có bằng chứng bộ cài RC.10 hoặc nâng cấp và phục hồi qua hai phiên bản đã nghiệm thu.
+- Trình gỡ giữ dữ liệu. [Ca thử hiện hành](tests/installer-windows.ps1) kiểm tra hồ sơ còn nguyên. Chưa có lựa chọn xóa toàn bộ dữ liệu kèm xác nhận riêng. Cần triển khai và thử cả từ chối, xác nhận và lỗi xóa trên máy thử theo [tiêu chí sản phẩm](PROJECT_SPEC.md#delivery). Không coi xóa thủ công là đã đạt.
+
 ## RC.10 · Giới hạn bằng chứng Runtime Log
 
 - Chỉ phát hiện tại các điểm đã liệt kê trong OBSERVABILITY_MAP.md. Không thể suy ra máy nhận đã đọc từ tin đến, hoặc dữ liệu đã lưu đủ chỉ vì số lượng bằng nhau. Cache cũ có thể đã ghi Read theo suy luận trước đây. Không tự sửa lịch sử thiếu bằng chứng.
@@ -16,7 +22,7 @@
 
 ## RC.10 · Đồng bộ điện thoại
 
-- **Sau kiểm thử Windows local2** tại [mốc bàn giao](HANDOVER.md). Người thử thấy tin cá nhân và nhóm sau đồng bộ V1, nghi số thành viên nhóm chưa đúng. Chưa có đối chứng để kết luận. Cần thử tổng thành viên so với danh sách đã tải một phần, sau tải lại và sau khi mở lại.
+- [Windows local2](HANDOVER.md#local2) đã thấy tin cá nhân và nhóm sau V1 ở lượt thứ ba. Chưa chứng minh nguyên nhân thành công.
 - Chưa xác minh lưu bền sau lượt nhập thành công, hủy rồi thử lại và chống trùng trên Android. Đã thấy một lỗi tải V1 và một lần hết thời gian khi điện thoại còn chuẩn bị. V2 chưa phản hồi trong các lượt này. Còn có trang bị giữ mốc, dù lỗi ngắt WebSocket ngay khi gặp trang không đọc được đã được sửa.
 - Android `-1` chưa rõ nguyên nhân. Cần thiết bị thử được cấp quyền để kiểm tra thêm gói đến khi khởi động và khả năng lặp lại kết quả. Giữ nguyên yêu cầu xác nhận. Gói V1 không kèm mã theo lượt nên vẫn không thể phân biệt mọi bản phát lại cùng danh tính.
 - Trang điều khiển hỏng hoặc thiếu tương quan có thể giữ con trỏ cho tới khi có trang hợp lệ. Khi V2 vượt giới hạn hoặc gặp lỗi sau khi đã ghi một phần, cần chạy lại đồng bộ. Không xóa SQLite. Không dùng số hội thoại GUI làm thước đo toàn bộ lịch sử.

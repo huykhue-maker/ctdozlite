@@ -14,15 +14,11 @@ Do not create `GLOSSARY-MAP.md` or per-module glossaries; this repo is a single 
 
 ## 2. Consumption Rules (for agents)
 
-Before exploring or changing the codebase:
-
-1. Read `GLOSSARY.md`. Use its terms verbatim in issue titles, ADR text, test names and identifiers.
-2. Read the ADRs touching the area you are about to modify.
-3. If a file is missing, proceed silently — do not flag its absence or propose creating it. `/domain-modeling` creates entries lazily when a term or decision is actually resolved.
+When domain rules are affected, check relevant terms and INV-N entries in the [glossary](../../GLOSSARY.md) and relevant files in [docs/adr](../adr/). Use the existing terms. If an entry is absent, check the implementation, tests and evidence. Record a new term or decision only when resolved. No agent-specific command is required.
 
 If your proposal contradicts an accepted ADR, surface it explicitly:
 
-> _Contradicts ADR-0003 (single worker owns all network I/O) — reopening because…_
+> _Contradicts ADR-NNNN. Identify the decision, new evidence and proposed replacement._
 
 ## 3. Glossary Rules
 
@@ -62,4 +58,4 @@ Rules:
 - ADRs are append-only: correct with a new ADR, never rewrite an accepted one.
 - One ADR per decision. Bundle only tightly coupled choices.
 - Include the evidence that justified the decision (capture date, server `error_code`, upstream observation) — protocol work is not self-evident.
-- Link the ADR from the issue and the PR (`docs/adr/0007-...`).
+- Link the ADR from the handover and any associated issue or PR.
