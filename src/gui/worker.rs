@@ -6070,7 +6070,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 let cache_path = cache_dir.join(format!("{key}.png"));
 
                                 let (bytes_opt, from_network, permanent_fail, decode_hint) =
-                                    if let Ok(disk_bytes) = std::fs::read(&cache_path) {
+                                    if let Ok(disk_bytes) = read_texture_cache(&cache_path, &key) {
                                         count(&key, Stage::CacheHit);
                                         (Some(disk_bytes), false, false, url.clone())
                                     } else if !url.starts_with("http://")
@@ -8685,4 +8685,40 @@ fn save_backup_media(
         return Err("Không thể lưu tệp đã khôi phục".to_string());
     }
     Ok((chosen, dest.to_string_lossy().into_owned()))
+}
+
+/// Probe the current and legacy avatar names on the worker, within the same cache.
+fn read_texture_cache(path: &std::path::Path, key: &str) -> std::io::Result<Vec<u8>> {
+    std::fs::read(path).or_else(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            if let Some(hash) = key
+                .strip_prefix("avt_")
+                .filter(|h| h.len() == 32 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                return std::fs::read(path.with_file_name(format!("ava_{hash}.png")));
+            }
+        }
+        Err(error)
+    })
+}
+
+#[cfg(test)]
+mod avatar_cache_tests {
+    use super::read_texture_cache;
+
+    #[test]
+    fn legacy_avatar_is_only_a_same_directory_fallback() -> std::io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let hash = "a".repeat(32);
+        let key = format!("avt_{hash}");
+        let current = root.path().join(format!("{key}.png"));
+        std::fs::write(root.path().join(format!("ava_{hash}.png")), b"legacy")?;
+        assert_eq!(read_texture_cache(&current, &key)?, b"legacy");
+        assert!(read_texture_cache(&current, &format!("thumb_{hash}")).is_err());
+        let other = tempfile::tempdir()?;
+        assert!(read_texture_cache(&other.path().join(format!("{key}.png")), &key).is_err());
+        std::fs::write(&current, b"current")?;
+        assert_eq!(read_texture_cache(&current, &key)?, b"current");
+        Ok(())
+    }
 }

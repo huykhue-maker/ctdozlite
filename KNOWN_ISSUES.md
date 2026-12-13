@@ -22,6 +22,8 @@
 
 ## RC.10 · Ảnh đại diện và ảnh tin nhắn
 
+Đã tái hiện tải dư avatar ngoài vùng nhìn thấy và mất thumbnail trong hàng chờ bằng [fixture tổng hợp](docs/lite/FEATURE_COMPLETENESS.md). Đã sửa cục bộ. Vẫn cần đo khi cuộn nhanh trên Windows. Ảnh hỏng, HTTP 404/410 và avatar thiếu lần đầu là các vấn đề riêng.
+
 Trong lần đăng nhập đầu ở 1542152, nhiều ảnh hiện chữ cái hoặc trạng thái đang tải. Thoát từ khay rồi mở lại cùng hồ sơ thì ảnh hiện. Chưa xác định nguyên nhân. Dùng bộ đếm cố định trong [Runtime Log](RUNTIME_LOG_SPEC.md) từ c4b14ee để so lần đăng nhập đầu và lần mở lại. Không gửi URL, ảnh hay dữ liệu phiên.
 
 ## RC.10 · Đồng bộ điện thoại

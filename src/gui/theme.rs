@@ -777,18 +777,12 @@ fn paint_single_circle_avatar(
         }
         if loading.insert(key.clone()) {
             if let Some(tx) = WORKER_TX.get() {
-                let cache_dir = crate::account_manager::media_cache_dir();
-                let legacy_cache = cache_dir.join(format!("ava_{hash}.png"));
-                let new_cache = cache_dir.join(format!("avt_{hash}.png"));
-                let fetch_url = if !new_cache.is_file() && legacy_cache.is_file() {
-                    format!("local://{}", legacy_cache.display())
-                } else {
-                    url.to_string()
-                };
-                let _ = tx.send(WorkerCmd::FetchStickerImage {
-                    key,
-                    url: fetch_url,
-                });
+                if tx.send(WorkerCmd::FetchStickerImage {
+                    key: key.clone(),
+                    url: url.to_owned(),
+                }).is_err() {
+                    loading.remove(&key);
+                }
             }
         }
     }
@@ -828,6 +822,10 @@ pub(super) fn paint_user_avatar(
     textures: &HashMap<String, TextureHandle>,
     loading: &mut HashSet<String>,
 ) {
+    let bounds = egui::Rect::from_center_size(center, Vec2::splat(2.0 * radius));
+    if !painter.clip_rect().intersects(bounds) {
+        return;
+    }
     let raw_ava = avatar_url.map(str::trim).unwrap_or("");
     let has_single_custom_photo = !raw_ava.is_empty()
         && !raw_ava.starts_with("multi:")
@@ -1956,4 +1954,71 @@ pub(super) fn clickable_full_row(
     add_contents: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
     clickable_row_with_bg(ui, pal.bg_hover, 26.0, add_contents)
+}
+
+#[cfg(test)]
+mod avatar_demand_tests {
+    use super::*;
+    use crate::gui::{push_pending_texture_upload, take_pending_upload_batch};
+    use std::collections::VecDeque;
+
+    #[test]
+    fn scrolling_large_roster_only_requests_visible_avatars() {
+        let ctx = egui::Context::default();
+        let textures = HashMap::new();
+        let mut keys = HashSet::new();
+        let mut uploads = VecDeque::new();
+        for first in [0, 150, 313, 0] {
+            let mut loading = HashSet::new();
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                let painter = ctx
+                    .layer_painter(egui::LayerId::background())
+                    .with_clip_rect(egui::Rect::from_min_size(
+                        Pos2::ZERO,
+                        Vec2::new(220.0, 200.0),
+                    ));
+                for row in 0..320 {
+                    paint_user_avatar(
+                        &painter,
+                        Pos2::new(30.0, ((row - first) * 32 + 16) as f32),
+                        13.0,
+                        "A",
+                        false,
+                        Some(&format!("https://example.invalid/avatar-{row}.jpg")),
+                        &textures,
+                        &mut loading,
+                    );
+                }
+            });
+            assert_eq!(loading.len(), 7);
+            for key in loading {
+                keys.insert(key.clone());
+                assert_eq!(push_pending_texture_upload(&mut uploads, key, ()), None);
+            }
+            assert_eq!(take_pending_upload_batch(&mut uploads, 12).0.len(), 7);
+        }
+        assert_eq!(keys.len(), 21);
+    }
+
+    #[test]
+    fn avatar_burst_does_not_evict_message_thumbnails() {
+        let mut uploads = VecDeque::from([("thumb_photo".into(), 1)]);
+        for i in 0..320 {
+            let dropped = push_pending_texture_upload(&mut uploads, format!("avt_{i}"), i);
+            assert_ne!(dropped.as_deref(), Some("thumb_photo"));
+        }
+        assert_eq!(uploads.len(), 32);
+        assert_eq!(uploads.front().unwrap().0, "thumb_photo");
+        assert_eq!(
+            push_pending_texture_upload(&mut uploads, "avt_319".into(), 42),
+            None
+        );
+        assert_eq!(uploads.back().unwrap().1, 42);
+        let mut photos = (0..32).map(|i| (format!("thumb_{i}"), i)).collect();
+        assert_eq!(
+            push_pending_texture_upload(&mut photos, "ava_late".into(), 1).as_deref(),
+            Some("ava_late")
+        );
+        assert_eq!(photos.len(), 32);
+    }
 }

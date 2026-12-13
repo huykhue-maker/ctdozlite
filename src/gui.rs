@@ -3269,8 +3269,8 @@ pub(crate) fn release_cooled_failed_stickers_with_elapsed<F>(
 
 const MAX_PENDING_TEXTURE_UPLOADS: usize = 32;
 
-/// Enqueues a decoded texture upload, replacing any stale queued payload for the same `key`,
-/// and evicting the oldest queued payload if the queue exceeds [`MAX_PENDING_TEXTURE_UPLOADS`].
+/// Enqueues a decoded texture upload, replacing any stale queued payload for the same `key`.
+/// Prefers evicting an avatar and returns the dropped key to release its loading marker.
 pub(crate) fn push_pending_texture_upload<T>(
     queue: &mut VecDeque<(String, T)>,
     key: String,
@@ -3281,7 +3281,12 @@ pub(crate) fn push_pending_texture_upload<T>(
         return None;
     }
     let evicted = if queue.len() >= MAX_PENDING_TEXTURE_UPLOADS {
-        queue.pop_front().map(|(k, _)| k)
+        let avatar = |k: &str| k.starts_with("avt_") || k.starts_with("ava_");
+        match queue.iter().position(|(k, _)| avatar(k)) {
+            Some(index) => queue.remove(index).map(|(k, _)| k),
+            None if avatar(&key) => return Some(key),
+            None => queue.pop_front().map(|(k, _)| k),
+        }
     } else {
         None
     };
@@ -6595,25 +6600,8 @@ impl ZaloGuiApp {
                         reported, returned, prior, view: t.presentation.member_summary(phase),
                     }.record(ticket);
                     if matches!(phase, Fetch::Failed | Fetch::Stale) { continue; }
-                    let members = t.presentation.members.clone();
-                    for m in &members {
-                        if let Some(ref ava_url) = m.avatar {
-                            if ava_url.starts_with("http")
-                                && !ava_url.ends_with("/default")
-                                && !ava_url.contains("default_avatar")
-                                && !ava_url.contains("avatar_default")
-                            {
-                                let file_or_base =
-                                    crate::chat::avatar_file_key(Some(ava_url.as_str()))
-                                        .unwrap_or_else(|| {
-                                            ava_url.split('?').next().unwrap_or(ava_url).to_string()
-                                        });
-                                let key = format!("avt_{}", crate::crypto::md5_hex(&file_or_base));
-                                self.request_sticker_image(key, ava_url.clone());
-                            }
-                        }
-                    }
-                    self.group_members_map.insert(group_id, members);
+                    // The painter schedules avatars for visible rows, including after scrolling.
+                    self.group_members_map.insert(group_id, t.presentation.members.clone());
                     self.persist_threads_async();
                 }
                 GuiEvent::FriendStatusChecked {
