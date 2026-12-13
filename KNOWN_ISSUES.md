@@ -18,11 +18,11 @@
 
 ## RC.10 · Thành viên nhóm
 
-Đã sửa đường ghi đè tổng bằng kích thước danh sách. Chưa đối chứng nhóm thật trên Windows. Snapshot cũ có tổng đúng bằng độ dài danh sách nhưng thiếu dấu xác minh có thể từng bị ghi đè. Hiển thị chưa rõ tổng tới khi có metadata tin cậy. Danh sách một phần không chứng minh đã tải đủ hồ sơ. Xem kịch bản ngắt mạng, làm mới, chuyển tài khoản và khởi động lại trong HANDOVER.md.
+Đã sửa đường ghi đè tổng bằng kích thước danh sách. Chưa đối chứng nhóm thật trên Windows. Snapshot cũ có tổng đúng bằng độ dài danh sách nhưng thiếu dấu xác minh có thể từng bị ghi đè. Hiển thị chưa rõ tổng tới khi có metadata tin cậy. Danh sách một phần không chứng minh đã tải đủ hồ sơ. Xem kịch bản ngắt mạng, làm mới, chuyển tài khoản và khởi động lại trong [ca nhóm](HANDOVER_HISTORY.md#rc10-evidence).
 
 ## RC.10 · Đồng bộ điện thoại
 
-- [Windows local2](HANDOVER.md#local2) đã thấy tin cá nhân và nhóm sau V1 ở lượt thứ ba. Chưa chứng minh nguyên nhân thành công.
+- [Windows local2](HANDOVER_HISTORY.md#local2) đã thấy tin cá nhân và nhóm sau V1 ở lượt thứ ba. Chưa chứng minh nguyên nhân thành công.
 - Chưa xác minh lưu bền sau lượt nhập thành công, hủy rồi thử lại và chống trùng trên Android. Đã thấy một lỗi tải V1 và một lần hết thời gian khi điện thoại còn chuẩn bị. V2 chưa phản hồi trong các lượt này. Còn có trang bị giữ mốc, dù lỗi ngắt WebSocket ngay khi gặp trang không đọc được đã được sửa.
 - Android `-1` chưa rõ nguyên nhân. Cần thiết bị thử được cấp quyền để kiểm tra thêm gói đến khi khởi động và khả năng lặp lại kết quả. Giữ nguyên yêu cầu xác nhận. Gói V1 không kèm mã theo lượt nên vẫn không thể phân biệt mọi bản phát lại cùng danh tính.
 - Trang điều khiển hỏng hoặc thiếu tương quan có thể giữ con trỏ cho tới khi có trang hợp lệ. Khi V2 vượt giới hạn hoặc gặp lỗi sau khi đã ghi một phần, cần chạy lại đồng bộ. Không xóa SQLite. Không dùng số hội thoại GUI làm thước đo toàn bộ lịch sử.
@@ -38,6 +38,6 @@
 - Các đường WS, lp_chat/lp_control và retry có fixture loopback. Chưa đo quota nhiều API đồng thời, mất mạng dài, tải sau đăng nhập, nhắn tin hoặc gọi thật. Không dùng session cá nhân. Fixture Windows xác minh DPAPI tổng hợp và nâng cấp plaintext. Chưa xác minh chuyển hồ sơ từ bản RC.7 thật.
 - Dò máy ảnh khi cache lạnh có đoạn đồng bộ trên UI. Kênh lệnh worker chưa có giới hạn tổng. Cần đo queue, thời gian chờ Tokio và đường camera thực trên tài khoản thử nghiệm trước khi đổi hành vi. Chưa thử camera, microphone, audio hai chiều hoặc FFmpeg không chịu dừng ở mức driver.
 - [Runtime Log](RUNTIME_LOG_SPEC.md) đã có số luồng, hãng adapter, backend GL và số child media. Chưa tách CPU/RAM từng child, GPU render thực tế, công suất, wakeup, context switch, VRAM, thời gian lock SQLite thuần hoặc riêng phần transform/ghi của Sync V2. Không suy diễn pin từ CPU. [Đối chứng codec](PERFORMANCE_BASELINE.md) chưa đủ cơ sở để thay backend hoặc profile.
-- Windows MSVC và các regression Lite đã chạy cục bộ. GitHub Actions từng trả HTTP 422 ở `d596669`. Chưa có kết quả CI mới, RustSec mới, Clippy hoặc Full cho RC.9. [Bàn giao](HANDOVER.md) · [Kiểm toán](docs/lite/ASUS_RC9_AUDIT.md)
+- Windows MSVC và các regression Lite đã chạy cục bộ. GitHub Actions từng trả HTTP 422 ở `d596669`. Chưa có kết quả CI mới, RustSec mới, Clippy hoặc Full cho RC.9. [Bàn giao RC.9](HANDOVER_HISTORY.md) · [Kiểm toán](docs/lite/ASUS_RC9_AUDIT.md)
 - Chưa thực hiện tra cứu nhãn hiệu bên ngoài dự án. Tên Nhevio chưa xuất hiện trong checkout trước mốc đổi tên.
 - Artifact thử nghiệm chưa ký số. Giữ cơ chế bảo vệ mặc định của Windows.
