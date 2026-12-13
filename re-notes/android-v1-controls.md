@@ -32,3 +32,9 @@ used GET as a mutation, then retried even on explicit business refusals.
 Send that GET once to the selected file service. There is no verified
 idempotency contract for another GET or POST. Keep the original signing,
 parameters and encryption. Verify device interaction separately.
+
+The synthetic mixed-envelope regression also covers syncmsg_info tagged
+as transfer_sync2 or carrying syncId. These controls cannot be bound to a
+V1 request. Reject them before the backup registry and keep the cursor
+on the unreadable page. This is a local ambiguity check, with no evidence
+that a device actually sends either combination.

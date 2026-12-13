@@ -12611,7 +12611,7 @@ pub enum MobileSyncControlEvent {
     UserRejected { v2_id: Option<String> },
     /// `act == "user_confirm"` (`user_action == 2`) or `transfer_status` (`status == 8`) — phone is busy backing up/restoring (`BUSY_RESTORING`).
     MobileBusyRestoring { v2_id: Option<String> },
-    /// `act == "syncmsg_info"` or `act == "upload_batch"` — phone finished uploading backup package (`url`, `file_name`, `encrypted_key`).
+    /// A legacy syncmsg_info package without a competing V2 identity.
     BackupReady {
         url: String,
         file_name: String,
@@ -12874,6 +12874,10 @@ fn parse_mobile_controls(data_node: &Value) -> Vec<MobileSyncControlEvent> {
                     message,
                     is_last: is_last || batch_type == 2,
                 });
+            }
+            "syncmsg_info" if feedback_id().is_some() => {
+                crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::SyncCorrelationMissing);
+                continue;
             }
             "syncmsg_info" => {
                 let url = parsed_data

@@ -128,3 +128,26 @@ fn cursor_does_not_skip_uncorrelated_final_batch() {
     let page = json!({"data":{"lastActionId":"90","data":{"controls":[v]}}});
     assert_eq!(socket::extract_queue_cursor(603, 1, &page), None);
 }
+
+#[test]
+fn v2_tagged_or_mixed_packages_never_reach_the_v1_importer() {
+    let mut package = json!({"act_type":"syncmsgmb","act":"syncmsg_info",
+        "data":{"url":"fixture","encrypted_key":"synthetic"}});
+    assert!(matches!(
+        chat::extract_mobile_sync_controls(&package).as_slice(),
+        [Event::BackupReady { .. }]
+    ));
+    let mut mixed = package.clone();
+    mixed["data"]["syncId"] = json!("other-attempt");
+    package["act_type"] = json!("transfer_sync2");
+    let accepted: Vec<_> = [package, mixed]
+        .iter()
+        .map(|item| {
+            matches!(
+                chat::extract_mobile_sync_controls(item).as_slice(),
+                [Event::BackupReady { .. }]
+            )
+        })
+        .collect();
+    assert_eq!(accepted, [false, false]);
+}
