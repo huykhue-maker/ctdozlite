@@ -162,6 +162,41 @@ async fn sync_v1_reuses_saved_rsa_key_and_keeps_request_independent_of_key_lengt
             .downcast_ref::<reqwest::Error>()
             .is_some_and(reqwest::Error::is_builder));
     }
+    // Exercise the actual downloader without sharing the process-wide V1 keys across tests.
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use zalo_rust::history_sync::BackupFailure::*;
+    let mut session = session;
+    session.http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let encrypted = STANDARD.encode(ciphertext);
+    for (status, length, expected, label) in [
+        (401, 7, DownloadDenied, "DENIED"),
+        (403, 7, DownloadDenied, "DENIED"),
+        (429, 7, DownloadLimited, "LIMITED"),
+        (404, 7, DownloadMissing, "MISSING"),
+        (410, 7, DownloadMissing, "MISSING"),
+        (503, 7, DownloadHttp, "HTTP"),
+        (200, 8, DownloadBody, "BODY"),
+        (200, 7, DownloadShort, "SHORT"),
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/fixture-private", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = [0; 4096];
+            assert!(stream.read(&mut buf).await.unwrap() > 0);
+            let reply = format!("HTTP/1.1 {status} Test\r\nContent-Length: {length}\r\nConnection: close\r\n\r\nprivate");
+            stream.write_all(reply.as_bytes()).await.unwrap();
+        });
+        let error = import_mobile_backup_container(&session, &url, &encrypted).await.unwrap_err();
+        task.await.unwrap();
+        assert_eq!(error.downcast_ref::<BackupFailure>(), Some(&expected));
+        assert!(!format!("{error:#}").contains("private"));
+        assert_eq!(serde_json::to_value(expected.event()).unwrap(), "SYNC_V1_DOWNLOAD_FAILED");
+        assert_eq!(
+            serde_json::to_value(expected.download_detail().unwrap()).unwrap(),
+            format!("SYNC_V1_DOWNLOAD_{label}")
+        );
+    }
 }
 
 #[test]

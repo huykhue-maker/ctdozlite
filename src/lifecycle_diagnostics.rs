@@ -52,9 +52,19 @@ pub enum Event {
     SyncV2DispatchFailed,
     SyncV2NoResponse,
     SyncV1Accepted,
+    SyncV1PreparationWait,
+    SyncV1PreparationTimeout,
     SyncV1PackageUnscoped,
     SyncV1PackageReceived,
     SyncV1DownloadFailed,
+    SyncV1DownloadTimeout,
+    SyncV1DownloadTransport,
+    SyncV1DownloadDenied,
+    SyncV1DownloadLimited,
+    SyncV1DownloadMissing,
+    SyncV1DownloadHttp,
+    SyncV1DownloadBody,
+    SyncV1DownloadShort,
     SyncV1DecryptFailed,
     SyncV1DirectoryFailed,
     SyncV1DecompressFailed,
@@ -138,9 +148,19 @@ impl Event {
             | Self::SyncV2DispatchFailed
             | Self::SyncV2NoResponse
             | Self::SyncV1Accepted
+            | Self::SyncV1PreparationWait
+            | Self::SyncV1PreparationTimeout
             | Self::SyncV1PackageUnscoped
             | Self::SyncV1PackageReceived
             | Self::SyncV1DownloadFailed
+            | Self::SyncV1DownloadTimeout
+            | Self::SyncV1DownloadTransport
+            | Self::SyncV1DownloadDenied
+            | Self::SyncV1DownloadLimited
+            | Self::SyncV1DownloadMissing
+            | Self::SyncV1DownloadHttp
+            | Self::SyncV1DownloadBody
+            | Self::SyncV1DownloadShort
             | Self::SyncV1DecryptFailed
             | Self::SyncV1DirectoryFailed
             | Self::SyncV1DecompressFailed

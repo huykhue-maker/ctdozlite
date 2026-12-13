@@ -623,6 +623,9 @@ where
                 V1Progress::TransferFailed(code) => Err(format!("Lỗi chuyển dữ liệu V1 (mã {code}).")),
                 V1Progress::Rejected => Err("Bạn đã từ chối yêu cầu đồng bộ trên điện thoại.".into()),
                 V1Progress::Waiting => Err("Hết thời gian chờ xác nhận đồng bộ trên điện thoại.".into()),
+                V1Progress::PreparationTimedOut => Err(
+                    "Hết thời gian chờ gói V1. Nếu điện thoại vẫn đang chuẩn bị, hãy chờ trước khi thử lại.".into()
+                ),
                 V1Progress::Confirmed | V1Progress::Importing => {
                     Err("Hết thời gian chờ dữ liệu đồng bộ V1 từ điện thoại.".into())
                 }
@@ -1113,11 +1116,32 @@ pub async fn import_mobile_backup_container(
         .header("User-Agent", "ZaloPC-win32-26.11.12")
         .send()
         .await
-        .map_err(reqwest::Error::without_url)
-        .context(Download)?;
-    anyhow::ensure!(resp.status().is_success(), Download);
-    let crypt_data = resp.bytes().await.map_err(|_| Download)?;
-    anyhow::ensure!(crypt_data.len() >= 48, Download);
+        .map_err(|err| {
+            let failure = if err.is_timeout() {
+                BackupFailure::DownloadTimeout
+            } else if err.is_builder() {
+                Download
+            } else {
+                BackupFailure::DownloadTransport
+            };
+            anyhow::Error::new(err.without_url()).context(failure)
+        })?;
+    if !resp.status().is_success() {
+        return Err(match resp.status().as_u16() {
+            401 | 403 => BackupFailure::DownloadDenied,
+            429 => BackupFailure::DownloadLimited,
+            404 | 410 => BackupFailure::DownloadMissing,
+            _ => BackupFailure::DownloadHttp,
+        }.into());
+    }
+    let crypt_data = resp.bytes().await.map_err(|err| {
+        if err.is_timeout() {
+            BackupFailure::DownloadTimeout
+        } else {
+            BackupFailure::DownloadBody
+        }
+    })?;
+    anyhow::ensure!(crypt_data.len() >= 48, BackupFailure::DownloadShort);
 
     // Implicit rejection can return synthetic plaintext. Fetch the container
     // before checking the decrypted key length so the request cannot expose it.

@@ -157,6 +157,9 @@ async fn handle_mobile_sync_controls(
                         };
                         if control.advance(V1Progress::PackageFailed(note, inserted)) {
                             if let Some(step) = failure {
+                                if let Some(detail) = step.download_detail() {
+                                    record(detail);
+                                }
                                 record(step.event());
                             }
                             record(Event::SyncV1PackageFailed);

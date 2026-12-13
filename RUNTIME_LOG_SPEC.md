@@ -48,9 +48,19 @@ Hai mốc GUI có phạm vi riêng. `FIRST_WINDOW_VISIBLE` đánh dấu callback
 | `SYNC_V2_CANCELLED` | Dừng hoặc từ chối yêu cầu V2. |
 | `SYNC_V1_REQUEST_FAILED` | Không chuẩn bị được yêu cầu V1 hoặc không nhận được phản hồi chấp nhận. |
 | `SYNC_V1_ACCEPTED` | Máy chủ chấp nhận yêu cầu V1. Chưa biết điện thoại có hiện hộp thoại hay không. |
+| `SYNC_V1_PREPARATION_WAIT` | Nhận tín hiệu dương không có mã lượt khi đang chờ V1. Chỉ dành thêm thời gian nhận gói, chưa coi là xác nhận. |
+| `SYNC_V1_PREPARATION_TIMEOUT` | Sau tín hiệu trên, vẫn chưa nhận được thông báo có gói trong khoảng chờ. |
 | `SYNC_V1_PACKAGE_UNSCOPED` | Thông báo gói đến khi không có lượt V1. Ứng dụng bỏ qua, không tải và không lưu dấu gói. |
 | `SYNC_V1_PACKAGE_RECEIVED` | Nhận thông báo có gói V1 để tải. Chưa xác nhận đã tải hoặc đọc được gói. |
 | `SYNC_V1_DOWNLOAD_FAILED` | Không lấy được phản hồi thành công, không đọc được dữ liệu tải về hoặc gói quá ngắn. |
+| `SYNC_V1_DOWNLOAD_TIMEOUT` | Hết thời gian gửi yêu cầu hoặc đọc dữ liệu. |
+| `SYNC_V1_DOWNLOAD_TRANSPORT` | Lỗi gửi yêu cầu trước khi nhận phản hồi. |
+| `SYNC_V1_DOWNLOAD_DENIED` | Máy chủ trả HTTP 401 hoặc 403. Dừng thử. |
+| `SYNC_V1_DOWNLOAD_LIMITED` | Máy chủ trả HTTP 429. Chờ dịch vụ cho phép. |
+| `SYNC_V1_DOWNLOAD_MISSING` | Máy chủ trả HTTP 404 hoặc 410. |
+| `SYNC_V1_DOWNLOAD_HTTP` | Trạng thái HTTP khác ngoài nhóm thành công. |
+| `SYNC_V1_DOWNLOAD_BODY` | Không đọc được hết dữ liệu trả về. |
+| `SYNC_V1_DOWNLOAD_SHORT` | Đã đọc xong nhưng dữ liệu ngắn hơn ngưỡng 48 byte. |
 | `SYNC_V1_DECRYPT_FAILED` | Không có khóa phù hợp, không đọc được khóa hoặc thao tác giải mã thất bại. |
 | `SYNC_V1_DIRECTORY_FAILED` | Không đọc được phần đầu hoặc danh mục sau khi giải mã. Chưa đủ căn cứ kết luận định dạng Android đã thay đổi. |
 | `SYNC_V1_DECOMPRESS_FAILED` | Thiếu luồng XZ, giải nén thất bại hoặc độ dài không khớp danh mục. |

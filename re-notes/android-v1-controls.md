@@ -38,3 +38,14 @@ as transfer_sync2 or carrying syncId. These controls cannot be bound to a
 V1 request. Reject them before the backup registry and keep the cursor
 on the unreadable page. This is a local ambiguity check, with no evidence
 that a device actually sends either combination.
+
+Windows local validation on c5a48ca, 2026-12-13. A tester accepted on
+Android and still saw preparation when the desktop timed out after 90 s.
+The filtered log showed V1 accepted, missing correlation, confirmation
+timeout and no new package. This does not identify the exact control.
+V1 has no production path from unscoped positive feedback to Confirmed.
+The local trial permits one passive 180 s package wait from the first
+such hint inside the initial 90 s. Duplicate hints cannot extend it.
+The request remains Waiting. No additional network request is sent,
+and rejection, cancellation and package validation keep their semantics.
+Verify the wait marker and a later package on an authorized device.
