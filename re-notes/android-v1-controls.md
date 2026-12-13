@@ -1,0 +1,27 @@
+# Android V1 control delivery, 2026-12-13
+
+The sanitized observation in HANDOVER.md at 3954fc88 records a package
+failure before the manual request and two matching transfer failures after
+fallback. It does not identify the producer of the early package or explain
+the server error. No new payload or phone capture is available.
+
+The existing parser exposes no request identifier on syncmsg_info. A V1
+transfer_error matches the PC name and persistent public key. Neither is a
+per-attempt identifier. Bind work to the local receiver at dispatch. Ignore
+unscoped packages without consuming their URL. A replay first received
+during a later attempt with the same identity can still be ambiguous.
+Preserve syncId and the transfer_sync2 origin on feedback so a V2 rejection
+cannot terminate V1. A busy hint does not establish user confirmation.
+
+The existing clean_sync implementation calls delete_snapshot_mobile_msg.
+Only report a completed download after a successful import. The request
+owner performs cleanup once, never from a late importer. Use the existing
+cancellation path for an unsuccessful transfer. Request construction,
+RSA identity, signing, V2 probe order and timeout durations are unchanged.
+These are local ownership rules, not verified server behavior.
+
+Offline fixtures in tests/sync_protocol_regressions.rs cover duplicate
+transfer failures, stale callbacks, cancellation, retry and V2 feedback.
+On an authorized Android test device, check the actual confirmation prompt,
+verify one known direct message after restart and sync again to check for
+duplicates. Record fixed event names only.

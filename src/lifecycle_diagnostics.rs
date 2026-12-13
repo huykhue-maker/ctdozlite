@@ -52,6 +52,7 @@ pub enum Event {
     SyncV2DispatchFailed,
     SyncV2NoResponse,
     SyncV1Accepted,
+    SyncV1PackageUnscoped,
     SyncV1PackageReceived,
     SyncV1PackageFailed,
     SyncV1RequestFailed,
@@ -115,6 +116,7 @@ impl Event {
             | Self::SyncV2DispatchFailed
             | Self::SyncV2NoResponse
             | Self::SyncV1Accepted
+            | Self::SyncV1PackageUnscoped
             | Self::SyncV1PackageReceived
             | Self::SyncV1PackageFailed
             | Self::SyncV1RequestFailed

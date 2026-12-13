@@ -12596,11 +12596,11 @@ pub enum MobileSyncControlEvent {
     /// `act == "transfer_status"` (`status == 3`) — phone displayed confirmation prompt and is waiting for user tap!
     WaitingConfirmOnPhone { sync_id: String },
     /// `act == "user_confirm"` (`user_action == 1 | 3`) or `transfer_status` (`status == 4 | 5`) — user tapped "Đồng bộ" on their phone!
-    UserConfirmed,
+    UserConfirmed { v2_id: Option<String> },
     /// `act == "user_confirm"` (`user_action == 0`) or `transfer_status` (`status == 6 | 7`) — user declined sync on their phone.
-    UserRejected,
+    UserRejected { v2_id: Option<String> },
     /// `act == "user_confirm"` (`user_action == 2`) or `transfer_status` (`status == 8`) — phone is busy backing up/restoring (`BUSY_RESTORING`).
-    MobileBusyRestoring,
+    MobileBusyRestoring { v2_id: Option<String> },
     /// `act == "syncmsg_info"` or `act == "upload_batch"` — phone finished uploading backup package (`url`, `file_name`, `encrypted_key`).
     BackupReady {
         url: String,
@@ -12666,6 +12666,11 @@ pub fn extract_mobile_sync_controls(data_node: &Value) -> Vec<MobileSyncControlE
             Some(v) => v.clone(),
             None => Value::Null,
         };
+        // Retain the protocol scope of confirmations and rejections across fallback.
+        let feedback_id = || {
+            let id = parsed_data.get("syncId").and_then(Value::as_str).unwrap_or_default();
+            (act_type == "transfer_sync2" || !id.is_empty()).then(|| id.to_owned())
+        };
         match act {
             "transfer_after_login" => {
                 if let Some(tk) = parsed_data
@@ -12685,11 +12690,11 @@ pub fn extract_mobile_sync_controls(data_node: &Value) -> Vec<MobileSyncControlE
                     .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()))
                     .unwrap_or(-1);
                 if ua == 1 || ua == 3 {
-                    out.push(MobileSyncControlEvent::UserConfirmed);
+                    out.push(MobileSyncControlEvent::UserConfirmed { v2_id: feedback_id() });
                 } else if ua == 2 {
-                    out.push(MobileSyncControlEvent::MobileBusyRestoring);
+                    out.push(MobileSyncControlEvent::MobileBusyRestoring { v2_id: feedback_id() });
                 } else if ua == 0 {
-                    out.push(MobileSyncControlEvent::UserRejected);
+                    out.push(MobileSyncControlEvent::UserRejected { v2_id: feedback_id() });
                 }
             }
             "transfer_status" => {
@@ -12705,9 +12710,9 @@ pub fn extract_mobile_sync_controls(data_node: &Value) -> Vec<MobileSyncControlE
                 match st {
                     2 => out.push(MobileSyncControlEvent::SyncV2MobileIdle { sync_id: sid }),
                     3 => out.push(MobileSyncControlEvent::WaitingConfirmOnPhone { sync_id: sid }),
-                    4 | 5 => out.push(MobileSyncControlEvent::UserConfirmed),
-                    6 | 7 => out.push(MobileSyncControlEvent::UserRejected),
-                    8 => out.push(MobileSyncControlEvent::MobileBusyRestoring),
+                    4 | 5 => out.push(MobileSyncControlEvent::UserConfirmed { v2_id: feedback_id() }),
+                    6 | 7 => out.push(MobileSyncControlEvent::UserRejected { v2_id: feedback_id() }),
+                    8 => out.push(MobileSyncControlEvent::MobileBusyRestoring { v2_id: feedback_id() }),
                     9 => out.push(MobileSyncControlEvent::SyncV2Error {
                         sync_id: sid,
                         err: 1105,
@@ -12778,7 +12783,7 @@ pub fn extract_mobile_sync_controls(data_node: &Value) -> Vec<MobileSyncControlE
                 } else if is_last && act_type == "transfer_sync2" {
                     out.push(MobileSyncControlEvent::SyncV2EmptyDone { sync_id: sid });
                 } else {
-                    out.push(MobileSyncControlEvent::MobileBusyRestoring);
+                    out.push(MobileSyncControlEvent::MobileBusyRestoring { v2_id: feedback_id() });
                 }
             }
             "transfer_error" if act_type != "transfer_sync2" => {

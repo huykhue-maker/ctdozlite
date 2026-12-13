@@ -34,9 +34,10 @@ Hai mốc GUI có phạm vi riêng. `FIRST_WINDOW_VISIBLE` đánh dấu callback
 | `SYNC_FALLBACK` | Chuyển sang thử V1. |
 | `SYNC_V1_REQUEST_FAILED` | Không chuẩn bị được yêu cầu V1 hoặc không nhận được phản hồi chấp nhận. |
 | `SYNC_V1_ACCEPTED` | Máy chủ chấp nhận yêu cầu V1. Chưa biết điện thoại có hiện hộp thoại hay không. |
+| `SYNC_V1_PACKAGE_UNSCOPED` | Thông báo gói đến khi không có lượt V1. Ứng dụng bỏ qua, không tải và không lưu dấu gói. |
 | `SYNC_V1_PACKAGE_RECEIVED` | Nhận thông báo có gói V1 để tải. Chưa xác nhận đã tải hoặc đọc được gói. |
 | `SYNC_V1_PACKAGE_FAILED` | Có lỗi tải, giải mã, đọc hoặc nhập gói V1. Một phần dữ liệu có thể đã được lưu. |
-| `SYNC_V1_ERROR_MINUS_ONE` | Nhận lỗi chuyển dữ liệu V1 mã `-1` khớp với yêu cầu đang chạy. Chưa xác định nguyên nhân. |
+| `SYNC_V1_ERROR_MINUS_ONE` | Nhận lỗi chuyển dữ liệu V1 mã `-1` khớp với yêu cầu đang chạy. Ghi một lần cho lỗi kết thúc lượt. Chưa xác định nguyên nhân. |
 | `SYNC_V1_TRANSFER_FAILED` | Nhận mã lỗi chuyển dữ liệu V1 khác. |
 | `SYNC_CONFIRMATION_TIMEOUT` | Hết thời gian chờ xác nhận. |
 | `SYNC_PHONE_IMPORTED` | Bước nhận dữ liệu điện thoại báo hoàn tất, có thể có 0 tin mới. |

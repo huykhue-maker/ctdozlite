@@ -344,3 +344,85 @@ fn v1_completion_eviction_preserves_inflight_and_recent_deliveries() {
     assert!(registry.reserve("256").is_none());
     drop(pending);
 }
+
+#[test]
+fn manual_v1_has_one_terminal_error_even_after_replay_and_retry() {
+    use zalo_rust::history_sync::{V1Progress, V1Request};
+
+    let errors = extract_mobile_sync_controls(&json!({"controls":[
+        {"act_type":"syncmsgmb","act":"transfer_error",
+         "data":{"pc_name":"fixture","public_key":"key","error_code":-1}},
+        {"content":{"act_type":"transfer_msg","act":"transfer_error",
+         "data":json!({"pc_name":"fixture","public_key":"key","error_code":"-1"}).to_string()}}
+    ]}));
+    assert_eq!(errors.len(), 2);
+    let request = V1Request::new();
+    let worker = request.control();
+    assert!(!worker.transfer_error(&errors[0], "other", "key"));
+    assert!(!worker.transfer_error(&errors[0], "fixture", "other"));
+    assert!(worker.transfer_error(&errors[0], "fixture", "key"));
+    assert!(!worker.transfer_error(&errors[1], "fixture", "key"));
+    assert!(!worker.advance(V1Progress::Confirmed));
+    assert!(!worker.advance(V1Progress::Importing));
+    assert_eq!(request.progress(), V1Progress::TransferFailed(-1));
+
+    drop(request);
+    let retry = V1Request::new();
+    assert!(!worker.transfer_error(&errors[0], "fixture", "key"));
+    assert_eq!(retry.progress(), V1Progress::Waiting);
+    assert!(retry.control().transfer_error(&errors[1], "fixture", "key"));
+}
+
+#[test]
+fn v1_startup_package_and_cancelled_download_do_not_complete_a_new_request() {
+    use zalo_rust::history_sync::{BackupRegistry, V1Control, V1Progress, V1Request};
+    let registry = BackupRegistry::default();
+    let controls = extract_mobile_sync_controls(&json!({
+        "act_type":"syncmsgmb","act":"syncmsg_info",
+        "data":{"url":"https://example.invalid/archive","encrypted_key":"synthetic"}
+    }));
+    let [MobileSyncControlEvent::BackupReady { url, .. }] = controls.as_slice() else {
+        panic!("missing package");
+    };
+    assert!(V1Control::capture().is_none());
+    let first = V1Request::new();
+    let late = first.control();
+    let download = registry.reserve(url).unwrap();
+    assert!(late.advance(V1Progress::Importing));
+    drop(first);
+    drop(download);
+    let retry = V1Request::new();
+    assert!(!late.advance(V1Progress::Imported(42)));
+    assert!(!late.advance(V1Progress::PackageFailed("fixture".into(), 1)));
+    assert_eq!(retry.progress(), V1Progress::Waiting);
+    let worker = retry.control();
+    let package = registry.reserve(url).unwrap();
+    assert!(worker.advance(V1Progress::Confirmed));
+    assert!(worker.advance(V1Progress::Importing));
+    assert!(!worker.advance(V1Progress::TransferFailed(-1)));
+    assert!(worker.advance(V1Progress::Imported(2)));
+    package.commit();
+    assert!(!worker.advance(V1Progress::Rejected));
+    assert_eq!(retry.progress(), V1Progress::Imported(2));
+}
+
+#[test]
+fn v1_feedback_ignores_late_v2_rejection_and_busy_is_not_confirmation() {
+    use zalo_rust::history_sync::{V1Progress, V1Request};
+    let events = extract_mobile_sync_controls(&json!({"controls":[
+        {"act_type":"transfer_sync2","act":"transfer_status","data":{"status":6,"syncId":"old"}},
+        {"act_type":"transfer_sync2","act":"user_confirm","data":{"user_action":0}},
+        {"act_type":"syncmsgmb","act":"user_confirm","data":{"user_action":2}},
+        {"act_type":"syncmsgmb","act":"user_confirm","data":{"user_action":0}}
+    ]}));
+    assert_eq!(events.len(), 4);
+    let request = V1Request::new();
+    let worker = request.control();
+    for event in &events[..3] {
+        worker.feedback(event);
+        assert_eq!(request.progress(), V1Progress::Waiting);
+    }
+    worker.feedback(&events[3]);
+    assert_eq!(request.progress(), V1Progress::Rejected);
+    assert!(!worker.advance(V1Progress::Importing));
+}

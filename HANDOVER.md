@@ -17,9 +17,11 @@ Trong lần thử Preview 3, giao diện báo lỗi chuyển dữ liệu V1 mã 
 - Đã xác nhận trên mã nguồn tại `3954fc88` rằng ứng dụng lưu URL vào tập đã xử lý trước khi tải. Nếu nhập thất bại, lần nhận lại cùng URL bị bỏ qua. Nay chỉ giữ dấu SHA-256 của tối đa 256 gói thành công và tách riêng các gói đang nhập. Khi tác vụ lỗi hoặc bị hủy, lần nhận lại có thể thử lại. Không tự gửi thêm yêu cầu.
 - Linux Lite đạt 34 bài kiểm thử đích, 399 bài toàn bộ, bỏ qua 3 bài đo và đạt 8 quy tắc. Các bài dùng socket cục bộ cần môi trường cho phép loopback. Chưa có bằng chứng cho thấy lỗi chặn thử lại gây ra mã `-1` trên Android.
 
+- Mỗi lượt V1 giữ kết quả riêng. Thông báo gói ngoài lượt chỉ ghi `SYNC_V1_PACKAGE_UNSCOPED`. Lỗi chuyển lặp chỉ kết thúc lượt một lần. Đóng lượt vô hiệu hóa tác vụ cũ. Phản hồi V2 có phạm vi riêng được bỏ qua khi đã chuyển sang V1. [Giới hạn ghép sự kiện và cách kiểm tra](re-notes/android-v1-controls.md)
+- Linux Lite đạt 37 bài đích và 8 quy tắc. Một bài tọa độ mất 549 ms khi chạy song song, vượt ngưỡng 500 ms. Chạy tuần tự đạt 402 bài, bỏ qua 3 bài đo. Chưa kiểm tra thiết bị thật.
+
 ### Việc tiếp theo
 
-- Tái hiện hai chuỗi trên bằng sự kiện tổng hợp. Kiểm tra phân tách lượt đồng bộ khi có sự kiện muộn, lỗi lặp, hủy và thử lại. Đối chiếu `handle_mobile_sync_controls` trong `src/gui/worker.rs`, bộ phân tích sự kiện trong `src/chat.rs`, `mark_backup_url_seen` và `sync_phone_messages_with_report` trong `src/history_sync.rs`. Xác minh một lần tải hỏng có chặn thử lại hay không. Đây là giả thuyết cần kiểm tra.
 - Tách chẩn đoán lỗi tải, giải mã, đọc danh mục, ghép hội thoại và lưu SQLite bằng mã bước cố định. Không ghi URL, tên tệp nhận từ máy chủ, nội dung, định danh hay khóa. Giữ Sync V2 và yêu cầu bằng chứng trước khi đổi giao thức. Xem [mã sự kiện](RUNTIME_LOG_SPEC.md) và [ghi chú Android](re-notes/android-zdb4.md).
 - Preview 3 đã tách cập nhật nền khỏi thao tác thủ công, sửa cách tính tin mới, lưu tin cùng hội thoại và hỗ trợ thêm một tiền tố ZDB4. Kiểm thử Lite ngoại tuyến trên Windows x64 đạt 414 bài, 3 bài đo hiệu năng được bỏ qua, 8 quy tắc mã nguồn đều đạt. Dữ liệu tổng hợp kiểm tra mở lại và chống nhập trùng, chưa xác minh trao đổi với điện thoại thật.
 - Dùng [môi trường Cloud](docs/lite/CODEX_CLOUD.md) và hồ sơ tạm. Sau khi sửa, chạy bộ kiểm thử đích bên dưới, tiếp đến toàn bộ Lite và `python3 scripts/check_invariants.py`. Trước khi kết luận thành công, cần xác nhận trên thiết bị với tài khoản thử được phép dùng, thấy tin cá nhân đã biết sau khi mở lại và không có bản trùng khi đồng bộ lần hai.

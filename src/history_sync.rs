@@ -31,7 +31,8 @@ pub static RUNNING: AtomicBool = AtomicBool::new(false);
 pub static PHONE_SYNC_CANCEL: AtomicBool = AtomicBool::new(false);
 /// True while a phone message sync (`sync_phone_messages`) is active (#68).
 pub static PHONE_SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
-pub(crate) static PHONE_SYNC_V1_REQUESTED: AtomicBool = AtomicBool::new(false);
+mod v1;
+pub use v1::{V1Control, V1Progress, V1Request};
 
 /// Serialize snapshot updates. Background requests may be coalesced, a manual
 /// request must wait for the running refresh instead of being discarded.
@@ -57,14 +58,6 @@ impl SyncQueue {
             Err(_) if manual => Some(SyncReservation::Waiting(self.0.clone())),
             Err(_) => None,
         }
-    }
-}
-
-struct PhoneSyncV1Request;
-
-impl Drop for PhoneSyncV1Request {
-    fn drop(&mut self) {
-        PHONE_SYNC_V1_REQUESTED.store(false, Ordering::Release);
     }
 }
 
@@ -574,9 +567,11 @@ where
         .map(|l| l.uin.as_str())
         .unwrap_or_default()
         .to_string();
+    let epoch = crate::account_manager::account_epoch();
     let pub_key = generate_sync_public_key_for(&uin);
     let mut warnings = Vec::new();
     let mut phone_result = None;
+    let mut v1_added = None;
 
     if send_phone_prompt {
         crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::SyncRequested);
@@ -631,8 +626,10 @@ where
             set_last_phone_sync_error(None);
             set_last_mobile_sync_status(None);
             if !pub_key.is_empty() {
-                PHONE_SYNC_V1_REQUESTED.store(true, Ordering::Release);
-                let request = PhoneSyncV1Request;
+                if PHONE_SYNC_CANCEL.load(Ordering::Acquire) || epoch != crate::account_manager::account_epoch() {
+                    return Ok(PhoneSyncReport::default());
+                }
+                let request = V1Request::register();
                 match chat::request_phone_sync(s, &pub_key).await {
                     Ok(resp) => {
                         let ec = resp
@@ -668,12 +665,53 @@ where
             }
         }
 
-        let v1_active = v1_request.is_some();
-        // Only V2 spends part of its confirmation window on the probe.
+        if let Some(request) = v1_request {
+            let outcome = request.wait(&mut on_progress).await;
+            if epoch != crate::account_manager::account_epoch() {
+                return Ok(PhoneSyncReport::default());
+            }
+            let mut inserted = 0;
+            let result = match outcome {
+                V1Progress::Imported(count) => {
+                    inserted = count;
+                    record(Event::SyncPhoneImported);
+                    Ok(count)
+                }
+                V1Progress::PackageFailed(note, count) => {
+                    inserted = count;
+                    Err(note)
+                }
+                V1Progress::TransferFailed(code) => Err(format!("Lỗi chuyển dữ liệu V1 (mã {code}).")),
+                V1Progress::Rejected => Err("Bạn đã từ chối yêu cầu đồng bộ trên điện thoại.".into()),
+                V1Progress::Waiting => Err("Hết thời gian chờ xác nhận đồng bộ trên điện thoại.".into()),
+                V1Progress::Confirmed | V1Progress::Importing => {
+                    Err("Hết thời gian chờ dữ liệu đồng bộ V1 từ điện thoại.".into())
+                }
+                V1Progress::Cancelled => {
+                    if PHONE_SYNC_CANCEL.load(Ordering::Acquire) {
+                        let _ = chat::cancel_phone_sync(s, &pub_key).await;
+                    }
+                    return Ok(PhoneSyncReport::default());
+                }
+            };
+            if let Err(note) = &result {
+                set_last_phone_sync_error(Some(note.clone()));
+                on_progress(1.0, note.clone());
+                let _ = chat::cancel_phone_sync(s, &pub_key).await;
+            } else {
+                clear_sync_keys();
+                let _ = chat::clean_sync(s, &pub_key).await;
+            }
+            if epoch != crate::account_manager::account_epoch() {
+                return Ok(PhoneSyncReport::default());
+            }
+            v1_added = Some(inserted);
+            phone_result = Some(result);
+        }
+
+        // V2 spends part of its confirmation window on the probe.
         let confirm_window = if v2_sync_id.is_some() {
             Duration::from_secs(90).saturating_sub(probe_start.elapsed())
-        } else if v1_active {
-            Duration::from_secs(90)
         } else {
             Duration::ZERO
         };
@@ -689,9 +727,6 @@ where
                         crate::socket::SYNC_DISPOSE_USER_CANCEL,
                     );
                     remove_sync_v2_session(sid);
-                }
-                if v1_active {
-                    let _ = chat::cancel_phone_sync(s, &pub_key).await;
                 }
                 set_active_v2_sync_id(None);
                 return Ok(PhoneSyncReport::default());
@@ -731,9 +766,6 @@ where
                 crate::socket::send_sync_ack_delete(sid, crate::socket::SYNC_DISPOSE_USER_CANCEL);
                 remove_sync_v2_session(sid);
             }
-            if v1_active {
-                let _ = chat::cancel_phone_sync(s, &pub_key).await;
-            }
             set_active_v2_sync_id(None);
             return Ok(PhoneSyncReport {
                 phone_result: last_phone_sync_error().map(Err),
@@ -742,7 +774,7 @@ where
         }
 
         if confirmed {
-            // Đã xác nhận → chỉ chờ batch / BackupReady, không gửi lại request.
+            // Await batches without resending the request.
             on_progress(0.50, "📲 Đã xác nhận — chờ điện thoại nén & gửi gói tin…".to_string());
             let mut finish_deadline = std::time::Instant::now() + Duration::from_secs(180);
             let mut v2_meta_retry_used = false;
@@ -838,12 +870,11 @@ where
                 record(Event::SyncPhoneImported);
                 phone_result = Some(Ok(sync_v2_imported_count()));
             } else if !cancelled && last_phone_sync_error().is_none() {
-                let version = if v1_active { "V1" } else { "V2" };
-                let error = format!("⚠️ Hết thời gian chờ dữ liệu đồng bộ {version} từ điện thoại.");
+                let error = "⚠️ Hết thời gian chờ dữ liệu đồng bộ V2 từ điện thoại.".to_owned();
                 set_last_phone_sync_error(Some(error.clone()));
                 on_progress(1.0, error);
             }
-            // Xong (hoặc hết chờ) → 591 dọn session V2 hoặc clean/cancel V1.
+            // Dispose the V2 session after completion or timeout.
             if let Some(sid) = v2_sync_id.as_deref() {
                 let reason = if ok {
                     crate::socket::SYNC_DISPOSE_SUCCESS
@@ -856,13 +887,11 @@ where
                 remove_sync_v2_session(sid);
             }
             set_active_v2_sync_id(None);
-            if cancelled && v1_active {
-                let _ = chat::cancel_phone_sync(s, &pub_key).await;
-            } else if let Some(pub_k) = get_sync_public_key() {
+            if let Some(pub_k) = get_sync_public_key() {
                 let _ = crate::chat::clean_sync(s, &pub_k).await;
             }
             clear_sync_keys();
-        } else if v2_sync_id.is_some() || v1_active {
+        } else if v2_sync_id.is_some() {
             if !had_error && last_phone_sync_error().is_none() {
                 record(Event::SyncConfirmationTimeout);
                 set_last_phone_sync_error(Some(
@@ -872,9 +901,6 @@ where
             if let Some(sid) = v2_sync_id.as_deref() {
                 crate::socket::send_sync_ack_delete(sid, crate::socket::SYNC_DISPOSE_ERROR);
                 remove_sync_v2_session(sid);
-            }
-            if v1_active {
-                let _ = chat::cancel_phone_sync(s, &pub_key).await;
             }
             set_active_v2_sync_id(None);
         }
@@ -893,7 +919,6 @@ where
     }
 
     if send_phone_prompt && PHONE_SYNC_CANCEL.load(Ordering::Relaxed) {
-        let _ = chat::cancel_phone_sync(s, &pub_key).await;
         return Ok(PhoneSyncReport::default());
     }
 
@@ -906,7 +931,6 @@ where
         );
         for batch_idx in 0..5 {
             if send_phone_prompt && PHONE_SYNC_CANCEL.load(Ordering::Relaxed) {
-                let _ = chat::cancel_phone_sync(s, &pub_key).await;
                 return Ok(PhoneSyncReport {
                     warnings,
                     ..PhoneSyncReport::default()
@@ -973,7 +997,6 @@ where
     let total_chunks = chunks.len().max(1);
     for (idx, chunk) in chunks.into_iter().enumerate() {
         if send_phone_prompt && PHONE_SYNC_CANCEL.load(Ordering::Relaxed) {
-            let _ = chat::cancel_phone_sync(s, &pub_key).await;
             break;
         }
         match chat::get_last_msgs(s, chunk).await {
@@ -1015,7 +1038,6 @@ where
     let total_cm = cm_targets.len().max(1);
     for (pos, tidx) in cm_targets.into_iter().enumerate() {
         if send_phone_prompt && PHONE_SYNC_CANCEL.load(Ordering::Relaxed) {
-            let _ = chat::cancel_phone_sync(s, &pub_key).await;
             break;
         }
         let (tid, tname) = {
@@ -1085,7 +1107,11 @@ where
     chat::deduplicate_threads(threads, None);
     chat::save_threads_cache_for(&uin_str, threads);
     // Background queue refreshes must not inherit a previous phone import.
-    let mobile_added = if send_phone_prompt { sync_v2_imported_count() } else { 0 };
+    let mobile_added = if send_phone_prompt {
+        v1_added.unwrap_or_else(sync_v2_imported_count)
+    } else {
+        0
+    };
     // Hydrating existing history after restart never counts as a new insertion.
     let added = db_added + mobile_added;
     let active_threads = threads.iter().filter(|t| !t.messages.is_empty()).count();
@@ -1168,7 +1194,7 @@ pub fn decode_mobile_backup(bytes: &[u8]) -> Result<MobileBackup> {
 
 /// Only the parser's fixed stage descriptions may be displayed in the UI.
 #[derive(Debug)]
-pub(crate) struct MobileBackupReadError(String);
+pub(crate) struct MobileBackupReadError(String, pub(crate) usize);
 
 impl std::fmt::Display for MobileBackupReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1328,7 +1354,7 @@ pub async fn import_mobile_backup_container(
         anyhow::bail!("empty backup url");
     }
 
-    let (priv_key, pub_key_b64) = get_sync_keys()
+    let (priv_key, _) = get_sync_keys()
         .ok_or_else(|| anyhow::anyhow!("Không tìm thấy khoá RSA phiên đồng bộ hiện tại"))?;
 
     anyhow::ensure!(!encrypted_key.is_empty(), "encrypted_key is empty");
@@ -1388,7 +1414,7 @@ pub async fn import_mobile_backup_container(
     }
 
     let MobileBackup { files: toc, payload } = decode_mobile_backup(&decrypted)
-        .map_err(|error| MobileBackupReadError(error.to_string()))?;
+        .map_err(|error| MobileBackupReadError(error.to_string(), 0))?;
     drop(decrypted);
     let mut fids = Vec::new();
     let mut gids = Vec::new();
@@ -1539,15 +1565,10 @@ pub async fn import_mobile_backup_container(
     store.hydrate_threads(&mut cached_threads, 50)?;
     crate::chat::save_threads_cache_for(&uin, &cached_threads);
     if opened == 0 || unreadable > 0 || unmapped > 0 {
-        add_sync_v2_imported_count(total_imported);
         return Err(MobileBackupReadError(format!(
             "Đã nhập {total_imported} tin. Đọc được {opened} tệp hội thoại, {unmapped} tệp chưa ghép được với hội thoại, {unreadable} mục không đọc được."
-        )).into());
+        ), total_imported).into());
     }
-
-    // Notify Zalo server and phone that snapshot is downloaded, dismissing mobile spinner
-    let _ = crate::chat::clean_sync(s, &pub_key_b64).await;
-    clear_sync_keys();
 
     Ok(total_imported)
 }
@@ -1912,6 +1933,7 @@ static NOISED_TO_THREAD_ID: std::sync::LazyLock<
 
 /// Xóa toàn bộ state/key đồng bộ điện thoại trong bộ nhớ khi chuyển/đăng xuất tài khoản.
 pub fn reset_for_account_switch() {
+    V1Control::reset();
     set_latest_mobile_temp_key("");
     set_last_mobile_sync_status(None);
     set_last_phone_sync_error(None);
