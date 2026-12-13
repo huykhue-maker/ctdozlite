@@ -18,12 +18,16 @@
 
 ## RC.10 · Thành viên nhóm
 
-Đã sửa đường ghi đè tổng bằng kích thước danh sách. Chưa đối chứng nhóm thật trên Windows. Snapshot cũ có tổng đúng bằng độ dài danh sách nhưng thiếu dấu xác minh có thể từng bị ghi đè. Hiển thị chưa rõ tổng tới khi có metadata tin cậy. Danh sách một phần không chứng minh đã tải đủ hồ sơ. Xem kịch bản ngắt mạng, làm mới, chuyển tài khoản và khởi động lại trong [ca nhóm](HANDOVER_HISTORY.md#rc10-evidence).
+Đã sửa đường ghi đè tổng bằng kích thước danh sách. Trên [Windows Preview](docs/lite/RC10_WINDOWS_VALIDATION.md) tổng hiển thị khớp metadata ở các lượt đã quan sát nhưng danh sách nhóm lớn vẫn thiếu sau làm mới. Số ID giữ lại khớp số đã phân tích. Chưa đủ bằng chứng về dữ liệu đầu vào để thay đổi cách lấy danh sách. Snapshot cũ có tổng đúng bằng độ dài danh sách nhưng thiếu dấu xác minh có thể từng bị ghi đè. Hiển thị chưa rõ tổng tới khi có metadata tin cậy. Danh sách một phần không chứng minh đã tải đủ hồ sơ. Xem kịch bản ngắt mạng, làm mới, chuyển tài khoản và khởi động lại trong [ca nhóm](HANDOVER_HISTORY.md#rc10-evidence).
+
+## RC.10 · Ảnh đại diện và ảnh tin nhắn
+
+Trong lần đăng nhập đầu ở 1542152, nhiều ảnh hiện chữ cái hoặc trạng thái đang tải. Thoát từ khay rồi mở lại cùng hồ sơ thì ảnh hiện. Chưa xác định nguyên nhân. Dùng bộ đếm cố định trong [Runtime Log](RUNTIME_LOG_SPEC.md) từ c4b14ee để so lần đăng nhập đầu và lần mở lại. Không gửi URL, ảnh hay dữ liệu phiên.
 
 ## RC.10 · Đồng bộ điện thoại
 
 - [Windows local2](HANDOVER_HISTORY.md#local2) đã thấy tin cá nhân và nhóm sau V1 ở lượt thứ ba. Chưa chứng minh nguyên nhân thành công.
-- Chưa xác minh lưu bền sau lượt nhập thành công, hủy rồi thử lại và chống trùng trên Android. Đã thấy một lỗi tải V1 và một lần hết thời gian khi điện thoại còn chuẩn bị. V2 chưa phản hồi trong các lượt này. Còn có trang bị giữ mốc, dù lỗi ngắt WebSocket ngay khi gặp trang không đọc được đã được sửa.
+- Đã thấy tin sau khi mở lại có mạng. Ở c4b14ee, V2 không phản hồi và V1 hết thời gian chuẩn bị gói sau khoảng 180 giây, chưa có lượt nhập lại thành công. Còn phải thử mở ngoại tuyến, hủy rồi thử lại và kiểm tra trùng trên toàn bộ dữ liệu tổng hợp. Đã thấy một lỗi tải V1 và một lần hết thời gian khi điện thoại còn chuẩn bị. V2 chưa phản hồi trong các lượt này. Còn có trang bị giữ mốc, dù lỗi ngắt WebSocket ngay khi gặp trang không đọc được đã được sửa.
 - Android `-1` chưa rõ nguyên nhân. Cần thiết bị thử được cấp quyền để kiểm tra thêm gói đến khi khởi động và khả năng lặp lại kết quả. Giữ nguyên yêu cầu xác nhận. Gói V1 không kèm mã theo lượt nên vẫn không thể phân biệt mọi bản phát lại cùng danh tính.
 - Trang điều khiển hỏng hoặc thiếu tương quan có thể giữ con trỏ cho tới khi có trang hợp lệ. Khi V2 vượt giới hạn hoặc gặp lỗi sau khi đã ghi một phần, cần chạy lại đồng bộ. Không xóa SQLite. Không dùng số hội thoại GUI làm thước đo toàn bộ lịch sử.
 - Clippy Full với `-D warnings` chưa đạt. Cần rà hai cảnh báo unsound của `lru 0.12.5` trong cây Full cùng các gói ngừng bảo trì hoặc đã bị rút. Không thay phiên bản phụ thuộc trong đợt sửa đồng bộ.
