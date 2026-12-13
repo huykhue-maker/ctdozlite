@@ -6587,6 +6587,7 @@ impl ZaloGuiApp {
                         crate::lifecycle_diagnostics::stale_roster(ticket.operation);
                         continue;
                     };
+                    let input = result.as_ref().map(|data| data.input);
                     let reported = result.as_ref().and_then(|data| data.total);
                     let returned = result.as_ref().map(|data| data.members.len() as u64);
                     let prior = t.presentation.member_count;
@@ -6598,7 +6599,7 @@ impl ZaloGuiApp {
                     self.member_requests.finish(&group_id, ticket, epoch, phase);
                     RosterCheck {
                         reported, returned, prior, view: t.presentation.member_summary(phase),
-                    }.record(ticket);
+                    }.record_with_input(ticket, input);
                     if matches!(phase, Fetch::Failed | Fetch::Stale) { continue; }
                     // The painter schedules avatars for visible rows, including after scrolling.
                     self.group_members_map.insert(group_id, t.presentation.members.clone());

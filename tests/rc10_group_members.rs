@@ -185,3 +185,55 @@ fn sample_cannot_prove_a_partial_list_complete() {
         Coverage::Partial
     );
 }
+
+#[test]
+fn short_list_does_not_hide_a_matching_complete_version_map() {
+    for list in [json!([]), json!(["7_1", "7_2"])] {
+        let mut t = group();
+        let phase = t.apply_roster(
+            GroupRoster::parse(&json!({
+                "totalMember":2,"memVerList":list,"memberVerMap":{"7":1,"8":2},
+            }))
+            .unwrap(),
+        );
+        assert_eq!(t.presentation.members.len(), 2);
+        assert_eq!(phase, Fetch::Partial);
+    }
+}
+
+#[test]
+fn conflicting_member_sources_never_prove_success_or_clear_the_cache() {
+    let mut t = group();
+    let phase = t.apply_roster(
+        GroupRoster::parse(&json!({
+            "totalMember":2, "memVerList":["7_1","8_1"], "memberVerMap":{"9":1,"8":2},
+        }))
+        .unwrap(),
+    );
+    assert_eq!(phase, Fetch::Partial);
+    assert!(!t.presentation.members.iter().any(|m| m.id == "9"));
+    t.apply_group_sidebar_metadata(&json!({
+        "totalMember":0, "memVerList":[], "memberVerMap":{"8":2},
+    }));
+    assert_eq!(t.presentation.members.len(), 2);
+    assert_eq!(t.presentation.member_count, Some(0));
+    assert_eq!(
+        t.presentation.member_summary(Fetch::Partial).coverage,
+        Coverage::Conflicting
+    );
+}
+
+#[test]
+fn identical_sources_are_complete_and_unproven_additions_are_ignored() {
+    let mut t = group();
+    for (total, map, phase, loaded) in [
+        (1, json!({"7":2}), Fetch::Success, 1),
+        (3, json!({"7":2,"8":2}), Fetch::Partial, 1),
+        (2, json!({"7":2,"0":1}), Fetch::Partial, 1),
+        (2, json!({"9":2,"8":2}), Fetch::Partial, 1),
+    ] {
+        let data = json!({"totalMember":total,"memVerList":["7_1"],"memberVerMap":map});
+        assert_eq!(t.apply_roster(GroupRoster::parse(&data).unwrap()), phase);
+        assert_eq!(t.presentation.members.len(), loaded);
+    }
+}

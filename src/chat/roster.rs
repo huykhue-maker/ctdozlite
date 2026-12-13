@@ -57,11 +57,22 @@ impl MemberSummary {
             }
             _ => {}
         }
-        if self.coverage == Coverage::Conflicting {
+        if self.coverage == Coverage::Conflicting
+            || (self.coverage == Coverage::Partial && self.total == Some(self.loaded))
+        {
             text.push_str(" · cần cập nhật");
         }
         text
     }
+}
+
+/// Counts before normalization, scoped to a single response. No profile data.
+#[derive(Debug, Default, Clone, Copy, Serialize)]
+pub struct RosterInput {
+    pub list_entries: Option<usize>,
+    pub map_entries: Option<usize>,
+    pub sample_entries: Option<usize>,
+    pub used_map_fallback: bool,
 }
 
 /// Response data from getmg-v2 and optional profile enrichment.
@@ -71,6 +82,7 @@ pub struct GroupRoster {
     pub members: Vec<SidebarMember>,
     pub listed: bool,
     pub profiles_missing: bool,
+    pub input: RosterInput,
 }
 
 fn id(raw: &str) -> Option<&str> {
@@ -86,7 +98,7 @@ impl GroupRoster {
             .and_then(|v| v.as_u64().or_else(|| v.as_str()?.trim().parse().ok()));
         let mut ids = Vec::new();
         let mut seen = HashSet::new();
-        let mut add = |raw: &str| -> bool {
+        let mut add = |raw: &str, seen: &mut HashSet<String>| -> bool {
             if let Some(uid) = id(raw) {
                 if seen.insert(uid.to_owned()) {
                     ids.push(uid.to_owned());
@@ -97,12 +109,37 @@ impl GroupRoster {
         };
         let list = info.get("memVerList").and_then(Value::as_array);
         let map = info.get("memberVerMap").and_then(Value::as_object);
+        let sample = info.get("topMember").and_then(Value::as_array);
+        let mut input = RosterInput {
+            list_entries: list.map(Vec::len),
+            map_entries: map.map(serde_json::Map::len),
+            sample_entries: sample.map(Vec::len),
+            used_map_fallback: false,
+        };
         let mut valid = true;
         if let Some(list) = list {
             for v in list {
                 if let Some(uid) = v.as_str().and_then(|s| s.split('_').next()).and_then(id) {
-                    add(uid);
+                    add(uid, &mut seen);
                 } else {
+                    valid = false;
+                }
+            }
+            if let Some(map) = map {
+                // Never union competing snapshots. Only a complete, clean superset
+                // in this response can fill gaps, and disagreement stays partial.
+                let subset = seen.iter().all(|uid| map.contains_key(uid));
+                if !subset || seen.len() != map.len() {
+                    if valid
+                        && subset
+                        && total == Some(map.len() as u64)
+                        && map.keys().all(|k| id(k) == Some(k.as_str()))
+                    {
+                        for uid in map.keys() {
+                            add(uid, &mut seen);
+                        }
+                        input.used_map_fallback = true;
+                    }
                     valid = false;
                 }
             }
@@ -111,19 +148,14 @@ impl GroupRoster {
                 if id(uid).is_none() {
                     valid = false;
                 }
-                add(uid);
+                add(uid, &mut seen);
             }
         }
         let mut top = HashMap::new();
-        for p in info
-            .get("topMember")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
+        for p in sample.into_iter().flatten() {
             if let Some(key) = pick_str(p, &["id", "userId", "uid"]) {
                 if let Some(uid) = id(&key) {
-                    if add(uid) {
+                    if add(uid, &mut seen) {
                         valid = false;
                     }
                     top.insert(uid.to_owned(), p);
@@ -176,6 +208,7 @@ impl GroupRoster {
             members,
             listed: valid && (list.is_some() || map.is_some()),
             profiles_missing: false,
+            input,
         })
     }
 

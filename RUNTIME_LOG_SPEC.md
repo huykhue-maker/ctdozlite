@@ -119,6 +119,8 @@ Các trường dưới đây là tùy chọn. Reader chấp nhận bản ghi cũ
 
 `GROUP_ROSTER` dùng subsystem `group`. Mỗi kết quả tải hoặc làm mới sinh tối đa một hàng. `id` là số thao tác cục bộ trong phiên. Không ghi ticket tài khoản. `reported` là totalMember của lần này, `returned` là số ID hợp lệ khác nhau trong phản hồi, `prior` là tổng đã biết trước khi áp dụng. `total`, `loaded`, `displayed` là tổng sau hợp nhất, số ID giữ tại máy và tổng dùng chung cho hai nhãn GUI. Giá trị null nghĩa là chưa biết. Số 0 là giá trị có thật. Đây là kiểm tra mô hình hiển thị, không đo pixel.
 
+Khi có phản hồi đã phân tích, `input.list_entries`, `input.map_entries`, `input.sample_entries` là độ dài memVerList, memberVerMap, topMember trước chuẩn hóa. Null nếu không có đúng kiểu. `input.used_map_fallback` chỉ đúng khi danh sách ngắn được bổ sung từ map cùng phản hồi. Không ghi khóa hay phần tử. Không cộng các số này để suy ra số người.
+
 `coverage` có unknown, partial, complete, conflicting. `fetch` tách riêng kết quả tải, kể cả thiếu hồ sơ khi đã đủ ID. `finding` là consistent, partial, unknown, failed hoặc stale. Chỉ `count_mismatch` (nhãn hoặc tổng bị thay sai so với reported hay prior) và `loaded_exceeds_total` (nhiều ID hơn tổng trong cùng phản hồi) xác nhận mâu thuẫn. Số liệu từ hai thời điểm khác nhau không chứng minh lỗi phía máy chủ. Kết quả bị loại trước khi đọc nhóm chỉ có id và finding. Không có dòng không có nghĩa là thành công.
 
 ## Kiểm tra tại điểm thay đổi trạng thái

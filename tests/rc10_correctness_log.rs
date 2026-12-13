@@ -6,17 +6,23 @@ use zalo_rust::chat::{
 };
 use zalo_rust::lifecycle_diagnostics::{self as log, RosterCheck};
 
-fn fixture() -> (RosterCheck, zalo_rust::chat::roster::Ticket) {
+fn fixture() -> (
+    RosterCheck,
+    zalo_rust::chat::roster::Ticket,
+    zalo_rust::chat::roster::RosterInput,
+) {
     let mut t = Thread {
         is_group: true,
         id: "PRIVATE_GROUP".into(),
         ..Default::default()
     };
     let ticket = Requests::default().begin(&t.id, 918273645, false).unwrap();
-    let phase = t.apply_roster(GroupRoster::parse(&json!({
+    let roster = GroupRoster::parse(&json!({
         "totalMember":83, "memVerList":["PRIVATE_1"],
         "topMember":[{"id":"PRIVATE", "displayName":"PRIVATE_NAME","avatar":"https://private.example/"}]
-    })).unwrap());
+    })).unwrap();
+    let input = roster.input;
+    let phase = t.apply_roster(roster);
     (
         RosterCheck {
             reported: Some(83),
@@ -25,6 +31,7 @@ fn fixture() -> (RosterCheck, zalo_rust::chat::roster::Ticket) {
             view: t.presentation.member_summary(phase),
         },
         ticket,
+        input,
     )
 }
 
@@ -43,10 +50,10 @@ fn rows(dir: &tempfile::TempDir) -> Vec<Value> {
 #[test]
 fn group_event_is_numeric_and_linked_to_build_without_account_or_payload() {
     let dir = tempfile::tempdir().unwrap();
-    let (check, ticket) = fixture();
+    let (check, ticket, input) = fixture();
     log::start(dir.path());
     for _ in 0..5 {
-        check.record(ticket);
+        check.record_with_input(ticket, Some(input));
     }
     use zalo_rust::store::{MessageStore, StoredMessage};
     let mut db = MessageStore::open(":memory:").unwrap();
@@ -101,6 +108,7 @@ fn group_event_is_numeric_and_linked_to_build_without_account_or_payload() {
     assert_eq!(
         data,
         &json!({"id":data["id"],"elapsed_session_us":data["elapsed_session_us"],
+        "input":{"list_entries":1,"map_entries":null,"sample_entries":1,"used_map_fallback":false},
         "reported":83,"returned":1,"prior":null,"total":83,"loaded":1,"displayed":83,
         "fetch":"partial","finding":"partial","coverage":"partial"})
     );
@@ -111,11 +119,11 @@ fn group_event_is_numeric_and_linked_to_build_without_account_or_payload() {
 fn measure_group_events() {
     use std::{hint::black_box, time::Instant};
     let dir = tempfile::tempdir().unwrap();
-    let (check, ticket) = fixture();
+    let (check, ticket, input) = fixture();
     let producer = || {
         let start = Instant::now();
         for _ in 0..128 {
-            black_box(check).record(black_box(ticket));
+            black_box(check).record_with_input(black_box(ticket), Some(input));
         }
         start.elapsed().as_nanos()
     };

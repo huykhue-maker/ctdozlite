@@ -18,7 +18,7 @@
 
 ## RC.10 · Thành viên nhóm
 
-Đã sửa đường ghi đè tổng bằng kích thước danh sách. Trên [Windows Preview](docs/lite/RC10_WINDOWS_VALIDATION.md) tổng hiển thị khớp metadata ở các lượt đã quan sát nhưng danh sách nhóm lớn vẫn thiếu sau làm mới. Số ID giữ lại khớp số đã phân tích. Chưa đủ bằng chứng về dữ liệu đầu vào để thay đổi cách lấy danh sách. Snapshot cũ có tổng đúng bằng độ dài danh sách nhưng thiếu dấu xác minh có thể từng bị ghi đè. Hiển thị chưa rõ tổng tới khi có metadata tin cậy. Danh sách một phần không chứng minh đã tải đủ hồ sơ. Xem kịch bản ngắt mạng, làm mới, chuyển tài khoản và khởi động lại trong [ca nhóm](HANDOVER_HISTORY.md#rc10-evidence).
+Đã sửa đường ghi đè tổng bằng kích thước danh sách. Trên [Windows Preview](docs/lite/RC10_WINDOWS_VALIDATION.md) tổng hiển thị khớp metadata ở các lượt đã quan sát nhưng danh sách nhóm lớn vẫn thiếu sau làm mới. Số ID giữ lại khớp số đã phân tích. Chưa đủ bằng chứng về dữ liệu đầu vào để thay đổi cách lấy danh sách. Fixture trên nền `d5528c7` tái hiện danh sách rỗng che map và hai nguồn bất đồng được báo đủ. Đã sửa bộ phân tích và bổ sung số đếm đầu vào, chưa biết hai trường có cùng xuất hiện trong ca Windows. Snapshot cũ có tổng đúng bằng độ dài danh sách nhưng thiếu dấu xác minh có thể từng bị ghi đè. Hiển thị chưa rõ tổng tới khi có metadata tin cậy. Danh sách một phần không chứng minh đã tải đủ hồ sơ. Xem kịch bản ngắt mạng, làm mới, chuyển tài khoản và khởi động lại trong [ca nhóm](HANDOVER_HISTORY.md#rc10-evidence).
 
 ## RC.10 · Ảnh đại diện và ảnh tin nhắn
 

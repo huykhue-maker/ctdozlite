@@ -1769,7 +1769,7 @@ pub fn merge_thread_into(
             total: p.member_count,
             members: p.members.clone(),
             listed: p.roster_complete,
-            profiles_missing: false,
+            ..Default::default()
         });
         target.presentation.roster_revision = p.roster_revision;
     }

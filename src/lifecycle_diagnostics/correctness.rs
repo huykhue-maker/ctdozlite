@@ -70,12 +70,21 @@ impl RosterCheck {
 
     /// Emit one observation for a completed request, never during painting.
     pub fn record(self, ticket: crate::chat::roster::Ticket) {
+        self.record_with_input(ticket, None);
+    }
+
+    pub fn record_with_input(
+        self,
+        ticket: crate::chat::roster::Ticket,
+        input: Option<crate::chat::roster::RosterInput>,
+    ) {
         queue_entry(
             Event::GroupRoster,
             None,
             Some(Evidence::Roster {
                 id: ticket.operation,
                 finding: self.finding(),
+                input,
                 value: self,
             }),
         );
@@ -100,6 +109,8 @@ pub(crate) enum Evidence {
         finding: Finding,
         #[serde(flatten)]
         value: RosterCheck,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        input: Option<crate::chat::roster::RosterInput>,
     },
 }
 

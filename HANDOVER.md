@@ -5,6 +5,7 @@
 
 Đối chiếu GitHub `lite/implementation` theo [AGENTS](AGENTS.md), đọc [phạm vi và tiêu chí](PROJECT_SPEC.md#scope). RC.10 đang ở **Preview**, chưa đủ điều kiện phát hành. Giữ nguyên RC.9 và hồ sơ người dùng.
 
+- **Nguồn thành viên** trên nền `d5528c7`. Tự rà soát, 14 ca nhóm và log đạt. A/B Linux debug 5 tiến trình × 128 sự kiện, trung vị tắt 9,68 µs và bật 52,67 µs cho cả lô, ghi đủ mỗi lượt. Xem `GROUP_ROSTER.input` trên Windows. Chưa quy nguyên nhân danh sách thiếu. Không đổi schema hoặc API dịch vụ.
 - **Ảnh nhóm** trên nền `b1e3372`. Tự rà soát, ba ca tổng hợp avatar đạt, giữ giới hạn hàng đợi. Chờ thử cuộn Windows theo ma trận. Có thể revert độc lập, cache cũ vẫn đọc được.
 - **Tin nhắn** trên nền `50326066` và diff thẻ liên hệ, snapshot, định danh khi nạp lại. Lite đích đạt 85 ca, 2 bỏ qua, 8 invariants đạt. Tự rà soát và xem fixture Xvfb sáng/tối. [Ma trận và nghiệm thu Windows](docs/lite/FEATURE_COMPLETENESS.md) còn mở. Có thể revert mốc này, không đổi schema.
 - **Đã triển khai** danh sách thành viên, Dark Mode và chẩn đoán tính đúng tại mốc `7aa6a90`. [Bằng chứng và ca thử RC.10](HANDOVER_HISTORY.md#rc10-evidence).
