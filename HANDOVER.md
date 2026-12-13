@@ -1,5 +1,34 @@
 # Bàn giao Zalo Lite
 
+## Tiếp quản trên Codex Cloud ngày 13/12/2026
+
+**Đồng bộ lịch sử cá nhân vẫn lỗi trên Android.** Dùng nhánh `lite/implementation`, mã Preview 3 tại `b3f6629950a3917a2aa9b15e549ca3ffadf0cd0c`, bản nền `ea6bd05`. Bản chạy thử đã được biên dịch trước khi commit. Đây là mốc điều tra, chưa nghiệm thu đồng bộ thật.
+
+### Quan sát trên Windows và Android
+
+Trong lần thử Preview 3, giao diện báo lỗi chuyển dữ liệu V1 mã `-1`, 0 tin mới, 4 hội thoại có tin và 0 hội thoại cá nhân. Nhật ký đã được lọc tại máy. Chỉ ghi lại thứ tự các mã sự kiện, không đính kèm nhật ký hay dữ liệu tài khoản.
+
+1. Ngay sau khi mở ứng dụng, trước yêu cầu thủ công, có `SYNC_V1_PACKAGE_RECEIVED` rồi `SYNC_V1_PACKAGE_FAILED`. Chưa biết nguồn gói và bước nào thất bại.
+2. Yêu cầu thủ công ghi `SYNC_QUEUED`, lượt `server_refresh` thành công rồi có `SYNC_REQUESTED`. V2 ghi `SYNC_V2_NO_RESPONSE` và `SYNC_FALLBACK`.
+3. Sau `SYNC_V1_ACCEPTED` xuất hiện hai sự kiện `SYNC_V1_ERROR_MINUS_ONE` rồi `phone_sync` kết thúc với `ok=false`. Không có thêm `SYNC_V1_PACKAGE_RECEIVED` trong lượt thủ công. Mã chấp nhận từ máy chủ chưa chứng minh điện thoại hiện yêu cầu. Chưa có bằng chứng lỗi này do trình đọc ZDB4.
+
+### Việc tiếp theo
+
+- Tái hiện hai chuỗi trên bằng sự kiện tổng hợp. Kiểm tra phân tách lượt đồng bộ khi có sự kiện muộn, lỗi lặp, hủy và thử lại. Đối chiếu `handle_mobile_sync_controls` trong `src/gui/worker.rs`, bộ phân tích sự kiện trong `src/chat.rs`, `mark_backup_url_seen` và `sync_phone_messages_with_report` trong `src/history_sync.rs`. Xác minh một lần tải hỏng có chặn thử lại hay không. Đây là giả thuyết cần kiểm tra.
+- Tách chẩn đoán lỗi tải, giải mã, đọc danh mục, ghép hội thoại và lưu SQLite bằng mã bước cố định. Không ghi URL, tên tệp nhận từ máy chủ, nội dung, định danh hay khóa. Giữ Sync V2 và yêu cầu bằng chứng trước khi đổi giao thức. Xem [mã sự kiện](RUNTIME_LOG_SPEC.md) và [ghi chú Android](re-notes/android-zdb4.md).
+- Preview 3 đã tách cập nhật nền khỏi thao tác thủ công, sửa cách tính tin mới, lưu tin cùng hội thoại và hỗ trợ thêm một tiền tố ZDB4. Kiểm thử Lite ngoại tuyến trên Windows x64 đạt 414 bài, 3 bài đo hiệu năng được bỏ qua, 8 quy tắc mã nguồn đều đạt. Dữ liệu tổng hợp kiểm tra mở lại và chống nhập trùng, chưa xác minh trao đổi với điện thoại thật.
+- Dùng [môi trường Cloud](docs/lite/CODEX_CLOUD.md) và hồ sơ tạm. Sau khi sửa, chạy bộ kiểm thử đích bên dưới, tiếp đến toàn bộ Lite và `python3 scripts/check_invariants.py`. Trước khi kết luận thành công, cần xác nhận trên thiết bị với tài khoản thử được phép dùng, thấy tin cá nhân đã biết sau khi mở lại và không có bản trùng khi đồng bộ lần hai.
+
+```bash
+cargo test --locked --no-default-features --features lite \
+  --test sync_protocol_regressions --test sync_v1_key_regressions \
+  --test startup_history_regressions
+```
+
+### Mốc đóng gói RC.9 trước khi dọn các bản chạy cục bộ
+
+Đã kiểm tra lại SHA-256 của ZIP và Setup trên Windows. Binary RC.9 từ `f0c211991b4924f4d105e432b3dbdedbff2ad273`, mã đóng gói tại `ea6bd05`, Inno Setup 7.1.1 x64. ZIP Portable có SHA-256 `b17d8841591eb961e27e4e8090bca72567d9e3e4f8ffb4b396e4f65522dbcb51`. Setup dài 22.888.943 byte, SHA-256 `1bc64601385ec3333a87b9b5b3330cc5496a4c2f27fe5e592f17d5b87341cef8`. Các tệp đóng gói không đi kèm Git. Muốn đóng gói lại đúng RC.9 phải có đúng ZIP đã ghim. Không chạy thử gỡ cài đặt trên hồ sơ cá nhân.
+
 ## Mốc tiếp quản
 
 | Nhánh hoặc commit | Vai trò |
