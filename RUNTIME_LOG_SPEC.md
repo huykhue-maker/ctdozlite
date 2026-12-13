@@ -36,11 +36,21 @@ Hai mốc GUI có phạm vi riêng. `FIRST_WINDOW_VISIBLE` đánh dấu callback
 | `SYNC_V1_ACCEPTED` | Máy chủ chấp nhận yêu cầu V1. Chưa biết điện thoại có hiện hộp thoại hay không. |
 | `SYNC_V1_PACKAGE_UNSCOPED` | Thông báo gói đến khi không có lượt V1. Ứng dụng bỏ qua, không tải và không lưu dấu gói. |
 | `SYNC_V1_PACKAGE_RECEIVED` | Nhận thông báo có gói V1 để tải. Chưa xác nhận đã tải hoặc đọc được gói. |
+| `SYNC_V1_DOWNLOAD_FAILED` | Không lấy được phản hồi thành công, không đọc được dữ liệu tải về hoặc gói quá ngắn. |
+| `SYNC_V1_DECRYPT_FAILED` | Không có khóa phù hợp, không đọc được khóa hoặc thao tác giải mã thất bại. |
+| `SYNC_V1_DIRECTORY_FAILED` | Không đọc được phần đầu hoặc danh mục sau khi giải mã. Chưa đủ căn cứ kết luận định dạng Android đã thay đổi. |
+| `SYNC_V1_DECOMPRESS_FAILED` | Thiếu luồng XZ, giải nén thất bại hoặc độ dài không khớp danh mục. |
+| `SYNC_V1_STAGING_FAILED` | Không tạo được thư mục hoặc tệp tạm. |
+| `SYNC_V1_MAPPING_FAILED` | Yêu cầu ghép mã thất bại hoặc còn tệp chưa ghép được với hội thoại. |
+| `SYNC_V1_CONVERSATION_FAILED` | Không đọc được hội thoại hoặc có dòng dữ liệu không hợp lệ. |
+| `SYNC_V1_STORAGE_FAILED` | Không mở, ghi hoặc nạp lại được cơ sở dữ liệu đích. |
 | `SYNC_V1_PACKAGE_FAILED` | Có lỗi tải, giải mã, đọc hoặc nhập gói V1. Một phần dữ liệu có thể đã được lưu. |
 | `SYNC_V1_ERROR_MINUS_ONE` | Nhận lỗi chuyển dữ liệu V1 mã `-1` khớp với yêu cầu đang chạy. Ghi một lần cho lỗi kết thúc lượt. Chưa xác định nguyên nhân. |
 | `SYNC_V1_TRANSFER_FAILED` | Nhận mã lỗi chuyển dữ liệu V1 khác. |
 | `SYNC_CONFIRMATION_TIMEOUT` | Hết thời gian chờ xác nhận. |
 | `SYNC_PHONE_IMPORTED` | Bước nhận dữ liệu điện thoại báo hoàn tất, có thể có 0 tin mới. |
+
+Khi nhập gói thất bại, ứng dụng ghi mã bước rồi ghi `SYNC_V1_PACKAGE_FAILED` cho cùng một lỗi. Nếu vừa có tệp chưa ghép vừa có mục không đọc được, mã bước ưu tiên lỗi ghép. Số tin đã lưu trước lỗi có thể xuất hiện trong giao diện. Nhật ký bước không chứa URL, tên tệp, định danh, khóa, nội dung tin hay chuỗi lỗi từ thư viện.
 
 Khi thử trên Android với tài khoản thử nghiệm, giữ Zalo đang mở, yêu cầu đồng bộ một lần và ghi nhận riêng việc hộp thoại có xuất hiện hay không. Nếu có xác nhận, kiểm tra tin nhắn mẫu trong hội thoại cá nhân sau khi mở lại. Việc tải được Nhóm và Cloud không xác nhận đồng bộ từ điện thoại.
 

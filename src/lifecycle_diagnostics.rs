@@ -54,6 +54,14 @@ pub enum Event {
     SyncV1Accepted,
     SyncV1PackageUnscoped,
     SyncV1PackageReceived,
+    SyncV1DownloadFailed,
+    SyncV1DecryptFailed,
+    SyncV1DirectoryFailed,
+    SyncV1DecompressFailed,
+    SyncV1StagingFailed,
+    SyncV1MappingFailed,
+    SyncV1ConversationFailed,
+    SyncV1StorageFailed,
     SyncV1PackageFailed,
     SyncV1RequestFailed,
     SyncV1ErrorMinusOne,
@@ -118,6 +126,14 @@ impl Event {
             | Self::SyncV1Accepted
             | Self::SyncV1PackageUnscoped
             | Self::SyncV1PackageReceived
+            | Self::SyncV1DownloadFailed
+            | Self::SyncV1DecryptFailed
+            | Self::SyncV1DirectoryFailed
+            | Self::SyncV1DecompressFailed
+            | Self::SyncV1StagingFailed
+            | Self::SyncV1MappingFailed
+            | Self::SyncV1ConversationFailed
+            | Self::SyncV1StorageFailed
             | Self::SyncV1PackageFailed
             | Self::SyncV1RequestFailed
             | Self::SyncV1ErrorMinusOne

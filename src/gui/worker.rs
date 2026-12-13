@@ -217,11 +217,15 @@ async fn handle_mobile_sync_controls(
                         }
                     }
                     Err(e) => {
-                        let (note, inserted) = match e.downcast_ref::<crate::history_sync::MobileBackupReadError>() {
-                            Some(stage) => (format!("⚠️ Lỗi đọc gói đồng bộ. {stage}"), stage.1),
-                            None => ("⚠️ Không thể tải, giải mã hoặc nhập gói đồng bộ V1.".to_owned(), 0),
+                        let failure = e.downcast_ref::<crate::history_sync::BackupFailure>();
+                        let (note, inserted) = match failure {
+                            Some(step) => (step.to_string(), step.inserted()),
+                            None => ("Không nhập được gói đồng bộ V1.".to_owned(), 0),
                         };
                         if control.advance(V1Progress::PackageFailed(note, inserted)) {
+                            if let Some(step) = failure {
+                                record(step.event());
+                            }
                             record(Event::SyncV1PackageFailed);
                         }
                     }

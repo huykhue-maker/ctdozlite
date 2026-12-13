@@ -233,3 +233,31 @@ fn gui_error_and_escaping_panic_have_distinct_terminal_records() {
         );
     }
 }
+
+#[test]
+fn v1_step_and_package_failure_log_no_import_details() {
+    use zalo_rust::history_sync::BackupFailure;
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut log = LogFile::new(directory.path(), LIMIT);
+    log.event(1, Event::SyncV1PackageUnscoped).unwrap();
+    log.event(1, Event::SyncV1PackageReceived).unwrap();
+    log.event(1, BackupFailure::Storage(256).event()).unwrap();
+    log.event(1, Event::SyncV1PackageFailed).unwrap();
+    let body = std::fs::read_to_string(directory.path().join(PATH)).unwrap();
+    let rows = records(&body);
+    let expected = [
+        "SYNC_V1_PACKAGE_UNSCOPED",
+        "SYNC_V1_PACKAGE_RECEIVED",
+        "SYNC_V1_STORAGE_FAILED",
+        "SYNC_V1_PACKAGE_FAILED",
+    ];
+    assert_eq!(rows[0]["event"], "LOG_RECREATED");
+    let sync_rows = &rows[1..];
+    assert_eq!(sync_rows.len(), expected.len());
+    for (row, event) in sync_rows.iter().zip(expected) {
+        assert_eq!(row["subsystem"], "sync");
+        assert_eq!(row["event"], event);
+        assert!(row["data"].is_null());
+    }
+}

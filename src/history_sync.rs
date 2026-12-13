@@ -1148,7 +1148,22 @@ pub struct MobileBackup {
 /// # Errors
 /// Rejects unknown prefixes, malformed directories and inconsistent XZ data.
 pub fn decode_mobile_backup(bytes: &[u8]) -> Result<MobileBackup> {
-    use std::io::{Cursor, Read};
+    use BackupFailure::{Decompress, Directory};
+    let (files, expected, input) = read_mobile_directory(bytes).map_err(|_| Directory)?;
+    // Encryption may leave padding after the XZ stream.
+    anyhow::ensure!(input.starts_with(b"\xfd7zXZ\0"), Decompress);
+    let end = input.windows(2).rposition(|w| w == b"YZ").ok_or(Decompress)? + 2;
+    let mut payload = Vec::new();
+    lzma_rs::xz_decompress(&mut std::io::Cursor::new(&input[..end]), &mut payload)
+        .map_err(|_| Decompress)?;
+    anyhow::ensure!(payload.len() == expected, Decompress);
+    Ok(MobileBackup { files, payload })
+}
+
+type MobileDirectory<'a> = (Vec<(String, usize)>, usize, &'a [u8]);
+
+fn read_mobile_directory(bytes: &[u8]) -> Result<MobileDirectory<'_>> {
+    use std::io::Read;
 
     fn read_size(input: &mut &[u8]) -> Result<usize> {
         let mut word = [0; 4];
@@ -1181,28 +1196,11 @@ pub fn decode_mobile_backup(bytes: &[u8]) -> Result<MobileBackup> {
         files.push((name, size));
     }
 
-    // Encryption may leave padding after the XZ stream.
-    anyhow::ensure!(input.starts_with(b"\xfd7zXZ\0"), "Không tìm thấy phần dữ liệu XZ trong gói V1.");
-    let end = input.windows(2).rposition(|w| w == b"YZ")
-        .context("Thiếu phần cuối dữ liệu XZ trong gói V1.")? + 2;
-    let mut payload = Vec::new();
-    lzma_rs::xz_decompress(&mut Cursor::new(&input[..end]), &mut payload)
-        .context("Không giải nén được phần dữ liệu XZ trong gói V1.")?;
-    anyhow::ensure!(payload.len() == expected, "Kích thước dữ liệu V1 không khớp danh mục.");
-    Ok(MobileBackup { files, payload })
+    Ok((files, expected, input))
 }
 
-/// Only the parser's fixed stage descriptions may be displayed in the UI.
-#[derive(Debug)]
-pub(crate) struct MobileBackupReadError(String, pub(crate) usize);
-
-impl std::fmt::Display for MobileBackupReadError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for MobileBackupReadError {}
+mod backup_failure;
+pub use backup_failure::BackupFailure;
 
 // Staged databases must also be removed on cancellation or a failed network lookup.
 struct MobileBackupStage(std::path::PathBuf);
@@ -1247,7 +1245,7 @@ pub fn import_mobile_conversation(
             row.get::<_, Option<String>>(5)?,
             row.get::<_, Option<Vec<u8>>>(6)?,
         ))
-    })?;
+    }).map_err(|_| BackupFailure::Conversation(0))?;
     let mut batch = Vec::with_capacity(256);
     for row in rows {
         let Ok((sender_id_num, cli_msg_id, glb_msg_id, msg_type_num, ts, content_opt, bin_net_opt)) = row else {
@@ -1327,12 +1325,14 @@ pub fn import_mobile_conversation(
 
         batch.push(sm);
         if batch.len() == 256 {
-            total_imported += store.persist_mobile_batch(thread, &batch, None)?;
+            total_imported += store.persist_mobile_batch(thread, &batch, None)
+                .map_err(|_| BackupFailure::Storage(total_imported))?;
             batch.clear();
         }
     }
     if !batch.is_empty() {
-        total_imported += store.persist_mobile_batch(thread, &batch, None)?;
+        total_imported += store.persist_mobile_batch(thread, &batch, None)
+                .map_err(|_| BackupFailure::Storage(total_imported))?;
     }
     Ok(Some((total_imported, unreadable)))
 }
@@ -1350,16 +1350,15 @@ pub async fn import_mobile_backup_container(
     use serde_json::json;
     use std::collections::{HashMap, HashSet};
 
-    if url.is_empty() {
-        anyhow::bail!("empty backup url");
-    }
-
-    let (priv_key, _) = get_sync_keys()
-        .ok_or_else(|| anyhow::anyhow!("Không tìm thấy khoá RSA phiên đồng bộ hiện tại"))?;
-
-    anyhow::ensure!(!encrypted_key.is_empty(), "encrypted_key is empty");
-    let enc_bytes = base64::engine::general_purpose::STANDARD.decode(encrypted_key)?;
-    let raw_key = zeroize::Zeroizing::new(priv_key.pkcs1v15_decrypt(&enc_bytes)?);
+    use BackupFailure::{Conversation, Decrypt, Download, Mapping, Staging, Storage};
+    anyhow::ensure!(!url.trim().is_empty(), Download);
+    let (priv_key, _) = get_sync_keys().ok_or(Decrypt)?;
+    anyhow::ensure!(!encrypted_key.is_empty(), Decrypt);
+    let enc_bytes = base64::engine::general_purpose::STANDARD
+        .decode(encrypted_key).map_err(|_| Decrypt)?;
+    let raw_key = zeroize::Zeroizing::new(
+        priv_key.pkcs1v15_decrypt(&enc_bytes).map_err(|_| Decrypt)?,
+    );
 
     let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
     let sek = s.zpw_sek.clone().unwrap_or_default();
@@ -1371,20 +1370,16 @@ pub async fn import_mobile_backup_container(
         .header("Cookie", cookie_hdr)
         .header("User-Agent", "ZaloPC-win32-26.11.12")
         .send()
-        .await?;
-
-    if !resp.status().is_success() {
-        anyhow::bail!("failed to download backup: HTTP {}", resp.status());
-    }
-
-    let crypt_data = resp.bytes().await?;
-    if crypt_data.len() < 48 {
-        anyhow::bail!("backup file too small: {} bytes", crypt_data.len());
-    }
+        .await
+        .map_err(reqwest::Error::without_url)
+        .context(Download)?;
+    anyhow::ensure!(resp.status().is_success(), Download);
+    let crypt_data = resp.bytes().await.map_err(|_| Download)?;
+    anyhow::ensure!(crypt_data.len() >= 48, Download);
 
     // Implicit rejection can return synthetic plaintext. Fetch the container
     // before checking the decrypted key length so the request cannot expose it.
-    let key_prefix = raw_key.get(..16).context("Sync V1 backup key is too short")?;
+    let key_prefix = raw_key.get(..16).ok_or(Decrypt)?;
     let aes_key = zeroize::Zeroizing::new(
         key_prefix
             .iter()
@@ -1405,7 +1400,7 @@ pub async fn import_mobile_backup_container(
 
         let dec = Aes256CbcDec::new(aes_key.as_bytes().into(), &iv_zero.into());
         dec.decrypt_padded_mut::<cipher::block_padding::NoPadding>(&mut buf)
-            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            .map_err(|_| Decrypt)?;
 
         decrypted.extend_from_slice(&buf);
         if rem > 0 {
@@ -1413,8 +1408,7 @@ pub async fn import_mobile_backup_container(
         }
     }
 
-    let MobileBackup { files: toc, payload } = decode_mobile_backup(&decrypted)
-        .map_err(|error| MobileBackupReadError(error.to_string(), 0))?;
+    let MobileBackup { files: toc, payload } = decode_mobile_backup(&decrypted)?;
     drop(decrypted);
     let mut fids = Vec::new();
     let mut gids = Vec::new();
@@ -1433,7 +1427,7 @@ pub async fn import_mobile_backup_container(
         "ctdozlite_sync_{}",
         crate::param_cipher::random_hex(8)
     ));
-    std::fs::create_dir(&temp_dir)?;
+    std::fs::create_dir(&temp_dir).map_err(|_| Staging)?;
     let stage = MobileBackupStage(temp_dir);
 
     let mut curr_offset = 0;
@@ -1455,7 +1449,7 @@ pub async fn import_mobile_backup_container(
             stem.parse::<i64>().ok()
         };
         let temp_db_path = stage.0.join(format!("{index}.db"));
-        std::fs::write(&temp_db_path, db_bytes)?;
+        std::fs::write(&temp_db_path, db_bytes).map_err(|_| Staging)?;
         if let Ok(conn) = Connection::open(&temp_db_path) {
             if let Ok(mut stmt) =
                 conn.prepare("SELECT DISTINCT SenderId FROM ChatContent WHERE SenderId > 0")
@@ -1492,9 +1486,9 @@ pub async fn import_mobile_backup_container(
             "fids": f_slice,
             "gids": g_slice
         });
-        let enc_params = s.encoded_params(&noise_body)?;
+        let enc_params = s.encoded_params(&noise_body).map_err(|_| Mapping(0))?;
         let znoise_url = format!("https://zwid.api.zalo.me/api/znoise?{}", s.common_params());
-        let resp = s.post_form(&znoise_url, format!("params={enc_params}")).await?;
+        let resp = s.post_form(&znoise_url, format!("params={enc_params}")).await.map_err(|_| Mapping(0))?;
         let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
         if let Some(data) = dec.get("data") {
             if let Some(arr) = data.get("fids").and_then(|v| v.as_array()) {
@@ -1524,7 +1518,7 @@ pub async fn import_mobile_backup_container(
     }
 
     let db_path = crate::store::db_path_for_account(&uin);
-    let mut store = crate::store::MessageStore::open(&db_path)?;
+    let mut store = crate::store::MessageStore::open(&db_path).map_err(|_| Storage(0))?;
 
     let my_uid = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
     let my_name = s.login.as_ref().map(|l| l.display_name.clone()).unwrap_or_else(|| "Tôi".into());
@@ -1550,7 +1544,10 @@ pub async fn import_mobile_backup_container(
         let thread = Thread { id: thread_id, is_group: is_group_db, ..Default::default() };
         match import_mobile_conversation(
             &conn, &mut store, &thread, file_fid, &fid_to_uid, (&my_uid, &my_name),
-        )? {
+        ).map_err(|error| match error.downcast_ref::<BackupFailure>() {
+            Some(Storage(n)) => Storage(total_imported + n),
+            _ => Conversation(total_imported),
+        })? {
             Some((inserted, skipped)) => {
                 opened += 1;
                 total_imported += inserted;
@@ -1562,13 +1559,10 @@ pub async fn import_mobile_backup_container(
 
     drop(stage);
 
-    store.hydrate_threads(&mut cached_threads, 50)?;
+    store.hydrate_threads(&mut cached_threads, 50).map_err(|_| Storage(total_imported))?;
     crate::chat::save_threads_cache_for(&uin, &cached_threads);
-    if opened == 0 || unreadable > 0 || unmapped > 0 {
-        return Err(MobileBackupReadError(format!(
-            "Đã nhập {total_imported} tin. Đọc được {opened} tệp hội thoại, {unmapped} tệp chưa ghép được với hội thoại, {unreadable} mục không đọc được."
-        ), total_imported).into());
-    }
+    anyhow::ensure!(unmapped == 0, Mapping(total_imported));
+    anyhow::ensure!(opened > 0 && unreadable == 0, Conversation(total_imported));
 
     Ok(total_imported)
 }

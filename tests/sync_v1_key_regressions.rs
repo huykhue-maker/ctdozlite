@@ -145,13 +145,104 @@ async fn sync_v1_reuses_saved_rsa_key_and_keeps_request_independent_of_key_lengt
     assert_eq!(private.pkcs1v15_decrypt(&ciphertext).unwrap(), backup_key);
 
     let session = Session::new(false, false, false).unwrap();
+    use zalo_rust::history_sync::BackupFailure;
+    let error = import_mobile_backup_container(&session, "invalid fixture URL", "invalid-key!")
+        .await
+        .unwrap_err();
+    assert_eq!(error.downcast_ref::<BackupFailure>(), Some(&BackupFailure::Decrypt));
+    assert!(!format!("{error:#}").contains("invalid-key"));
     for key in [backup_key.as_slice(), b"short"] {
         let encrypted = STANDARD.encode(public.pkcs1v15_encrypt(key).unwrap());
         let error = import_mobile_backup_container(&session, "invalid fixture URL", &encrypted)
             .await
             .unwrap_err();
+        assert_eq!(error.downcast_ref::<BackupFailure>(), Some(&BackupFailure::Download));
+        assert!(!format!("{error:#}").contains("invalid fixture URL"));
         assert!(error
             .downcast_ref::<reqwest::Error>()
             .is_some_and(reqwest::Error::is_builder));
+    }
+}
+
+#[test]
+fn v1_archive_failures_distinguish_directory_from_compressed_data() {
+    use zalo_rust::history_sync::{decode_mobile_backup, BackupFailure};
+    let mut truncated = sample_archive(2);
+    truncated.truncate(truncated.len() - 3);
+    for (bytes, expected) in [
+        (sample_archive(9), BackupFailure::Directory),
+        (truncated, BackupFailure::Decompress),
+    ] {
+        let error = decode_mobile_backup(&bytes).err().unwrap();
+        assert_eq!(error.downcast_ref::<BackupFailure>(), Some(&expected));
+        assert!(!error.to_string().contains("11.db"));
+    }
+}
+
+#[test]
+fn v1_failed_second_batch_reports_only_committed_rows_and_hides_sqlite_details() {
+    use zalo_rust::chat::Thread;
+    use zalo_rust::history_sync::{import_mobile_conversation, BackupFailure};
+    use zalo_rust::store::MessageStore;
+    let source = rusqlite::Connection::open_in_memory().unwrap();
+    source.execute_batch(
+        "CREATE TABLE ChatContent (SenderId, CliMsgId, GlbMsgId, MsgType, TimeStamp, MsgContent, BinNet);
+         WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<257)
+         INSERT INTO ChatContent SELECT 11, NULL, i, 0, i, 'fixture-text', NULL FROM ids;"
+    ).unwrap();
+    let mut destination = MessageStore::open(":memory:").unwrap();
+    destination
+        .conn
+        .execute_batch(
+            "CREATE TRIGGER fail_last BEFORE INSERT ON messages WHEN NEW.msg_id='257'
+         BEGIN SELECT RAISE(ABORT, 'fixture-private-detail'); END;",
+        )
+        .unwrap();
+    let thread = Thread {
+        id: "user-1".into(),
+        ..Default::default()
+    };
+    let import = |store: &mut MessageStore| {
+        import_mobile_conversation(
+            &source,
+            store,
+            &thread,
+            Some(11),
+            &Default::default(),
+            ("user-2", "Test"),
+        )
+    };
+    let error = import(&mut destination).unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<BackupFailure>(),
+        Some(&BackupFailure::Storage(256))
+    );
+    assert!(error.to_string().contains("256"));
+    assert!(!format!("{error:#}").contains("fixture-"));
+    assert_eq!(destination.count_messages("user-1").unwrap(), 256);
+    destination
+        .conn
+        .execute_batch("DROP TRIGGER fail_last")
+        .unwrap();
+    assert_eq!(import(&mut destination).unwrap(), Some((1, 0)));
+    assert_eq!(import(&mut destination).unwrap(), Some((0, 0)));
+    assert_eq!(destination.count_messages("user-1").unwrap(), 257);
+}
+
+#[test]
+fn v1_diagnostics_emit_allowlisted_steps_without_dynamic_fields() {
+    use zalo_rust::history_sync::BackupFailure::*;
+    for (error, code) in [
+        (Download, "DOWNLOAD"),
+        (Decrypt, "DECRYPT"),
+        (Directory, "DIRECTORY"),
+        (Decompress, "DECOMPRESS"),
+        (Staging, "STAGING"),
+        (Mapping(19), "MAPPING"),
+        (Conversation(19), "CONVERSATION"),
+        (Storage(19), "STORAGE"),
+    ] {
+        let event = serde_json::to_value(error.event()).unwrap();
+        assert_eq!(event, format!("SYNC_V1_{code}_FAILED"));
     }
 }
