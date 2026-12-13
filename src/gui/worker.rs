@@ -16,72 +16,6 @@ pub(super) fn session_matches_active(s: &Session) -> bool {
     !uin.is_empty() && uin == crate::account_manager::active_uin()
 }
 
-/// Download, decrypt, and import a single Sync V2 message batch (`batchType == 1`),
-/// releasing `inflight` before computing final completion status.
-async fn process_sync_v2_msg_batch(
-    s: &Session,
-    uin: &str,
-    sync_id: &str,
-    url: &str,
-    is_last: bool,
-    gui_tx: &GuiTx,
-    ctx: &egui::Context,
-    inflight: Option<crate::history_sync::SyncV2InflightGuard>,
-) {
-    let note = "📥 Đang tải và giải mã gói tin nhắn từ điện thoại…".to_string();
-    if !crate::history_sync::is_sync_v2_last_seen() {
-        crate::history_sync::set_last_mobile_sync_status(Some(note.clone()));
-    }
-    let _ = gui_tx.send(GuiEvent::StatusUpdate(note));
-    ctx.request_repaint();
-
-    match crate::history_sync::import_sync_v2_messages_inner(s, url, Some(sync_id), is_last).await {
-        Ok(count) => {
-            let total = crate::history_sync::add_sync_v2_imported_count(count);
-            if is_last {
-                crate::history_sync::mark_sync_v2_last_seen();
-            }
-            drop(inflight);
-            let all_done = crate::history_sync::is_sync_v2_last_seen()
-                && crate::history_sync::sync_v2_inflight_count() == 0
-                && crate::history_sync::pending_sync_v2_batch_count(sync_id) == 0;
-            let fin = if all_done {
-                format!(
-                    "🎉 Đã giải mã & đồng bộ thành công {total} tin nhắn từ điện thoại vào ứng dụng!"
-                )
-            } else if crate::history_sync::is_sync_v2_last_seen() {
-                format!(
-                    "📥 Đã giải mã {total} tin nhắn (+{count} tin) — đang hoàn tất các gói cuối từ điện thoại…"
-                )
-            } else {
-                format!(
-                    "📥 Đã giải mã {total} tin nhắn (+{count} tin) — đang chờ gói tin tiếp theo từ điện thoại…"
-                )
-            };
-            crate::history_sync::set_last_mobile_sync_status(Some(fin.clone()));
-            if session_matches_active(s) {
-                let _ = gui_tx.send(GuiEvent::StatusUpdate(fin));
-                let updated = crate::chat::load_threads_cache_for(uin);
-                let _ = gui_tx.send(GuiEvent::ThreadsUpdated(updated));
-            }
-        }
-        Err(e) => {
-            drop(inflight);
-            let err = crate::login::authentication_failure_message(&e, "⚠️ Không giải mã được tin nhắn đồng bộ.").to_owned();
-            crate::history_sync::set_last_mobile_sync_status(Some(err.clone()));
-            let _ = gui_tx.send(GuiEvent::StatusUpdate(err));
-        }
-    }
-    ctx.request_repaint();
-}
-
-fn active_v2_feedback(id: Option<&str>) -> bool {
-    crate::history_sync::active_v2_sync_id()
-        .is_some_and(|current| id.is_some_and(|id| !id.is_empty() && id == current))
-}
-
-/// Capture the current V1 receiver at ingress, before task scheduling or
-/// metadata processing can move the delivery into the next request.
 fn dispatch_mobile_sync_controls(
     events: Vec<crate::chat::MobileSyncControlEvent>,
     s: Session,
@@ -90,14 +24,63 @@ fn dispatch_mobile_sync_controls(
     trigger_sync_on_login: bool,
     epoch: u64,
 ) {
-    let v1 = crate::history_sync::V1Control::capture();
-    tokio::spawn(handle_mobile_sync_controls(
-        events, s, gui_tx, ctx, trigger_sync_on_login, epoch, v1,
-    ));
+    use crate::chat::MobileSyncControlEvent as Control;
+    use crate::history_sync::{self, v2};
+    if epoch != crate::account_manager::account_epoch() || !session_matches_active(&s) {
+        return;
+    }
+    let v1 = history_sync::V1Control::capture();
+    let owner = v2::current();
+    let mut legacy = Vec::new();
+    for event in events {
+        match &event {
+            Control::TransferAfterLogin { .. } | Control::BackupReady { .. }
+            | Control::SyncV1Status { .. } | Control::UserConfirmed { v2_id: None }
+            | Control::UserRejected { v2_id: None } | Control::MobileBusyRestoring { v2_id: None } => {
+                legacy.push(event);
+            }
+            Control::SyncV2Batch { sync_id, .. }
+                if owner.as_ref().is_none_or(|v| v.id() != sync_id) => {
+                if history_sync::mark_stale_sync_v2_disposed(sync_id) {
+                    crate::socket::send_sync_ack_delete(sync_id, crate::socket::SYNC_DISPOSE_OUTDATED);
+                }
+            }
+            _ => {
+                if owner.as_ref().is_some_and(|v| v.accept(&event)) {
+                    if let Control::SyncV2MobileIdle { sync_id } = event {
+                        crate::socket::send_mobile_wakeup(&sync_id);
+                    }
+                }
+            }
+        }
+    }
+    if !legacy.is_empty() {
+        tokio::spawn(handle_mobile_sync_controls(
+            legacy, s.clone(), gui_tx, ctx, trigger_sync_on_login, epoch, v1,
+        ));
+    }
+    let Some(owner) = owner else { return };
+    let Some(first) = owner.next() else { return };
+    tokio::spawn(async move {
+        let mut work = Some(first);
+        while let Some(job) = work {
+            if epoch != crate::account_manager::account_epoch() || !session_matches_active(&s) {
+                owner.cancel();
+                return;
+            }
+            let success = if job.metadata() {
+                history_sync::import_owned_v2_meta(&s, job.url(), &owner).await.is_ok()
+            } else {
+                history_sync::import_sync_v2_messages_inner(&s, job.url(), &owner).await.is_ok()
+            };
+            job.finish(success);
+            work = owner.next();
+        }
+    });
 }
 
 async fn handle_mobile_sync_controls(
-    mut events: Vec<crate::chat::MobileSyncControlEvent>,
+    events: Vec<crate::chat::MobileSyncControlEvent>,
     s: Session,
     gui_tx: GuiTx,
     ctx: egui::Context,
@@ -115,28 +98,9 @@ async fn handle_mobile_sync_controls(
         .map(|l| l.uin.as_str())
         .unwrap_or_default()
         .to_string();
-    // Process metadata before message batches from the same payload.
-    events.sort_by_key(|ev| match ev {
-        crate::chat::MobileSyncControlEvent::SyncV2Batch { batch_type: 2, .. } => 0u8,
-        crate::chat::MobileSyncControlEvent::SyncV2Batch { batch_type: 1, .. } => 2u8,
-        _ => 1u8,
-    });
-
     for sync_ev in events {
         if epoch != crate::account_manager::account_epoch() || !session_matches_active(&s) {
             return;
-        }
-        if let crate::chat::MobileSyncControlEvent::UserConfirmed { v2_id }
-            | crate::chat::MobileSyncControlEvent::UserRejected { v2_id }
-            | crate::chat::MobileSyncControlEvent::MobileBusyRestoring { v2_id } = &sync_ev
-        {
-            if let Some(control) = &v1 {
-                control.feedback(&sync_ev);
-                continue;
-            }
-            if !active_v2_feedback(v2_id.as_deref()) {
-                continue;
-            }
         }
         match sync_ev {
             crate::chat::MobileSyncControlEvent::TransferAfterLogin { temp_key } => {
@@ -151,37 +115,6 @@ async fn handle_mobile_sync_controls(
                         });
                     }
                 }
-            }
-            crate::chat::MobileSyncControlEvent::WaitingConfirmOnPhone { sync_id } => {
-                if !active_v2_feedback(Some(&sync_id)) {
-                    continue;
-                }
-                let note = "📲 Đang chờ bạn bấm 'Đồng bộ' trên màn hình Zalo điện thoại…".to_string();
-                crate::history_sync::set_last_mobile_sync_status(Some(note.clone()));
-                let _ = gui_tx.send(GuiEvent::StatusUpdate(note));
-                ctx.request_repaint();
-            }
-            crate::chat::MobileSyncControlEvent::MobileBusyRestoring { .. } => {
-                let note = if trigger_sync_on_login {
-                    "⚠️ Điện thoại đang bận sao lưu/khôi phục phiên trước — hãy mở Zalo trên điện thoại xác nhận hoặc thử lại sau ít phút".to_string()
-                } else {
-                    "⏳ Điện thoại đang nén và chuẩn bị dữ liệu tin nhắn…".to_string()
-                };
-                crate::history_sync::set_last_mobile_sync_status(Some(note.clone()));
-                let _ = gui_tx.send(GuiEvent::StatusUpdate(note));
-                ctx.request_repaint();
-            }
-            crate::chat::MobileSyncControlEvent::UserConfirmed { .. } => {
-                let note = "📲 Điện thoại đã xác nhận đồng bộ — đang nén và đóng gói tin nhắn…".to_string();
-                crate::history_sync::set_last_mobile_sync_status(Some(note.clone()));
-                let _ = gui_tx.send(GuiEvent::StatusUpdate(note));
-                ctx.request_repaint();
-            }
-            crate::chat::MobileSyncControlEvent::UserRejected { .. } => {
-                let note = "⚠️ Bạn đã từ chối yêu cầu đồng bộ tin nhắn trên điện thoại".to_string();
-                crate::history_sync::set_last_mobile_sync_status(Some(note.clone()));
-                let _ = gui_tx.send(GuiEvent::StatusUpdate(note));
-                ctx.request_repaint();
             }
             crate::chat::MobileSyncControlEvent::BackupReady {
                 url,
@@ -232,132 +165,6 @@ async fn handle_mobile_sync_controls(
                 }
                 ctx.request_repaint();
             }
-            crate::chat::MobileSyncControlEvent::SyncV2Batch {
-                url,
-                sync_id,
-                batch_type,
-                is_last,
-            } => {
-                if sync_id.is_empty() {
-                    crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::SyncCorrelationMissing);
-                    continue;
-                }
-                if crate::history_sync::active_v2_sync_id().as_deref() != Some(sync_id.as_str()) {
-                    // Send `cmd 591` (OutDated) at most once per stale session; replayed `603_1`
-                    // batches would otherwise flood the socket with duplicate dispose frames.
-                    if crate::history_sync::mark_stale_sync_v2_disposed(&sync_id) {
-                        crate::socket::send_sync_ack_delete(
-                            &sync_id,
-                            crate::socket::SYNC_DISPOSE_OUTDATED,
-                        );
-                    }
-                    continue;
-                }
-
-                if !crate::history_sync::mark_sync_v2_batch_seen(&sync_id, batch_type, &url) {
-                    continue;
-                }
-
-                if batch_type == 2 {
-                    let _guard = crate::history_sync::sync_v2_batch_lock().lock().await;
-                    let note = "📥 Đang giải mã thông tin phiên đồng bộ từ điện thoại…".to_string();
-                    crate::history_sync::set_last_mobile_sync_status(Some(note.clone()));
-                    let _ = gui_tx.send(GuiEvent::StatusUpdate(note));
-                    ctx.request_repaint();
-                    match crate::history_sync::import_sync_v2_meta(&s, &url).await {
-                        Ok(meta) => {
-                            crate::history_sync::record_sync_v2_session(&sync_id, &meta.session_id);
-                            let pending = crate::history_sync::drain_pending_sync_v2_batches(&sync_id);
-                            if pending.is_empty() {
-                                let ok_note = "📲 Đã giải mã thông tin phiên từ điện thoại — đang chờ gói tin nhắn…".to_string();
-                                crate::history_sync::set_last_mobile_sync_status(Some(ok_note.clone()));
-                                let _ = gui_tx.send(GuiEvent::StatusUpdate(ok_note));
-                            } else {
-                                let pending_len = pending.len();
-                                let mut drain_inflight =
-                                    Some(crate::history_sync::SyncV2InflightGuard::enter());
-                                for (idx, (pending_url, pending_is_last)) in
-                                    pending.into_iter().enumerate()
-                                {
-                                    let tail_guard = if idx + 1 == pending_len {
-                                        drain_inflight.take()
-                                    } else {
-                                        None
-                                    };
-                                    process_sync_v2_msg_batch(
-                                        &s,
-                                        &uin,
-                                        &sync_id,
-                                        &pending_url,
-                                        pending_is_last,
-                                        &gui_tx,
-                                        &ctx,
-                                        tail_guard,
-                                    )
-                                    .await;
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            let err = crate::login::authentication_failure_message(&e, "⚠️ Không giải mã được phiên đồng bộ.").to_owned();
-                            crate::history_sync::set_last_mobile_sync_status(Some(err.clone()));
-                            let _ = gui_tx.send(GuiEvent::StatusUpdate(err));
-                        }
-                    }
-                    ctx.request_repaint();
-                } else if batch_type == 1 {
-                    let inflight = crate::history_sync::SyncV2InflightGuard::enter();
-                    let _guard = crate::history_sync::sync_v2_batch_lock().lock().await;
-                    if !crate::history_sync::has_sync_v2_session(&sync_id) {
-                        let queued = crate::history_sync::enqueue_pending_sync_v2_batch(
-                            &sync_id,
-                            &url,
-                            is_last,
-                        );
-                        let wait_note = format!(
-                            "⏳ Đã nhận {queued} gói tin nhắn từ điện thoại — đang chờ gói khóa phiên (metadata)…"
-                        );
-                        crate::history_sync::set_last_mobile_sync_status(Some(wait_note.clone()));
-                        let _ = gui_tx.send(GuiEvent::StatusUpdate(wait_note));
-                        ctx.request_repaint();
-                        drop(inflight);
-                        continue;
-                    }
-                    process_sync_v2_msg_batch(
-                        &s,
-                        &uin,
-                        &sync_id,
-                        &url,
-                        is_last,
-                        &gui_tx,
-                        &ctx,
-                        Some(inflight),
-                    )
-                    .await;
-                }
-            }
-            crate::chat::MobileSyncControlEvent::SyncV2EmptyDone { sync_id } => {
-                if !active_v2_feedback(Some(&sync_id)) {
-                    continue;
-                }
-                crate::history_sync::mark_sync_v2_last_seen();
-                let fin = "🎉 Đã đồng bộ thành công (không có tin nhắn mới cần tải thêm từ điện thoại)!".to_string();
-                crate::history_sync::set_last_mobile_sync_status(Some(fin.clone()));
-                let _ = gui_tx.send(GuiEvent::StatusUpdate(fin));
-                ctx.request_repaint();
-            }
-            crate::chat::MobileSyncControlEvent::SyncV2MobileIdle { sync_id } => {
-                if !active_v2_feedback(Some(&sync_id)) {
-                    continue;
-                }
-                if !sync_id.is_empty() {
-                    crate::socket::send_mobile_wakeup(&sync_id);
-                }
-                let note = "📱 Zalo trên điện thoại đang tạm nghỉ (nền) — hãy giữ màn hình Zalo trên điện thoại mở để tiếp tục gửi tin nhắn…".to_string();
-                crate::history_sync::set_last_mobile_sync_status(Some(note.clone()));
-                let _ = gui_tx.send(GuiEvent::StatusUpdate(note));
-                ctx.request_repaint();
-            }
             crate::chat::MobileSyncControlEvent::SyncV1Status {
                 status: crate::chat::MobileSyncV1Status::Failed(code), ..
             } => {
@@ -372,32 +179,10 @@ async fn handle_mobile_sync_controls(
                     });
                 }
             }
-            crate::chat::MobileSyncControlEvent::SyncV1Status { .. } => {}
-            crate::chat::MobileSyncControlEvent::SyncV2Error {
-                sync_id,
-                err,
-                message,
-                is_last,
-            } => {
-                if !active_v2_feedback(Some(&sync_id)) {
-                    continue;
+            _ => {
+                if let Some(control) = &v1 {
+                    control.feedback(&sync_ev);
                 }
-                let total = crate::history_sync::sync_v2_imported_count();
-                let note = if !is_last {
-                    // Partial partition warnings must leave the V2 wait loop running.
-                    format!(
-                        "⏳ Điện thoại bỏ qua 1 phân vùng (mã {err}) — đang tiếp tục nhận các gói tin còn lại…"
-                    )
-                } else if total > 0 {
-                    format!(
-                        "🎉 Đã giải mã & đồng bộ thành công {total} tin nhắn từ điện thoại vào ứng dụng!"
-                    )
-                } else {
-                    format!("⚠️ Lỗi đồng bộ từ điện thoại (mã {err}): {message}")
-                };
-                crate::history_sync::set_last_mobile_sync_status(Some(note.clone()));
-                let _ = gui_tx.send(GuiEvent::StatusUpdate(note));
-                ctx.request_repaint();
             }
         }
     }

@@ -12261,12 +12261,14 @@ pub async fn wake_phone_sync_v2(s: &Session) -> Result<String> {
     // KHÔNG phải hex. Phone/server validate format, hex bị bỏ qua.
     let uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
     let sync_id = crate::param_cipher::random_base62(32);
-    crate::history_sync::set_active_v2_sync_id(Some(sync_id.clone()));
+    let epoch = crate::account_manager::account_epoch();
     // Sync V2 BẮT BUỘC có keypair thật từ WASM libzproto (host bằng wasmtime,
     // không cần Node.js). Fail rõ ở đây thay vì gửi request rác.
     // The loader's error already says how to fix a missing Zalo PC / WASM.
     crate::history_sync::generate_sync_v2_keys_for(uin)
         .map_err(|e| anyhow::anyhow!("Không sinh được khóa Sync V2: {e}"))?;
+    anyhow::ensure!(epoch == crate::account_manager::account_epoch(), "Đã đổi tài khoản.");
+    crate::history_sync::activate_v2(&sync_id)?;
     // KHÔNG gửi 592 ở đây: Zalo chỉ dùng 592 wake-up cho session ĐÃ tồn tại
     // (shared-worker.js `session.wakeup()`). Lệnh mở màn là 590.
     Ok(sync_id)
@@ -12363,6 +12365,7 @@ pub async fn request_phone_sync_v2_http(
 /// `getmg-v2` → `groupInfo.globalId` cho nhóm; KHÔNG dùng `/api/znoise` vì `znoise` trả ID khác
 /// khiến iPhone báo `transfer_error` `err=999` cho mọi partition).
 pub async fn resolve_thread_partitions(s: &Session, threads: &[Thread]) -> Vec<String> {
+    let epoch = crate::account_manager::account_epoch();
     let own_uin = s
         .login
         .as_ref()
@@ -12525,7 +12528,9 @@ pub async fn resolve_thread_partitions(s: &Session, threads: &[Thread]) -> Vec<S
         }
     }
 
-    crate::history_sync::record_sync_v2_partition_map(&noised_to_real);
+    if epoch == crate::account_manager::account_epoch() {
+        crate::history_sync::record_sync_v2_partition_map(&noised_to_real);
+    }
     partitions
 }
 
@@ -12636,6 +12641,22 @@ pub enum MobileSyncControlEvent {
         message: String,
         is_last: bool,
     },
+}
+
+impl MobileSyncControlEvent {
+    pub(crate) fn v2_id(&self) -> Option<&str> {
+        Some(match self {
+            Self::SyncV2Batch { sync_id, .. }
+            | Self::SyncV2Error { sync_id, .. }
+            | Self::SyncV2EmptyDone { sync_id }
+            | Self::WaitingConfirmOnPhone { sync_id }
+            | Self::SyncV2MobileIdle { sync_id } => sync_id.as_str(),
+            Self::UserConfirmed { v2_id }
+            | Self::UserRejected { v2_id }
+            | Self::MobileBusyRestoring { v2_id } => v2_id.as_deref()?,
+            _ => return None,
+        })
+    }
 }
 
 /// Extract `transfer_msg` / `syncmsgmb` / `transfer_sync2` events from a control payload.

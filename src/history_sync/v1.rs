@@ -155,11 +155,11 @@ impl V1Control {
         })
     }
 
-    /// Ignore V2 feedback and busy hints, neither confirms the current V1 transfer.
+    /// Unscoped positive feedback cannot establish confirmation. Honor a refusal.
     pub fn feedback(&self, event: &MobileSyncControlEvent) {
         match event {
             MobileSyncControlEvent::UserConfirmed { v2_id: None } => {
-                self.advance(V1Progress::Confirmed);
+                record(Event::SyncCorrelationMissing);
             }
             MobileSyncControlEvent::UserRejected { v2_id: None } => {
                 self.advance(V1Progress::Rejected);

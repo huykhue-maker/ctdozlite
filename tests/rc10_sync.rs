@@ -117,3 +117,14 @@ fn correlated_controls_preserve_id_and_reject_conflicts() {
         Some(json!("900"))
     );
 }
+
+#[test]
+fn cursor_does_not_skip_uncorrelated_final_batch() {
+    let mut v = batch();
+    v["content"]["data"]
+        .as_object_mut()
+        .unwrap()
+        .remove("syncId");
+    let page = json!({"data":{"lastActionId":"90","data":{"controls":[v]}}});
+    assert_eq!(socket::extract_queue_cursor(603, 1, &page), None);
+}

@@ -82,7 +82,12 @@ fn valid_item(item: &Value) -> bool {
     ) {
         return true;
     }
-    !super::parse_mobile_controls(item).is_empty()
+    let controls = super::parse_mobile_controls(item);
+    if controls.iter().any(|control| control.v2_id() == Some("")) {
+        record(Event::SyncCorrelationMissing);
+        return false;
+    }
+    !controls.is_empty()
 }
 
 /// Cursor metadata can live alongside the outer data envelope.

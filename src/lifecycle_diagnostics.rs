@@ -72,6 +72,15 @@ pub enum Event {
     SyncCorrelationMissing,
     SyncHistoricalControlsSkipped,
     SyncMappingConflict,
+    SyncV2BatchFailed,
+    SyncV2QueueFull,
+    SyncV2TrackingFull,
+    SyncV2TransferError,
+    SyncV2StaleControl,
+    SyncV2Partial,
+    SyncV2Failed,
+    SyncV2Cancelled,
+    SyncV2MetadataRetry,
     SyncPhoneImported,
     WindowMinimized,
     WindowRestored,
@@ -144,6 +153,15 @@ impl Event {
             | Self::SyncV1ErrorMinusOne
             | Self::SyncV1TransferFailed
             | Self::SyncConfirmationTimeout
+            | Self::SyncV2BatchFailed
+            | Self::SyncV2QueueFull
+            | Self::SyncV2TrackingFull
+            | Self::SyncV2TransferError
+            | Self::SyncV2StaleControl
+            | Self::SyncV2Partial
+            | Self::SyncV2Failed
+            | Self::SyncV2Cancelled
+            | Self::SyncV2MetadataRetry
             | Self::SyncPhoneImported => "sync",
             Self::NetworkDisconnected | Self::NetworkReconnected | Self::ReconnectScheduled
             | Self::NetworkAuthenticationRefused | Self::NetworkAccessRefused | Self::NetworkBackoffRequested => {

@@ -81,7 +81,6 @@ async fn main() -> Result<()> {
                                         match zalo_rust::history_sync::import_sync_v2_meta(&s, &url).await {
                                             Ok(meta) => {
                                                 println!("  ✓ META OK session={}", meta.session_id);
-                                                zalo_rust::history_sync::record_sync_v2_session(&sid, &meta.session_id);
                                             }
                                             Err(e) => println!("  ✗ META FAIL: {e}"),
                                         }

@@ -7,7 +7,7 @@
 //!   drains `lp_chat` multi-batch queues (`getChatFromPolling`), batch-queries `/api/preloadconvers/get-last-msgs`
 //!   across all 1-1 and group threads in 25-thread chunks, and syncs recent cloud/group history into `zalo_history.db`.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -32,6 +32,8 @@ pub static PHONE_SYNC_CANCEL: AtomicBool = AtomicBool::new(false);
 /// True while a phone message sync (`sync_phone_messages`) is active (#68).
 pub static PHONE_SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
 mod v1;
+pub(crate) mod v2;
+pub use v2::{V2Attempt, V2Phase, V2Progress};
 pub use v1::{V1Control, V1Progress, V1Request};
 
 /// Serialize snapshot updates. Background requests may be coalesced, a manual
@@ -353,15 +355,6 @@ pub fn latest_mobile_temp_key() -> String {
         .map(|g| g.clone())
         .unwrap_or_default()
 }
-static LAST_MOBILE_SYNC_STATUS: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-
-/// Record the latest status returned by the user's phone (`WaitingConfirmOnPhone`, `MobileBusyRestoring`, etc.).
-pub fn set_last_mobile_sync_status(status: Option<String>) {
-    if let Ok(mut g) = LAST_MOBILE_SYNC_STATUS.lock() {
-        *g = status;
-    }
-}
-
 static LAST_PHONE_SYNC_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 fn set_last_phone_sync_error(error: Option<String>) {
@@ -375,12 +368,6 @@ fn set_last_phone_sync_error(error: Option<String>) {
 pub fn last_phone_sync_error() -> Option<String> {
     LAST_PHONE_SYNC_ERROR.lock().ok().and_then(|g| g.clone())
 }
-
-/// Read the latest status returned by the user's phone during `sync_phone_messages`.
-pub fn last_mobile_sync_status() -> Option<String> {
-    LAST_MOBILE_SYNC_STATUS.lock().ok().and_then(|g| g.clone())
-}
-
 
 static CURRENT_SYNC_KEYS: std::sync::Mutex<Option<(rsa::PrivateKey, String)>> =
     std::sync::Mutex::new(None);
@@ -505,35 +492,6 @@ where
     Ok((report.added, report.active_threads))
 }
 
-/// Open a Sync V2 session and dispatch the request over WebSocket (cmd 590) or HTTP (cmd 12888).
-async fn start_sync_v2_session(s: &Session, partitions: &[String]) -> Option<String> {
-    let Ok(sync_id) = chat::wake_phone_sync_v2(s).await else {
-        record(Event::SyncV2InitFailed);
-        set_active_v2_sync_id(None);
-        return None;
-    };
-    let dispatched = match chat::send_sync_v2_request_with_queries(s, &sync_id, partitions) {
-        Ok(true) => true,
-        Ok(false) => {
-            let req_id = format!("req_12888_{}", crate::login::unix_now());
-            match chat::build_sync_v2_payload(s, &sync_id, partitions) {
-                Ok(payload) => chat::request_phone_sync_v2_http(s, &req_id, &payload)
-                    .await
-                    .is_ok_and(|resp| resp.get("error_code").and_then(serde_json::Value::as_i64) == Some(0)),
-                Err(_) => false,
-            }
-        }
-        Err(_) => false,
-    };
-    if dispatched {
-        Some(sync_id)
-    } else {
-        record(Event::SyncV2DispatchFailed);
-        set_active_v2_sync_id(None);
-        None
-    }
-}
-
 /// Save received messages, then restore the visible page including phone-only conversations.
 /// Only fresh SQLite inserts count as new, even with a completely cold UI cache.
 ///
@@ -572,13 +530,11 @@ where
     let pub_key = generate_sync_public_key_for(&uin);
     let mut warnings = Vec::new();
     let mut phone_result = None;
-    let mut v1_added = None;
+    let mut mobile_added = 0;
 
     if send_phone_prompt {
         crate::lifecycle_diagnostics::record(crate::lifecycle_diagnostics::Event::SyncRequested);
-        set_last_mobile_sync_status(None);
         set_last_phone_sync_error(None);
-        reset_sync_v2_imported_count();
 
         // Probe V2 first to avoid two overlapping transfers on the phone.
         on_progress(
@@ -587,45 +543,27 @@ where
         );
         let partitions = chat::resolve_thread_partitions(s, threads).await;
 
-        let mut v2_sync_id = start_sync_v2_session(s, &partitions).await;
-
-        let mut v2_got_response = false;
-        let probe_start = std::time::Instant::now();
-        if v2_sync_id.is_some() {
-            // Match Zalo PC 26.11.12 `shared-worker.js` `connectTimeout: 10_000` (10s).
-            for _ in 0..20 {
-                if PHONE_SYNC_CANCEL.load(Ordering::Relaxed) {
-                    if let Some(sid) = v2_sync_id.as_deref() {
-                        crate::socket::send_sync_ack_delete(
-                            sid,
-                            crate::socket::SYNC_DISPOSE_USER_CANCEL,
-                        );
-                        remove_sync_v2_session(sid);
-                    }
-                    set_active_v2_sync_id(None);
-                    return Ok(PhoneSyncReport::default());
-                }
-                if last_mobile_sync_status().is_some() {
-                    v2_got_response = true;
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(500)).await;
-            }
+        if epoch != crate::account_manager::account_epoch() || PHONE_SYNC_CANCEL.load(Ordering::Acquire) {
+            return Ok(PhoneSyncReport::default());
         }
-
         let mut v1_request = None;
-        if !v2_got_response {
-            if v2_sync_id.is_some() {
-                record(Event::SyncV2NoResponse);
+        if let Some(progress) = v2::run(s, &partitions, epoch, &mut on_progress).await {
+            if epoch != crate::account_manager::account_epoch() || progress.phase == V2Phase::Cancelled {
+                return Ok(PhoneSyncReport::default());
             }
+            mobile_added = progress.inserted;
+            let result = progress.result();
+            if let Err(note) = &result {
+                set_last_phone_sync_error(Some(note.clone()));
+                on_progress(0.17, note.clone());
+            } else {
+                record(Event::SyncPhoneImported);
+                clear_sync_keys();
+                let _ = chat::clean_sync(s, &pub_key).await;
+            }
+            phone_result = Some(result);
+        } else {
             record(Event::SyncFallback);
-            if let Some(sid) = v2_sync_id.take() {
-                crate::socket::send_sync_ack_delete(&sid, crate::socket::SYNC_DISPOSE_OUTDATED);
-                remove_sync_v2_session(&sid);
-            }
-            set_active_v2_sync_id(None);
-            set_last_phone_sync_error(None);
-            set_last_mobile_sync_status(None);
             if !pub_key.is_empty() {
                 if PHONE_SYNC_CANCEL.load(Ordering::Acquire) || epoch != crate::account_manager::account_epoch() {
                     return Ok(PhoneSyncReport::default());
@@ -706,207 +644,15 @@ where
             if epoch != crate::account_manager::account_epoch() {
                 return Ok(PhoneSyncReport::default());
             }
-            v1_added = Some(inserted);
+            mobile_added = inserted;
             phone_result = Some(result);
         }
 
-        // V2 spends part of its confirmation window on the probe.
-        let confirm_window = if v2_sync_id.is_some() {
-            Duration::from_secs(90).saturating_sub(probe_start.elapsed())
-        } else {
-            Duration::ZERO
-        };
-        let deadline = std::time::Instant::now() + confirm_window;
-        let mut confirmed = false;
-        let mut rejected = false;
-        let mut had_error = false;
-        while std::time::Instant::now() < deadline {
-            if PHONE_SYNC_CANCEL.load(Ordering::Relaxed) {
-                if let Some(sid) = v2_sync_id.as_deref() {
-                    crate::socket::send_sync_ack_delete(
-                        sid,
-                        crate::socket::SYNC_DISPOSE_USER_CANCEL,
-                    );
-                    remove_sync_v2_session(sid);
-                }
-                set_active_v2_sync_id(None);
-                return Ok(PhoneSyncReport::default());
-            }
-            if let Some(st) = last_mobile_sync_status().as_deref() {
-                let is_error = st.contains("Lỗi") || st.contains("Không thể") || st.contains("thất bại");
-                if is_error {
-                    had_error = true;
-                    set_last_phone_sync_error(Some(st.to_string()));
-                    on_progress(1.0, st.to_string());
-                    break;
-                } else if st.contains("từ chối") {
-                    rejected = true;
-                    set_last_phone_sync_error(Some(st.to_string()));
-                    on_progress(1.0, st.to_string());
-                    break;
-                } else if st.contains("đã xác nhận")
-                    || st.contains("đang nén")
-                    || st.contains("giải mã")
-                    || st.contains("Đang tải và giải mã")
-                    || st.contains("bỏ qua 1 phân vùng")
-                    || st.contains("chờ gói khóa phiên")
-                    || st.contains("Đã nhận gói đồng bộ")
-                    || st.contains("thành công")
-                {
-                    confirmed = true;
-                    on_progress(0.40, st.to_string());
-                    break;
-                } else {
-                    on_progress(0.20, st.to_string());
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
+        if epoch != crate::account_manager::account_epoch() {
+            return Ok(PhoneSyncReport::default());
         }
-        if rejected {
-            if let Some(sid) = v2_sync_id.as_deref() {
-                crate::socket::send_sync_ack_delete(sid, crate::socket::SYNC_DISPOSE_USER_CANCEL);
-                remove_sync_v2_session(sid);
-            }
-            set_active_v2_sync_id(None);
-            return Ok(PhoneSyncReport {
-                phone_result: last_phone_sync_error().map(Err),
-                ..PhoneSyncReport::default()
-            });
-        }
-
-        if confirmed {
-            // Await batches without resending the request.
-            on_progress(0.50, "📲 Đã xác nhận — chờ điện thoại nén & gửi gói tin…".to_string());
-            let mut finish_deadline = std::time::Instant::now() + Duration::from_secs(180);
-            let mut v2_meta_retry_used = false;
-            let mut ok = false;
-            while std::time::Instant::now() < finish_deadline {
-                if PHONE_SYNC_CANCEL.load(Ordering::Relaxed) {
-                    break;
-                }
-                let v2_done = v2_sync_id.is_some()
-                    && is_sync_v2_last_seen()
-                    && sync_v2_inflight_count() == 0
-                    && v2_sync_id
-                        .as_deref()
-                        .is_none_or(|sid| pending_sync_v2_batch_count(sid) == 0);
-                if v2_done {
-                    let done_msg = last_mobile_sync_status()
-                        .filter(|s| s.contains("thành công"))
-                        .unwrap_or_else(|| {
-                            format!(
-                                "🎉 Đã giải mã & đồng bộ thành công {} tin nhắn từ điện thoại vào ứng dụng!",
-                                sync_v2_imported_count()
-                            )
-                        });
-                    ok = true;
-                    on_progress(0.95, done_msg);
-                    tokio::time::sleep(Duration::from_millis(1200)).await;
-                    let _ = sync_v2_batch_lock().lock().await;
-                    break;
-                }
-                let missing_meta_stalled = v2_sync_id.as_deref().is_some_and(|sid| {
-                    !has_sync_v2_session(sid)
-                        && pending_sync_v2_batch_count(sid) > 0
-                        && pending_sync_v2_last_elapsed_secs().is_some_and(|secs| secs >= 12)
-                });
-                if missing_meta_stalled {
-                    if !v2_meta_retry_used {
-                        v2_meta_retry_used = true;
-                        if let Some(old_sid) = v2_sync_id.take() {
-                            crate::socket::send_sync_ack_delete(
-                                &old_sid,
-                                crate::socket::SYNC_DISPOSE_ERROR,
-                            );
-                            remove_sync_v2_session(&old_sid);
-                        }
-                        set_active_v2_sync_id(None);
-                        reset_sync_v2_imported_count();
-                        set_last_mobile_sync_status(None);
-                        on_progress(
-                            0.55,
-                            "🔄 Điện thoại thiếu gói khóa phiên (metadata) — đang tự động thử lại phiên đồng bộ…".to_string(),
-                        );
-                        if let Some(new_sid) = start_sync_v2_session(s, &partitions).await {
-                            v2_sync_id = Some(new_sid);
-                            finish_deadline = std::time::Instant::now() + Duration::from_secs(120);
-                            tokio::time::sleep(Duration::from_millis(500)).await;
-                            continue;
-                        } else {
-                            let err = "⚠️ Đồng bộ thất bại: điện thoại không gửi gói khóa phiên (metadata) và không thể mở phiên mới — vui lòng thử lại.".to_string();
-                            set_last_phone_sync_error(Some(err.clone()));
-                            on_progress(1.0, err);
-                            break;
-                        }
-                    } else {
-                        let err = "⚠️ Đồng bộ thất bại: điện thoại không gửi gói khóa phiên (metadata) — hãy mở lại Zalo trên điện thoại rồi thử đồng bộ lại.".to_string();
-                        set_last_phone_sync_error(Some(err.clone()));
-                        on_progress(1.0, err);
-                        break;
-                    }
-                }
-                if let Some(st) = last_mobile_sync_status().as_deref() {
-                    if st.contains("thành công") {
-                        ok = true;
-                        on_progress(0.95, st.to_string());
-                        if v2_sync_id.is_some() {
-                            // Đợi nhịp ngắn để các batch upload song song (nếu tới lệch thứ tự
-                            // sau gói `isLast=1`) kịp tải & ghi vào SQLite trước khi gửi `cmd 591`.
-                            tokio::time::sleep(Duration::from_millis(1200)).await;
-                            let _ = sync_v2_batch_lock().lock().await;
-                        }
-                        break;
-                    } else if st.contains("Lỗi") || st.contains("Không thể") || st.contains("thất bại") {
-                        set_last_phone_sync_error(Some(st.to_string()));
-                        on_progress(1.0, st.to_string());
-                        break;
-                    } else {
-                        on_progress(0.70, st.to_string());
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(500)).await;
-            }
-            let cancelled = PHONE_SYNC_CANCEL.load(Ordering::Relaxed);
-            if ok {
-                record(Event::SyncPhoneImported);
-                phone_result = Some(Ok(sync_v2_imported_count()));
-            } else if !cancelled && last_phone_sync_error().is_none() {
-                let error = "⚠️ Hết thời gian chờ dữ liệu đồng bộ V2 từ điện thoại.".to_owned();
-                set_last_phone_sync_error(Some(error.clone()));
-                on_progress(1.0, error);
-            }
-            // Dispose the V2 session after completion or timeout.
-            if let Some(sid) = v2_sync_id.as_deref() {
-                let reason = if ok {
-                    crate::socket::SYNC_DISPOSE_SUCCESS
-                } else if cancelled {
-                    crate::socket::SYNC_DISPOSE_USER_CANCEL
-                } else {
-                    crate::socket::SYNC_DISPOSE_ERROR
-                };
-                crate::socket::send_sync_ack_delete(sid, reason);
-                remove_sync_v2_session(sid);
-            }
-            set_active_v2_sync_id(None);
-            if let Some(pub_k) = get_sync_public_key() {
-                let _ = crate::chat::clean_sync(s, &pub_k).await;
-            }
-            clear_sync_keys();
-        } else if v2_sync_id.is_some() {
-            if !had_error && last_phone_sync_error().is_none() {
-                record(Event::SyncConfirmationTimeout);
-                set_last_phone_sync_error(Some(
-                    "⚠️ Hết thời gian chờ xác nhận đồng bộ trên điện thoại".to_string(),
-                ));
-            }
-            if let Some(sid) = v2_sync_id.as_deref() {
-                crate::socket::send_sync_ack_delete(sid, crate::socket::SYNC_DISPOSE_ERROR);
-                remove_sync_v2_session(sid);
-            }
-            set_active_v2_sync_id(None);
-        }
-        if let Some(error) = last_phone_sync_error() {
-            phone_result = Some(Err(error));
+        if phone_result.is_none() {
+            phone_result = last_phone_sync_error().map(Err);
         }
     }
     // Phase 1b: Synchronize pinned conversations from server (/api/pinconvers/list, #87)
@@ -1107,12 +853,6 @@ where
     chat::resolve_thread_names(s, threads).await;
     chat::deduplicate_threads(threads, None);
     chat::save_threads_cache_for(&uin_str, threads);
-    // Background queue refreshes must not inherit a previous phone import.
-    let mobile_added = if send_phone_prompt {
-        v1_added.unwrap_or_else(sync_v2_imported_count)
-    } else {
-        0
-    };
     // Hydrating existing history after restart never counts as a new insertion.
     let added = db_added + mobile_added;
     let active_threads = threads.iter().filter(|t| !t.messages.is_empty()).count();
@@ -1673,13 +1413,19 @@ pub struct SyncV2Meta {
     pub sender_identity: String,
 }
 
+pub async fn import_sync_v2_meta(s: &Session, url: &str) -> Result<SyncV2Meta> {
+    let owner = v2::current().context("Thiếu phiên V2.")?;
+    import_owned_v2_meta(s, url, &owner).await
+}
+
 #[cfg(not(feature = "history-sync-v2"))]
-pub async fn import_sync_v2_meta(_s: &Session, _url: &str) -> Result<SyncV2Meta> {
+pub(crate) async fn import_owned_v2_meta(_s: &Session, _url: &str, _owner: &V2Attempt) -> Result<SyncV2Meta> {
     anyhow::bail!("Bản này dùng Sync V1 và không có bộ giải mã Sync V2")
 }
 
 #[cfg(feature = "history-sync-v2")]
-pub async fn import_sync_v2_meta(s: &Session, url: &str) -> Result<SyncV2Meta> {
+pub(crate) async fn import_owned_v2_meta(s: &Session, url: &str, owner: &V2Attempt) -> Result<SyncV2Meta> {
+    anyhow::ensure!(owner.live() && s.background_allowed(), "Đã dừng đồng bộ V2.");
     let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
     let sek = s.zpw_sek.clone().unwrap_or_default();
     let cookie_hdr = format!("zpw_sek={sek}; zpw_uin={uin}");
@@ -1699,17 +1445,24 @@ pub async fn import_sync_v2_meta(s: &Session, url: &str) -> Result<SyncV2Meta> {
     let bytes = resp.bytes().await?;
     // wasmtime host (không cần Node.js). Keys phải tồn tại trong bộ nhớ tiến
     // trình (generate_sync_v2_keys đã chạy trước khi request sync).
-    let keys = current_v2_keys_raw()?;
+    anyhow::ensure!(owner.live(), "Đã dừng đồng bộ V2.");
+    let keys = owner.keys.as_ref().context("Thiếu khóa V2.")?;
     let host = crate::zproto_host::ZprotoHost::load()?;
     let mut session_record: Option<Vec<u8>> = None;
     let mut last: Option<crate::zproto_host::DecryptedMeta> = None;
     for chunk in crate::zproto_host::split_frames(&bytes)? {
         let m = host.decrypt_metadata(&chunk, &keys.ik_pub, &keys.ik_priv, &keys.ek_priv, session_record.as_deref())?;
+        if m.session_id.trim().is_empty() || last.as_ref().is_some_and(|v| v.session_id != m.session_id) {
+            record(Event::SyncCorrelationMissing);
+            anyhow::bail!("Thiếu định danh phiên V2 nhất quán.");
+        }
         session_record = Some(m.session_record.clone());
         last = Some(m);
     }
     let m = last.ok_or_else(|| anyhow::anyhow!("metadata rỗng"))?;
-    store_v2_session(&m.session_record);
+    anyhow::ensure!(owner.live() && !m.session_record.is_empty(), "Phiên V2 không hợp lệ.");
+    *owner.session.lock().map_err(|_| anyhow::anyhow!("Thiếu phiên V2."))? =
+        Some((m.session_id.clone(), m.session_record));
     Ok(SyncV2Meta {
         session_id: m.session_id,
         sender_identity: m.sender_identity,
@@ -1736,186 +1489,17 @@ fn current_v2_keys_raw() -> Result<SyncV2KeysRaw> {
         .ok_or_else(|| anyhow::anyhow!("chưa có khóa Sync V2 — gọi generate_sync_v2_keys trước"))
 }
 
-/// Session record của metadata gần nhất (raw bytes, giữ trong bộ nhớ).
-static CURRENT_V2_SESSION: std::sync::Mutex<Option<Vec<u8>>> = std::sync::Mutex::new(None);
-
-fn store_v2_session(session_record: &[u8]) {
-    if let Ok(mut g) = CURRENT_V2_SESSION.lock() {
-        *g = Some(session_record.to_vec());
-    }
-}
-
-fn current_v2_session() -> Result<Vec<u8>> {
-    CURRENT_V2_SESSION
-        .lock()
-        .ok()
-        .and_then(|g| g.clone())
-        .ok_or_else(|| anyhow::anyhow!("chưa giải mã metadata — gọi import_sync_v2_meta trước"))
-}
-/// Đăng ký session Sync V2 đã giải mã xong metadata, key theo sync_id của event.
-/// Batch message chỉ được giải mã khi sync_id của nó đã có metadata — tránh
-/// dùng nhầm session của phiên cũ (#116).
-static SYNC_V2_SESSIONS: std::sync::Mutex<Vec<(String, String)>> =
-    std::sync::Mutex::new(Vec::new());
-
-static ACTIVE_V2_SYNC_ID: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-static SYNC_V2_IMPORTED_COUNT: AtomicUsize = AtomicUsize::new(0);
-static SYNC_V2_LAST_SEEN: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-static SYNC_V2_INFLIGHT: AtomicUsize = AtomicUsize::new(0);
-static PENDING_V2_BATCHES: std::sync::Mutex<Vec<(String, String, bool)>> =
-    std::sync::Mutex::new(Vec::new());
-static SYNC_V2_PENDING_LAST_AT_SECS: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
-
-pub struct SyncV2InflightGuard;
-
-impl SyncV2InflightGuard {
-    pub fn enter() -> Self {
-        SYNC_V2_INFLIGHT.fetch_add(1, Ordering::SeqCst);
-        Self
-    }
-}
-
-impl Drop for SyncV2InflightGuard {
-    fn drop(&mut self) {
-        let _ = SYNC_V2_INFLIGHT.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| {
-            Some(v.saturating_sub(1))
-        });
-    }
-}
-
-pub fn mark_sync_v2_last_seen() {
-    SYNC_V2_LAST_SEEN.store(true, Ordering::SeqCst);
-}
-
-pub fn is_sync_v2_last_seen() -> bool {
-    SYNC_V2_LAST_SEEN.load(Ordering::SeqCst)
+pub(crate) fn activate_v2(id: &str) -> Result<()> {
+    let partitions = NOISED_TO_THREAD_ID.lock().map_err(|_| anyhow::anyhow!("Thiếu ánh xạ hội thoại."))?.clone();
+    v2::install(id, current_v2_keys_raw()?, partitions)
 }
 
 pub fn sync_v2_inflight_count() -> usize {
-    SYNC_V2_INFLIGHT.load(Ordering::SeqCst)
+    usize::from(v2::current().is_some_and(|owner| owner.busy()))
 }
 
-pub fn reset_sync_v2_imported_count() {
-    SYNC_V2_IMPORTED_COUNT.store(0, Ordering::Relaxed);
-    SYNC_V2_LAST_SEEN.store(false, Ordering::SeqCst);
-    SYNC_V2_INFLIGHT.store(0, Ordering::SeqCst);
-    clear_pending_sync_v2_batches(None);
-}
-
-/// Queue an out-of-order Sync V2 message batch (`batchType=1`) waiting for `batchType=2` metadata.
-pub fn enqueue_pending_sync_v2_batch(sync_id: &str, url: &str, is_last: bool) -> usize {
-    let mut count = 0usize;
-    if let Ok(mut q) = PENDING_V2_BATCHES.lock() {
-        if q.len() >= 512 {
-            let drop_n = q.len() - 511;
-            q.drain(..drop_n);
-        }
-        if let Some(existing) = q.iter_mut().find(|(sid, u, _)| sid == sync_id && u == url) {
-            if is_last {
-                existing.2 = true;
-            }
-        } else {
-            q.push((sync_id.to_string(), url.to_string(), is_last));
-        }
-        count = q.iter().filter(|(sid, _, _)| sid == sync_id).count();
-    }
-    if is_last {
-        let now = u64::try_from(crate::login::unix_now()).unwrap_or(0);
-        let _ = SYNC_V2_PENDING_LAST_AT_SECS.compare_exchange(
-            0,
-            now,
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        );
-    }
-    count
-}
-
-/// Drain all queued out-of-order message batches for `sync_id` in insertion order.
-pub fn drain_pending_sync_v2_batches(sync_id: &str) -> Vec<(String, bool)> {
-    let mut drained = Vec::new();
-    let mut has_remaining_last = false;
-    if let Ok(mut q) = PENDING_V2_BATCHES.lock() {
-        let mut kept = Vec::with_capacity(q.len());
-        for (sid, url, is_last) in q.drain(..) {
-            if sid == sync_id {
-                drained.push((url, is_last));
-            } else {
-                if is_last {
-                    has_remaining_last = true;
-                }
-                kept.push((sid, url, is_last));
-            }
-        }
-        *q = kept;
-    }
-    if !has_remaining_last {
-        SYNC_V2_PENDING_LAST_AT_SECS.store(0, Ordering::SeqCst);
-    }
-    drained
-}
-
-/// Count how many out-of-order message batches are currently queued for `sync_id`.
-pub fn pending_sync_v2_batch_count(sync_id: &str) -> usize {
-    PENDING_V2_BATCHES
-        .lock()
-        .map(|q| q.iter().filter(|(sid, _, _)| sid == sync_id).count())
-        .unwrap_or(0)
-}
-
-/// Elapsed seconds since a queued `is_last` Sync V2 batch arrived without metadata, if any.
-pub fn pending_sync_v2_last_elapsed_secs() -> Option<u64> {
-    let ts = SYNC_V2_PENDING_LAST_AT_SECS.load(Ordering::SeqCst);
-    if ts == 0 {
-        None
-    } else {
-        let now = u64::try_from(crate::login::unix_now()).unwrap_or(0);
-        Some(now.saturating_sub(ts))
-    }
-}
-
-/// Remove pending Sync V2 batches for `sync_id` (or all sessions when `None`).
-pub fn clear_pending_sync_v2_batches(sync_id: Option<&str>) {
-    let mut has_remaining_last = false;
-    if let Ok(mut q) = PENDING_V2_BATCHES.lock() {
-        match sync_id {
-            Some(sid) => {
-                q.retain(|(k, _, _)| k != sid);
-                has_remaining_last = q.iter().any(|(_, _, is_last)| *is_last);
-            }
-            None => q.clear(),
-        }
-    }
-    if !has_remaining_last {
-        SYNC_V2_PENDING_LAST_AT_SECS.store(0, Ordering::SeqCst);
-    }
-}
-
-pub fn add_sync_v2_imported_count(n: usize) -> usize {
-    SYNC_V2_IMPORTED_COUNT.fetch_add(n, Ordering::Relaxed) + n
-}
-
-pub fn sync_v2_imported_count() -> usize {
-    SYNC_V2_IMPORTED_COUNT.load(Ordering::Relaxed)
-}
-
-pub fn set_active_v2_sync_id(sync_id: Option<String>) {
-    if let Ok(mut guard) = ACTIVE_V2_SYNC_ID.lock() {
-        *guard = sync_id;
-    }
-}
-
-pub fn active_v2_sync_id() -> Option<String> {
-    ACTIVE_V2_SYNC_ID.lock().ok().and_then(|g| g.clone())
-}
-
-static SYNC_V2_BATCH_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
-    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
-
-static PROCESSED_SYNC_V2_URLS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+static DISPOSED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<[u8; 32]>>> =
+    std::sync::LazyLock::new(Default::default);
 
 mod backup_registry;
 pub use backup_registry::BackupRegistry;
@@ -1931,32 +1515,21 @@ static NOISED_TO_THREAD_ID: std::sync::LazyLock<
 pub fn reset_for_account_switch() {
     V1Control::reset();
     set_latest_mobile_temp_key("");
-    set_last_mobile_sync_status(None);
     set_last_phone_sync_error(None);
     clear_sync_keys();
     if let Ok(mut g) = CURRENT_V2_KEYS.lock() {
         *g = None;
     }
-    if let Ok(mut g) = CURRENT_V2_SESSION.lock() {
-        *g = None;
+    if let Some(owner) = v2::current() {
+        v2::retire(&owner);
     }
-    if let Ok(mut m) = SYNC_V2_SESSIONS.lock() {
-        m.clear();
-    }
-    clear_pending_sync_v2_batches(None);
-    set_active_v2_sync_id(None);
-    reset_sync_v2_imported_count();
     if let Ok(mut m) = NOISED_TO_THREAD_ID.lock() {
         m.clear();
     }
-    if let Ok(mut s) = PROCESSED_SYNC_V2_URLS.lock() {
+    if let Ok(mut s) = DISPOSED.lock() {
         s.clear();
     }
     BACKUP_REGISTRY.reset();
-}
-
-pub fn sync_v2_batch_lock() -> &'static tokio::sync::Mutex<()> {
-    &SYNC_V2_BATCH_LOCK
 }
 
 type PartitionMap = std::collections::HashMap<String, Option<(String, bool)>>;
@@ -1986,6 +1559,11 @@ pub fn record_sync_v2_partition_map(entries: &[(String, String, bool)]) {
 /// Never substitute a bare group mapping for an explicit direct partition or vice versa.
 /// An empty target signals a conflict that must not reach persistence.
 pub fn map_sync_v2_partition_id(raw: &str) -> (String, Option<bool>) {
+    let Ok(map) = NOISED_TO_THREAD_ID.lock() else { return (String::new(), None) };
+    map_partition(&map, raw)
+}
+
+fn map_partition(map: &PartitionMap, raw: &str) -> (String, Option<bool>) {
     let id = raw.trim();
     let (bare, hint) = if let Some(value) = id.strip_prefix("group/") {
         (value, Some(true))
@@ -1994,7 +1572,6 @@ pub fn map_sync_v2_partition_id(raw: &str) -> (String, Option<bool>) {
     } else {
         (id, None)
     };
-    let Ok(map) = NOISED_TO_THREAD_ID.lock() else {return (String::new(), None)};
     match map.get(id) {
         Some(Some((real, group))) => (real.clone(), Some(*group)),
         Some(None) => (String::new(), None),
@@ -2003,53 +1580,15 @@ pub fn map_sync_v2_partition_id(raw: &str) -> (String, Option<bool>) {
     }
 }
 
-/// Kiểm tra + đánh dấu `(sync_id, batch_type, url)` đã xử lý chưa (tránh xử lý
-/// trùng giữa WebSocket và `lp_ctl`, vốn sẽ làm hỏng ratchet giải mã).
-pub fn mark_sync_v2_batch_seen(sync_id: &str, batch_type: u8, url: &str) -> bool {
-    let key = format!("{sync_id}:{batch_type}:{url}");
-    if let Ok(mut set) = PROCESSED_SYNC_V2_URLS.lock() {
-        if set.len() > 2048 {
-            set.clear();
-        }
-        return set.insert(key);
-    }
-    true
-}
-
-/// Record a stale `sync_id` as already disposed so `cmd 591` (`OutDated`) is sent at most once
-/// per outdated session instead of once per replayed batch.
+/// Saturation suppresses further stale acknowledgements without touching active batches.
 pub fn mark_stale_sync_v2_disposed(sync_id: &str) -> bool {
-    // Reuses PROCESSED_SYNC_V2_URLS under a distinct prefix to keep lock count bounded.
-    let key = format!("disposed:{sync_id}");
-    if let Ok(mut set) = PROCESSED_SYNC_V2_URLS.lock() {
-        if set.len() > 2048 {
-            set.clear();
-        }
-        return set.insert(key);
+    use sha2::{Digest, Sha256};
+    if sync_id.trim().is_empty() {
+        return false;
     }
-    true
-}
-
-pub fn record_sync_v2_session(sync_id: &str, session_id: &str) {
-    if let Ok(mut m) = SYNC_V2_SESSIONS.lock() {
-        m.retain(|(k, _)| k != sync_id);
-        m.push((sync_id.to_string(), session_id.to_string()));
-    }
-    SYNC_V2_PENDING_LAST_AT_SECS.store(0, Ordering::SeqCst);
-}
-
-pub fn has_sync_v2_session(sync_id: &str) -> bool {
-    SYNC_V2_SESSIONS
-        .lock()
-        .map(|m| m.iter().any(|(k, _)| k == sync_id))
-        .unwrap_or(false)
-}
-
-pub fn remove_sync_v2_session(sync_id: &str) {
-    if let Ok(mut m) = SYNC_V2_SESSIONS.lock() {
-        m.retain(|(k, _)| k != sync_id);
-    }
-    clear_pending_sync_v2_batches(Some(sync_id));
+    DISPOSED.lock().is_ok_and(|mut set| {
+        set.len() < 2048 && set.insert(Sha256::digest(sync_id.as_bytes()).into())
+    })
 }
 
 #[derive(Debug, Default, Clone)]
@@ -2102,6 +1641,7 @@ fn parse_vli(buf: &[u8], mut offset: usize) -> Option<(u64, usize)> {
     while offset < buf.len() {
         let b = buf[offset];
         offset += 1;
+        if shift == 63 && b > 1 { return None; }
         result |= ((b & 0x7F) as u64) << shift;
         if (b & 0x80) == 0 {
             return Some((result, offset));
@@ -2134,8 +1674,8 @@ fn parse_proto_attach(buf: &[u8]) -> Option<ParsedProtoAttach> {
             2 => {
                 let (len, next) = parse_vli(buf, offset)?;
                 offset = next;
-                let len = len as usize;
-                if offset + len > buf.len() { return None; }
+                let len = usize::try_from(len).ok()?;
+                if len > buf.len().saturating_sub(offset) { return None; }
                 let s = String::from_utf8_lossy(&buf[offset..offset + len]).into_owned();
                 offset += len;
                 match field_num {
@@ -2178,8 +1718,8 @@ fn parse_proto_quote(buf: &[u8]) -> Option<ParsedProtoQuote> {
             2 => {
                 let (len, next) = parse_vli(buf, offset)?;
                 offset = next;
-                let len = len as usize;
-                if offset + len > buf.len() {
+                let len = usize::try_from(len).ok()?;
+                if len > buf.len().saturating_sub(offset) {
                     return None;
                 }
                 let s = String::from_utf8_lossy(&buf[offset..offset + len]).into_owned();
@@ -2217,8 +1757,8 @@ fn parse_proto_metadata(buf: &[u8]) -> Option<(Vec<ParsedProtoAttach>, Option<Pa
             2 => {
                 let (len, next) = parse_vli(buf, offset)?;
                 offset = next;
-                let len = len as usize;
-                if offset + len > buf.len() { return None; }
+                let len = usize::try_from(len).ok()?;
+                if len > buf.len().saturating_sub(offset) { return None; }
                 if field_num == 1 {
                     if let Some(att) = parse_proto_attach(&buf[offset..offset + len]) {
                         attaches.push(att);
@@ -2261,8 +1801,8 @@ fn parse_message(buf: &[u8]) -> Option<ParsedProtoMsg> {
             2 => {
                 let (len, next) = parse_vli(buf, offset)?;
                 offset = next;
-                let len = len as usize;
-                if offset + len > buf.len() { return None; }
+                let len = usize::try_from(len).ok()?;
+                if len > buf.len().saturating_sub(offset) { return None; }
                 let bytes = &buf[offset..offset + len];
                 offset += len;
                 match field_num {
@@ -2285,7 +1825,7 @@ fn parse_message(buf: &[u8]) -> Option<ParsedProtoMsg> {
             _ => return None,
         }
     }
-    Some(msg)
+    (offset == buf.len()).then_some(msg)
 }
 
 fn parse_partition(buf: &[u8]) -> Option<ParsedProtoPartition> {
@@ -2300,19 +1840,17 @@ fn parse_partition(buf: &[u8]) -> Option<ParsedProtoPartition> {
             (1, 2) => {
                 let (len, next) = parse_vli(buf, offset)?;
                 offset = next;
-                let len = len as usize;
-                if offset + len > buf.len() { return None; }
+                let len = usize::try_from(len).ok()?;
+                if len > buf.len().saturating_sub(offset) { return None; }
                 part.id = String::from_utf8_lossy(&buf[offset..offset + len]).into_owned();
                 offset += len;
             }
             (2, 2) => {
                 let (len, next) = parse_vli(buf, offset)?;
                 offset = next;
-                let len = len as usize;
-                if offset + len > buf.len() { return None; }
-                if let Some(m) = parse_message(&buf[offset..offset + len]) {
-                    part.messages.push(m);
-                }
+                let len = usize::try_from(len).ok()?;
+                if len > buf.len().saturating_sub(offset) { return None; }
+                part.messages.push(parse_message(&buf[offset..offset + len])?);
                 offset += len;
             }
             (_, 0) => {
@@ -2321,7 +1859,8 @@ fn parse_partition(buf: &[u8]) -> Option<ParsedProtoPartition> {
             }
             (_, 2) => {
                 let (len, next) = parse_vli(buf, offset)?;
-                offset = next + len as usize;
+                offset = next.checked_add(usize::try_from(len).ok()?)?;
+                if offset > buf.len() { return None; }
             }
             _ => return None,
         }
@@ -2423,11 +1962,9 @@ pub fn parse_sync_chunk(buf: &[u8]) -> Option<Vec<ParsedProtoPartition>> {
             (2, 2) => {
                 let (len, next) = parse_vli(buf, offset)?;
                 offset = next;
-                let len = len as usize;
-                if offset + len > buf.len() { return None; }
-                if let Some(p) = parse_partition(&buf[offset..offset + len]) {
-                    parts.push(p);
-                }
+                let len = usize::try_from(len).ok()?;
+                if len > buf.len().saturating_sub(offset) { return None; }
+                parts.push(parse_partition(&buf[offset..offset + len])?);
                 offset += len;
             }
             (_, 0) => {
@@ -2436,7 +1973,8 @@ pub fn parse_sync_chunk(buf: &[u8]) -> Option<Vec<ParsedProtoPartition>> {
             }
             (_, 2) => {
                 let (len, next) = parse_vli(buf, offset)?;
-                offset = next + len as usize;
+                offset = next.checked_add(usize::try_from(len).ok()?)?;
+                if offset > buf.len() { return None; }
             }
             _ => return None,
         }
@@ -2771,13 +2309,14 @@ fn extract_sync_v2_oa_card(
 }
 
 fn decode_sync_v2_proto_message(
+    partitions: &PartitionMap,
     m: ParsedProtoMsg,
     thread_id: &str,
     uin: &str,
     my_name: &str,
     peer_thread_name: &str,
 ) -> crate::store::StoredMessage {
-    let (mapped_sender, group) = map_sync_v2_partition_id(&m.sender_id);
+    let (mapped_sender, group) = map_partition(partitions, &m.sender_id);
     let mapped_sender = if group == Some(true) || mapped_sender.is_empty() {
         m.sender_id.clone()
     } else {
@@ -3238,16 +2777,16 @@ pub(crate) fn backfill_sync_v2_partition_quotes(
     }
 }
 
-pub async fn import_sync_v2_messages(s: &Session, url: &str, is_last: bool) -> Result<usize> {
-    import_sync_v2_messages_inner(s, url, None, is_last).await
+pub async fn import_sync_v2_messages(s: &Session, url: &str, _is_last: bool) -> Result<usize> {
+    let owner = v2::current().context("Thiếu phiên V2.")?;
+    import_sync_v2_messages_inner(s, url, &owner).await
 }
 
 #[cfg(not(feature = "history-sync-v2"))]
 pub(crate) async fn import_sync_v2_messages_inner(
     _s: &Session,
     _url: &str,
-    _sync_id: Option<&str>,
-    _is_last: bool,
+    _owner: &V2Attempt,
 ) -> Result<usize> {
     anyhow::bail!("Bản này dùng Sync V1 và không có bộ giải mã Sync V2")
 }
@@ -3256,12 +2795,11 @@ pub(crate) async fn import_sync_v2_messages_inner(
 pub(crate) async fn import_sync_v2_messages_inner(
     s: &Session,
     url: &str,
-    sync_id: Option<&str>,
-    is_last: bool,
+    owner: &V2Attempt,
 ) -> Result<usize> {
     use crate::lifecycle_diagnostics::{Operation, Span};
     let batch = Span::begin(Operation::SyncV2Batch, None);
-    let result = import_sync_v2_message_phases(s, url, sync_id, is_last, batch.id()).await;
+    let result = import_sync_v2_message_phases(s, url, owner, batch.id()).await;
     batch.finish(result.is_ok(), result.as_ref().ok().map(|&count| count as u64));
     result
 }
@@ -3270,11 +2808,10 @@ pub(crate) async fn import_sync_v2_messages_inner(
 async fn import_sync_v2_message_phases(
     s: &Session,
     url: &str,
-    sync_id: Option<&str>,
-    is_last: bool,
+    owner: &V2Attempt,
     parent: Option<u64>,
 ) -> Result<usize> {
-    if !s.background_allowed() {
+    if !owner.live() || !s.background_allowed() {
         return Err(crate::session::BackgroundDeferred.into());
     }
     let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
@@ -3306,7 +2843,8 @@ async fn import_sync_v2_message_phases(
         // wasmtime host (không cần Node.js). Multi-chunk: decrypt + unpack từng
         // chunk, nối protobuf bytes lại (đúng luồng HistoryCodec mẫu).
         let host = crate::zproto_host::ZprotoHost::load()?;
-        let session_record = current_v2_session()?;
+        anyhow::ensure!(owner.live(), "Đã dừng đồng bộ V2.");
+        let (session_id, session_record) = owner.session.lock().ok().and_then(|v| v.clone()).context("Thiếu phiên V2.")?;
         let frames = crate::zproto_host::split_frames(&bytes)?;
         if frames.is_empty() {
             anyhow::bail!("gói sync rỗng (không có frame nào)");
@@ -3314,6 +2852,10 @@ async fn import_sync_v2_message_phases(
         let mut parts: Vec<u8> = Vec::new();
         for chunk in frames {
             let res = host.decrypt_message(&chunk, &session_record)?;
+            if res.session_id != session_id {
+                record(Event::SyncCorrelationMissing);
+                anyhow::bail!("Gói dữ liệu không khớp phiên V2.");
+            }
             if res.plaintext.is_empty() {
                 anyhow::bail!("giải mã sync trả về rỗng (payload lỗi)");
             }
@@ -3354,7 +2896,7 @@ async fn import_sync_v2_message_phases(
         let mut imported = 0;
         const MESSAGES_PER_TRANSACTION: usize = 256;
         for part in partitions {
-            let (thread_id, is_group_hint) = map_sync_v2_partition_id(&part.id);
+            let (thread_id, is_group_hint) = map_partition(&owner.partitions, &part.id);
             let existing = cached_threads.iter().find(|t| t.id == thread_id);
             if thread_id.is_empty() || thread_id == "0"
                 || existing.is_some_and(|t| is_group_hint.is_some_and(|kind| t.is_group != kind))
@@ -3382,6 +2924,7 @@ async fn import_sync_v2_message_phases(
             for m in part.messages {
                 let cli_id = m.client_id;
                 let sm = decode_sync_v2_proto_message(
+                    &owner.partitions,
                     m,
                     &thread_id,
                     &uin,
@@ -3393,11 +2936,13 @@ async fn import_sync_v2_message_phases(
             let cached_ref = cached_threads.iter().find(|t| t.id == thread_id);
             backfill_sync_v2_partition_quotes(&mut decoded_batch, cached_ref);
             for chunk in decoded_batch.chunks(MESSAGES_PER_TRANSACTION) {
-                if !s.background_allowed() {
+                if !owner.live() || !s.background_allowed() {
                     return Err(crate::session::BackgroundDeferred.into());
                 }
                 let thread = cached_ref.context("Thiếu hội thoại cho gói đồng bộ V2.")?;
-                imported += store.persist_mobile_batch(thread, chunk.iter().map(|(message, _)| message), persist_id)?;
+                imported += owner.commit_chunk(|| {
+                    store.persist_mobile_batch(thread, chunk.iter().map(|(message, _)| message), persist_id)
+                })?;
             }
         }
 
@@ -3409,18 +2954,10 @@ async fn import_sync_v2_message_phases(
     let hydrated = store.hydrate_threads(&mut cached_threads, 50);
     hydrate.finish(hydrated.is_ok(), Some(cached_threads.len() as u64));
     hydrated?;
-    if !s.background_allowed() {
+    if !owner.live() || !s.background_allowed() {
         return Err(crate::session::BackgroundDeferred.into());
     }
     crate::chat::save_threads_cache_for(&uin, &cached_threads);
-
-    // Không xoá `SYNC_V2_SESSIONS` ngay tại `is_last == true` vì các gói upload
-    // song song có thể tới trễ hơn gói `isLast=1` vài trăm ms; việc dọn session
-    // được thực hiện tập trung ở cuối Phase 1 sau khi gửi `cmd 591`.
-    let _ = (sync_id, is_last);
-
-    // Keys/session giữ trong bộ nhớ tiến trình (CURRENT_V2_KEYS/_SESSION),
-    // không còn file temp sync_v2_*.bin/json của helper JS.
 
     Ok(imported)
 }

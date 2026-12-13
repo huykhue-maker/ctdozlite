@@ -4,6 +4,7 @@
 
 - Kiểm tra [ma trận bằng chứng](RC10_SYNC_INVESTIGATION.md). Đã sửa xử lý trang điều khiển lồng nhau, kiểm tra tương quan và chặn gửi yêu cầu khởi tạo lần hai sau lỗi. Đã chạy kiểm thử đích Lite cùng kiểm thử thư viện, mute và 8 quy tắc.
 - Mốc lưu trữ giữ loại và tên hội thoại khi nhận ảnh chụp cũ, tách số đã lưu và số đang nạp. Linux Lite đạt 104 bài đích, gồm SQLite, backup và đồng bộ.
+- Mốc V2 tách trạng thái theo lượt, giữ số dòng đã ghi khi lỗi, chặn thành công nếu thiếu dữ liệu hoặc quá giới hạn. Lite đạt 96 bài đích và thư viện, 2 bỏ qua, 8 quy tắc đạt.
 
 ## Tiếp quản trên Codex Cloud ngày 13/12/2026
 

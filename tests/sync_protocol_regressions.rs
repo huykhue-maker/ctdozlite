@@ -5,9 +5,7 @@
 use serde_json::json;
 use zalo_rust::chat::{extract_mobile_sync_controls, MobileSyncControlEvent, MobileSyncV1Status};
 use zalo_rust::history_sync::{
-    clear_pending_sync_v2_batches, drain_pending_sync_v2_batches, enqueue_pending_sync_v2_batch,
-    mark_stale_sync_v2_disposed, pending_sync_v2_batch_count, pending_sync_v2_last_elapsed_secs,
-    remove_sync_v2_session,
+    mark_stale_sync_v2_disposed, V2Attempt, V2Phase,
 };
 use zalo_rust::socket::{extract_queue_cursor, pull_frame_with_cursor, CMD_CTRL_PULL_CTRL};
 use zalo_rust::store::{persist_threads, MessageStore, StoredMessage};
@@ -241,63 +239,54 @@ fn mark_stale_sync_v2_disposed_fires_once_per_outdated_session() {
     assert!(!mark_stale_sync_v2_disposed(sid));
 }
 
+fn queue(owner: &V2Attempt, id: &str, url: &str, last: bool) {
+    assert!(owner.accept(&MobileSyncControlEvent::SyncV2Batch {
+        sync_id: id.to_owned(),
+        url: url.to_owned(),
+        batch_type: if url == "meta" { 2 } else { 1 },
+        is_last: last,
+    }));
+}
+
 #[test]
 fn pending_sync_v2_batches_queue_dedup_and_drain_in_order() {
-    let sid = "synthetic_pending_order_0001";
-    clear_pending_sync_v2_batches(Some(sid));
-    assert_eq!(
-        enqueue_pending_sync_v2_batch(sid, "https://example.invalid/batch/1", false),
-        1
-    );
-    assert_eq!(
-        enqueue_pending_sync_v2_batch(sid, "https://example.invalid/batch/2", false),
-        2
-    );
-    assert_eq!(
-        enqueue_pending_sync_v2_batch(sid, "https://example.invalid/batch/2", true),
-        2
-    );
-    assert_eq!(pending_sync_v2_batch_count(sid), 2);
-    assert!(pending_sync_v2_last_elapsed_secs().is_some());
-
-    let drained = drain_pending_sync_v2_batches(sid);
-    assert_eq!(
-        drained,
-        vec![
-            ("https://example.invalid/batch/1".to_string(), false),
-            ("https://example.invalid/batch/2".to_string(), true),
-        ]
-    );
-    assert_eq!(pending_sync_v2_batch_count(sid), 0);
-    assert!(pending_sync_v2_last_elapsed_secs().is_none());
+    use std::time::{Duration, Instant};
+    let a = std::sync::Arc::new(V2Attempt::new("a"));
+    let later = || Instant::now() + Duration::from_secs(15);
+    queue(&a, "a", "1", false);
+    queue(&a, "a", "2", false);
+    queue(&a, "a", "2", true);
+    assert_eq!(a.progress(later()).pending, 2);
+    assert!(a.progress(later()).missing_metadata);
+    assert!(a.next().is_none());
+    queue(&a, "a", "meta", false);
+    for url in ["meta", "1", "2"] {
+        let job = a.next().unwrap();
+        assert_eq!(job.url(), url);
+        assert_eq!(a.progress(later()).phase, V2Phase::Receiving);
+        job.finish(true);
+    }
+    assert_eq!(a.progress(later()).phase, V2Phase::Complete);
+    assert_eq!(a.progress(later()).pending, 0);
+    assert!(!a.progress(later()).missing_metadata);
 }
 
 #[test]
 fn remove_sync_v2_session_clears_pending_batches_only_for_that_session() {
-    let sid_a = "synthetic_pending_clear_a";
-    let sid_b = "synthetic_pending_clear_b";
-    clear_pending_sync_v2_batches(Some(sid_a));
-    clear_pending_sync_v2_batches(Some(sid_b));
-
-    assert_eq!(
-        enqueue_pending_sync_v2_batch(sid_a, "https://example.invalid/a/1", false),
-        1
-    );
-    assert_eq!(
-        enqueue_pending_sync_v2_batch(sid_b, "https://example.invalid/b/1", false),
-        1
-    );
-
-    remove_sync_v2_session(sid_a);
-    assert_eq!(pending_sync_v2_batch_count(sid_a), 0);
-    assert_eq!(pending_sync_v2_batch_count(sid_b), 1);
-
-    let drained_b = drain_pending_sync_v2_batches(sid_b);
-    assert_eq!(
-        drained_b,
-        vec![("https://example.invalid/b/1".to_string(), false)]
-    );
-    assert_eq!(pending_sync_v2_batch_count(sid_b), 0);
+    let a = std::sync::Arc::new(V2Attempt::new("a"));
+    let b = std::sync::Arc::new(V2Attempt::new("b"));
+    queue(&a, "a", "1", false);
+    queue(&b, "b", "1", false);
+    a.cancel();
+    assert!(a.next().is_none());
+    drop(a);
+    assert_eq!(b.progress(std::time::Instant::now()).pending, 1);
+    queue(&b, "b", "meta", false);
+    b.next().unwrap().finish(true);
+    let job = b.next().unwrap();
+    assert_eq!(job.url(), "1");
+    job.finish(true);
+    assert_eq!(b.progress(std::time::Instant::now()).pending, 0);
 }
 
 #[test]
