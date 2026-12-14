@@ -359,6 +359,7 @@ pub enum WorkerCmd {
         media_id: String,
     },
     FetchZInstantCard {
+        scope: std::sync::Arc<BackupMediaScope>,
         msg_id: String,
         url: String,
         base_card: crate::chat::OaRichCard,
@@ -5972,6 +5973,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::FetchZInstantCard {
+                            scope,
                             msg_id,
                             url,
                             base_card,
@@ -5979,32 +5981,33 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
-                                let fetched = if crate::chat::is_allowed_zinstant_url(&url) {
+                                let card = if scope.is_current()
+                                    && crate::account_manager::is_safe_uin(&scope.account_id)
+                                    && crate::chat::is_allowed_zinstant_url(&url)
+                                {
                                     fetch_and_parse_zinstant_card(&url, &base_card).await
                                 } else {
                                     None
                                 };
-                                if let Some(card) = fetched {
-                                    let uin = crate::account_manager::active_uin();
-                                    let db_path = crate::store::db_path_for_account(&uin);
+                                if let Some(card_db) = card.as_ref().filter(|_| scope.is_current()).cloned() {
+                                    let owner = scope.clone();
                                     let msg_id_db = msg_id.clone();
-                                    let card_db = card.clone();
                                     let _ = tokio::task::spawn_blocking(move || {
-                                        if let Ok(store) = crate::store::MessageStore::open(&db_path) {
+                                        if !owner.is_current() {
+                                            return;
+                                        }
+                                        let path = crate::store::db_path_for_account(&owner.account_id);
+                                        if let Ok(store) = crate::store::MessageStore::open(&path) {
                                             let _ = store.update_message_oa_card(&msg_id_db, &card_db);
                                         }
                                     })
                                     .await;
-                                    let _ = gui_tx_clone.send(GuiEvent::ZInstantCardLoaded {
-                                        msg_id,
-                                        card,
-                                    });
-                                } else {
-                                    let _ = gui_tx_clone.send(GuiEvent::StickerImageFailed {
-                                        key: format!("zinst_{msg_id}"),
-                                        permanent: false,
-                                    });
                                 }
+                                let _ = gui_tx_clone.send(GuiEvent::ZInstantCardLoaded {
+                                    scope,
+                                    msg_id,
+                                    card,
+                                });
                                 ctx_clone.request_repaint();
                             });
                         }

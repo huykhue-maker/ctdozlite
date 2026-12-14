@@ -5,6 +5,8 @@
 
 Đối chiếu GitHub `lite/implementation` theo [AGENTS](AGENTS.md), đọc [phạm vi và tiêu chí](PROJECT_SPEC.md#scope). RC.10 đang ở **Preview**, chưa đủ điều kiện phát hành. Giữ nguyên RC.9 và hồ sơ người dùng.
 
+- **Rà soát độc lập** trên nền `6a43be1`: kiểm tra ranh giới phiên và chủ sở hữu nháp, cache danh sách nhóm, cùng nội dung ẩn sau ghép/lưu lại. Xem [bằng chứng và giới hạn](docs/lite/RC10_INDEPENDENT_REVIEW.md) và [một vòng nghiệm thu Windows](docs/lite/RC10_LOCAL_ACCEPTANCE.md). Không kế thừa kết quả Windows từ bản Preview cũ.
+
 - **Nháp và thông báo** nền `062018f` cùng bản sửa quyền sở hữu. Cloud đạt 492 Lite, 550 Full, 4 phép đo riêng trên Lite, 8 invariants và 4 cảnh TestKit (2 cảnh × 2 giao diện). Clippy còn cảnh báo như trước. Giữ tối đa 50 tệp chờ trong RAM trên toàn phiên. Kiểm tra đổi hội thoại trong lúc chọn tệp, mở popup và ACK đến sau khi soạn nháp mới. Cần duyệt độc lập và thử Windows theo [ma trận](docs/lite/FEATURE_COMPLETENESS.md).
 - **Tìm kiếm và Đã lưu** tại `062018f`, thử nhảy hai tin giống nhau, ngoài trang, album và khóa lại khi đang nạp. Lite đích 85 đạt, TestKit hai giao diện đạt. Xem [checklist](docs/lite/FEATURE_COMPLETENESS.md).
 - **Quyền xem cộng đồng** tại `61045c6`, giữ nguyên danh sách tường minh, không mở rộng từ map hoặc mẫu. Thử lại ca thay quyền và nhắc tên theo [ma trận](docs/lite/FEATURE_COMPLETENESS.md). Lite đích 65 đạt, ba phép đo bỏ qua. Cần xác nhận trên thiết bị, không kết luận lỗi từ số người nhìn thấy.

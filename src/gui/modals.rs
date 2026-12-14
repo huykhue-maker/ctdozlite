@@ -376,14 +376,9 @@ impl ZaloGuiApp {
             Check::PopupTarget.emit(Finding::Stale, None);
             return;
         };
-        if self.is_thread_hidden_locked(tid, self.threads[idx].presentation.hidden) {
-            self.open_hidden_pin_modal(HiddenPinAction::UnlockThread {
-                idx, thread_id: tid.to_owned(), is_group: group,
-            });
-            return;
+        if self.select_available_thread(idx) {
+            self.unread_counts.remove(tid);
         }
-        self.switch_thread_with_draft(idx);
-        self.unread_counts.remove(tid);
     }
 
 
@@ -1814,8 +1809,12 @@ impl ZaloGuiApp {
         }
 
         if let Some(prof) = open_chat_user {
+            self.phone_modal_open = false;
+            self.search_query.clear();
             if let Some(idx) = self.threads.iter().position(|t| t.id == prof.user_id) {
-                self.selected_thread_index = idx;
+                if self.threads[idx].is_group || !self.select_available_thread(idx) {
+                    return;
+                }
             } else {
                 let opened = Thread {
                     presentation: Default::default(),
@@ -1856,12 +1855,14 @@ impl ZaloGuiApp {
                         }
                     }
                 }
-                self.threads.insert(0, opened);
-                self.selected_thread_index = 0;
+                // Keep the previous owner at its index until its draft has been saved.
+                let idx = self.threads.len();
+                self.threads.push(opened);
+                if !self.select_available_thread(idx) {
+                    return;
+                }
                 self.persist_threads_async();
             }
-            self.search_query.clear();
-            self.phone_modal_open = false;
             self.show_toast(format!("Đã mở cuộc trò chuyện với {}", prof.display_name));
         }
 
@@ -9877,6 +9878,7 @@ impl ZaloGuiApp {
             if !self.user_uin.is_empty() {
                 let _ = crate::account_manager::save_current_account_snapshot(&self.user_uin);
             }
+            self.reset_account_composer();
             self.is_logged_in = false;
             self.clear_map_cache_and_viewer();
             self.user_name.clear();
@@ -10828,29 +10830,12 @@ impl ZaloGuiApp {
             }
             close_sheet = true;
         } else if action_open_dm {
-            let uid = sheet.uid.clone();
-            if let Some(idx) = self.threads.iter().position(|t| t.id == uid && !t.is_group) {
-                self.selected_thread_index = idx;
-            } else {
-                self.threads.insert(
-                    0,
-                    Thread {
-                        presentation: Default::default(),
-                        unread: Default::default(),
-                        id: uid,
-                        name: sheet.name.clone(),
-                        preview: "Bắt đầu cuộc trò chuyện".to_string(),
-                        time: crate::clock::now_clock(),
-                        avatar: sheet.avatar.clone(),
-                        is_group: false,
-                        messages: Vec::new(),
-                        vanish: None,
-                    },
-                );
-                self.selected_thread_index = 0;
-                self.persist_threads_async();
-            }
-            self.show_toast(format!("Đã mở cuộc trò chuyện với {}", sheet.name));
+            self.open_member_conversation(crate::chat::SidebarMember {
+                id: sheet.uid.clone(),
+                name: sheet.name.clone(),
+                avatar: sheet.avatar.clone(),
+                ..Default::default()
+            });
             close_sheet = true;
         } else if action_call_free {
             self.start_outgoing_call(
@@ -12649,6 +12634,28 @@ impl ZaloGuiApp {
             });
     }
 
+    /// Activate an existing conversation from Contacts before loading group history.
+    pub(super) fn open_contact_conversation(&mut self, tid: String, is_grp: bool) {
+        if let Some(idx) = self.threads.iter().position(|t| t.id == tid && t.is_group == is_grp) {
+            self.contacts_view_open = false;
+            if !self.select_available_thread(idx) {
+                return;
+            }
+            let have = self.threads[idx].messages.len();
+            self.thread_filter = ThreadFilter::All;
+            if is_grp {
+                if let Some(tx) = WORKER_TX.get() {
+                    let _ = tx.send(WorkerCmd::LoadGroupHistory {
+                        group_id: tid,
+                        is_group: true,
+                        have,
+                        user_initiated: false,
+                    });
+                }
+            }
+        }
+    }
+
     pub(super) fn render_contacts_page(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         // 1. Left Contacts Menu Sidebar (300px, matching Zalo PC Danh bạ screenshot)
         egui::SidePanel::left("contacts_left_sidebar")
@@ -13115,22 +13122,7 @@ impl ZaloGuiApp {
                     });
 
                 if let Some((tid, is_grp)) = open_thread_id {
-                    if let Some(idx) = self.threads.iter().position(|t| t.id == tid) {
-                        let have = self.threads[idx].messages.len();
-                        self.selected_thread_index = idx;
-                        self.contacts_view_open = false;
-                        self.thread_filter = ThreadFilter::All;
-                        if is_grp {
-                            if let Some(tx) = WORKER_TX.get() {
-                                let _ = tx.send(WorkerCmd::LoadGroupHistory {
-                                    group_id: tid,
-                                    is_group: true,
-                                    have,
-                                    user_initiated: false,
-                                });
-                            }
-                        }
-                    }
+                    self.open_contact_conversation(tid, is_grp);
                 }
             });
     }

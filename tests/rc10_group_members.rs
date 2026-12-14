@@ -202,7 +202,7 @@ fn a_full_version_map_must_not_expand_an_explicit_list() {
 }
 
 #[test]
-fn conflicting_member_sources_never_prove_success_or_clear_the_cache() {
+fn conflicting_member_sources_never_prove_success_or_override_an_explicit_list() {
     let mut t = group();
     let phase = t.apply_roster(
         GroupRoster::parse(&json!({
@@ -215,11 +215,11 @@ fn conflicting_member_sources_never_prove_success_or_clear_the_cache() {
     t.apply_group_sidebar_metadata(&json!({
         "totalMember":0, "memVerList":[], "memberVerMap":{"8":2},
     }));
-    assert_eq!(t.presentation.members.len(), 2);
+    assert!(t.presentation.members.is_empty());
     assert_eq!(t.presentation.member_count, Some(0));
     assert_eq!(
         t.presentation.member_summary(Fetch::Partial).coverage,
-        Coverage::Conflicting
+        Coverage::Partial
     );
 }
 
@@ -292,4 +292,44 @@ fn an_empty_visible_list_survives_a_thread_refresh_merge() {
     merge_thread_into(&mut t, incoming, false);
     assert!(t.presentation.members.is_empty());
     assert_eq!(t.presentation.member_count, Some(2));
+}
+
+#[test]
+fn empty_list_disagreement_is_partial_not_a_confirmed_empty_group() {
+    for (map, finding) in [
+        (json!({"2":1}), Finding::Partial),
+        (json!({}), Finding::Consistent),
+    ] {
+        let mut t = group();
+        let data = GroupRoster::parse(&json!({
+            "totalMember":0, "memVerList":[], "memberVerMap":map
+        }))
+        .unwrap();
+        let returned = Some(data.members.len() as u64);
+        let fetch = t.apply_roster(data);
+        let check = RosterCheck {
+            reported: Some(0),
+            returned,
+            prior: None,
+            view: t.presentation.member_summary(fetch),
+        };
+        assert_eq!(check.finding(), finding);
+    }
+}
+
+#[test]
+fn startup_ingest_preserves_an_explicit_empty_view_but_not_a_process_revision() {
+    use zalo_rust::store::MessageStore;
+    let mut t = group();
+    t.apply_group_sidebar_metadata(&json!({"totalMember":2,"memVerList":[]}));
+    let bytes = serde_json::to_vec(&vec![t]).unwrap();
+    let mut db = MessageStore::open(":memory:").unwrap();
+    let mut restored = db.ingest_startup_snapshot(&bytes[..]).unwrap().remove(0);
+    assert_eq!(restored.presentation.roster_revision, 0);
+    assert!(restored.presentation.roster_empty_view);
+    assert!(restored.presentation.members.is_empty());
+    assert_eq!(restored.presentation.member_count, Some(2));
+    restored.apply_group_sidebar_metadata(&json!({"totalMember":2,"memVerList":["7_2"]}));
+    assert!(!restored.presentation.roster_empty_view);
+    assert_eq!(restored.presentation.members.len(), 1);
 }

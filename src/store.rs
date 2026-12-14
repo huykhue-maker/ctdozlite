@@ -456,11 +456,27 @@ impl MessageStore {
             existing_raw.trim(),
         )
         .unwrap_or_default();
+        if meta.get("vanished").and_then(serde_json::Value::as_bool) == Some(true) {
+            return Ok(false);
+        }
+        let current_source = meta
+            .get("oa_card")
+            .and_then(|value| value.get("zinstant_html_url"))
+            .and_then(serde_json::Value::as_str);
+        if current_source != card.zinstant_html_url.as_deref() {
+            return Ok(false);
+        }
         meta.insert("oa_card".into(), serde_json::to_value(card)?);
         let updated_raw = serde_json::Value::Object(meta).to_string();
+        // A late fetch must neither replace a newer document nor enrich a hidden row.
         let changed = self.conn.execute(
-            "UPDATE messages SET raw_json = ?1 WHERE msg_id = ?2",
-            params![updated_raw, msg_id],
+            "UPDATE messages SET raw_json = ?1 WHERE msg_id = ?2
+               AND COALESCE(raw_json, '') = ?3
+               AND TRIM(COALESCE(text, '')) NOT IN
+                   ('[Tin nhắn đã bị xóa]', '[Tin nhắn đã tự xóa]', '[Tin nhắn đã thu hồi]', ?4)
+               AND NOT (is_outgoing IS 1 AND (COALESCE(msg_type, '') IN ('chat.undo', 'undo')
+                   OR TRIM(COALESCE(text, '')) LIKE '[Đã thu hồi]%'))",
+            params![updated_raw, msg_id, existing_raw, crate::chat::VANISH_EXPIRED_TEXT],
         )?;
         Ok(changed > 0)
     }
@@ -1709,6 +1725,7 @@ impl MessageStore {
                      WHERE msg_id = ?1
                        AND thread_id = ?2
                        AND is_outgoing = 1
+                       AND TRIM(COALESCE(text, '')) NOT IN ('[Tin nhắn đã bị xóa]', '[Tin nhắn đã tự xóa]')
                        AND raw_json NOT LIKE '%\"vanished\":true%'",
                     params![msg.msg_id, msg.thread_id],
                 )?;
@@ -1723,6 +1740,7 @@ impl MessageStore {
                        AND TRIM(text) != ''
                        AND TRIM(text) != '[Tin nhắn đã thu hồi]'
                        AND TRIM(text) NOT LIKE '[Đã thu hồi]%'
+                       AND TRIM(COALESCE(text, '')) NOT IN ('[Tin nhắn đã bị xóa]', '[Tin nhắn đã tự xóa]')
                        AND raw_json NOT LIKE '%\"vanished\":true%'",
                     params![msg.msg_id, msg.thread_id],
                 )?;
@@ -1764,6 +1782,7 @@ impl MessageStore {
                        AND NOT (is_outgoing IS 1 AND
                            (COALESCE(msg_type, '') IN ('chat.undo', 'undo')
                             OR TRIM(COALESCE(text, '')) = '[Tin nhắn đã thu hồi]'))
+                       AND TRIM(COALESCE(text, '')) NOT IN ('[Tin nhắn đã bị xóa]', '[Tin nhắn đã tự xóa]')
                        AND raw_json NOT LIKE '%\"vanished\":true%'",
                 )?.execute(params![msg.raw_json, msg.msg_type, msg.msg_id, msg.text, msg.thread_id])?;
             } else if trimmed.starts_with("[Đã thu hồi]") {
@@ -1779,6 +1798,7 @@ impl MessageStore {
                        AND NOT (is_outgoing IS 1 AND
                            (COALESCE(msg_type, '') IN ('chat.undo', 'undo')
                             OR TRIM(COALESCE(text, '')) = '[Tin nhắn đã thu hồi]'))
+                       AND TRIM(COALESCE(text, '')) NOT IN ('[Tin nhắn đã bị xóa]', '[Tin nhắn đã tự xóa]')
                        AND raw_json NOT LIKE '%\"vanished\":true%'",
                     params![msg.msg_id, msg.text, msg.thread_id],
                 )?;
@@ -2457,8 +2477,9 @@ impl MessageStore {
             .conn
             .query_row(
                 "SELECT thread_id, COALESCE(raw_json, ''), startup_snapshot_json,
-                    is_outgoing IS 1 AND (COALESCE(msg_type, '') IN ('chat.undo', 'undo')
-                        OR TRIM(COALESCE(text, '')) = '[Tin nhắn đã thu hồi]')
+                    TRIM(COALESCE(text, '')) IN ('[Tin nhắn đã bị xóa]', '[Tin nhắn đã tự xóa]')
+                    OR (is_outgoing IS 1 AND (COALESCE(msg_type, '') IN ('chat.undo', 'undo')
+                        OR TRIM(COALESCE(text, '')) = '[Tin nhắn đã thu hồi]'))
              FROM messages WHERE msg_id = ?1",
                 [id],
                 |row| {
@@ -2471,8 +2492,8 @@ impl MessageStore {
                 },
             )
             .optional()?;
-        let original_owner = if let Some((owner, raw, saved, recalled)) = existing {
-            if recalled || raw.trim() == VANISH_TOMBSTONE_JSON || crate::chat::is_vanished_message(message) {
+        let original_owner = if let Some((owner, raw, saved, hidden)) = existing {
+            if hidden || raw.trim() == VANISH_TOMBSTONE_JSON || crate::chat::is_vanished_message(message) {
                 return Ok(());
             }
             let original_owner = serde_json::from_str::<ImportedSnapshotMessage>(&saved)
@@ -2501,7 +2522,7 @@ impl MessageStore {
             true
         };
 
-        if message.is_outgoing && !message.allows_media_restore() {
+        if !message.allows_media_restore() {
             return Ok(());
         }
         let complete = serde_json::json!({ "original_owner": original_owner, "message": message });

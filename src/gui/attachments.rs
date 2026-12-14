@@ -822,6 +822,15 @@ impl Drafts {
         self.active = Some(next);
     }
 
+    /// A removed conversation must not reserve slots in the shared file budget.
+    pub(super) fn forget(&mut self, thread: &str, group: bool) {
+        let owner = Owner::new(thread, group);
+        self.parked.remove(&owner);
+        if self.active.as_ref() == Some(&owner) {
+            self.active = None;
+        }
+    }
+
     pub(super) fn strip_capacity(&self) -> usize {
         MAX_PENDING_ATTACHMENTS.saturating_sub(self.parked.values().map(Vec::len).sum())
     }

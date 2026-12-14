@@ -24,6 +24,8 @@ use crate::session::Session;
 mod app_lock_ui;
 pub(crate) mod attachments;
 mod color_emoji;
+#[cfg(test)]
+mod composer_tests;
 pub(crate) mod messages;
 mod modals;
 mod poll_card;
@@ -710,7 +712,7 @@ impl BackupOperation {
     }
 }
 
-/// Identifies the account and cache generation for a restored-media request.
+/// Identifies the account and cache generation for restored media and OA cards.
 pub struct BackupMediaScope {
     account_id: String,
     generation: u64,
@@ -719,8 +721,15 @@ pub struct BackupMediaScope {
 
 impl BackupMediaScope {
     fn is_current(&self) -> bool {
-        !self.retired.load(std::sync::atomic::Ordering::SeqCst)
-            && self.account_id == crate::account_manager::active_uin()
+        self.matches_owner(&crate::account_manager::active_uin())
+    }
+
+    fn matches_owner(&self, account: &str) -> bool {
+        !self.retired.load(std::sync::atomic::Ordering::SeqCst) && self.account_id == account
+    }
+
+    fn zinstant_key(&self, id: &str) -> String {
+        format!("zinst_{}_{id}", self.generation)
     }
 }
 
@@ -911,8 +920,9 @@ pub enum GuiEvent {
         result: Result<(egui::ColorImage, tokio::sync::OwnedSemaphorePermit), BackupImageError>,
     },
     ZInstantCardLoaded {
+        scope: std::sync::Arc<BackupMediaScope>,
         msg_id: String,
-        card: crate::chat::OaRichCard,
+        card: Option<crate::chat::OaRichCard>,
     },
     /// Stitched map preview image is ready for GPU texture upload.
     MapImageReady {
@@ -2657,11 +2667,11 @@ impl ZaloGuiApp {
         dev_mode: bool,
         initial_threads: Vec<Thread>,
     ) -> Self {
-        Self::initialize(cc, session, dev_mode, initial_threads, true)
+        Self::initialize(&cc.egui_ctx, session, dev_mode, initial_threads, true)
     }
 
     fn initialize(
-        cc: &eframe::CreationContext<'_>,
+        ctx: &egui::Context,
         mut session: Session,
         dev_mode: bool,
         initial_threads: Vec<Thread>,
@@ -2672,9 +2682,9 @@ impl ZaloGuiApp {
         let performance_hardware = crate::performance::Hardware::read();
         #[cfg(feature = "lite")]
         let performance_policy = loaded_settings.performance_profile.policy(performance_hardware);
-        setup_custom_fonts_with_choice(&cc.egui_ctx, &loaded_settings.font_family);
+        setup_custom_fonts_with_choice(ctx, &loaded_settings.font_family);
         let safe_scale = loaded_settings.normalized_font_scale();
-        cc.egui_ctx.set_zoom_factor(safe_scale);
+        ctx.set_zoom_factor(safe_scale);
         if session.proxy_url.is_none() && !loaded_settings.proxy_url.trim().is_empty() {
             let _ = session.set_proxy(Some(&loaded_settings.proxy_url));
         } else if let Some(ref p) = session.proxy_url {
@@ -2690,7 +2700,7 @@ impl ZaloGuiApp {
             loaded_settings.block_delivered,
             loaded_settings.block_seen,
         );
-        let dark_mode = resolve_dark_mode(&loaded_settings.theme_mode, &cc.egui_ctx);
+        let dark_mode = resolve_dark_mode(&loaded_settings.theme_mode, ctx);
         let mut initial_palette = ThemePalette::load_with_custom_override(dark_mode);
         initial_palette.apply_custom_colors(
             loaded_settings.custom_primary_color.as_deref(),
@@ -2703,7 +2713,7 @@ impl ZaloGuiApp {
         #[cfg(not(feature = "lite"))]
         let animations_enabled = loaded_settings.animations_enabled;
         initial_palette.apply_to_ctx_with_anim(
-            &cc.egui_ctx,
+            ctx,
             animations_enabled,
             loaded_settings.normalized_animation_speed(),
         );
@@ -2874,7 +2884,7 @@ impl ZaloGuiApp {
             pending_texture_uploads: VecDeque::new(),
             emoji_textures: HashMap::new(),
             emoji_textures_loaded: false,
-            app_logo_texture: load_app_logo_texture(&cc.egui_ctx),
+            app_logo_texture: load_app_logo_texture(ctx),
             sticker_store_packs: Vec::new(),
             sticker_store_loading: false,
             sticker_store_attempted: false,
@@ -3045,7 +3055,7 @@ impl ZaloGuiApp {
             last_typing_sent_at: None,
             last_synced_icon_unread: None,
             #[cfg(target_os = "linux")]
-            tray: tray::spawn(cc.egui_ctx.clone()),
+            tray: if cfg!(test) { None } else { tray::spawn(ctx.clone()) },
             event_rx: rx,
             event_tx: tx.clone(),
             chat_render_window: (String::new(), CHAT_RENDER_STEP),
@@ -3063,7 +3073,7 @@ impl ZaloGuiApp {
             vanish_user_disabled: HashSet::new(),
             force_scroll_to_bottom: false,
             #[cfg(target_os = "windows")]
-            win_hwnd: {
+            win_hwnd: if cfg!(test) { 0 } else {
                 let hwnd = win32_frameless::find_window_hwnd();
                 let _ = win32_frameless::install_frameless_subclass(hwnd);
                 hwnd
@@ -3091,7 +3101,7 @@ impl ZaloGuiApp {
         let mut app = app;
         let _ = app.reload_custom_sticker_packs();
         if !connect {
-            ensure_cjk_font(&cc.egui_ctx, thread_texts(&app.threads));
+            ensure_cjk_font(ctx, thread_texts(&app.threads));
             return app;
         }
 
@@ -3106,12 +3116,12 @@ impl ZaloGuiApp {
         app.publish_known_threads();
         let gui_tx = GuiTx {
             tx,
-            ctx: cc.egui_ctx.clone(),
+            ctx: ctx.clone(),
         };
         #[cfg(windows)]
         worker::start_settings_writer(&gui_tx);
-        spawn_session_worker(session, gui_tx, cc.egui_ctx.clone());
-        ensure_cjk_font(&cc.egui_ctx, thread_texts(&app.threads));
+        spawn_session_worker(session, gui_tx, ctx.clone());
+        ensure_cjk_font(ctx, thread_texts(&app.threads));
 
         if let Some(wtx) = WORKER_TX.get() {
             if is_logged_in {
@@ -3586,6 +3596,93 @@ pub(crate) fn queue_sticker_fetch(
     enqueue_fetch_cmd(loading_stickers, failed_stickers, key, cmd);
 }
 
+fn apply_zinstant_card(threads: &mut [Thread], msg_id: &str, card: &crate::chat::OaRichCard) {
+    let Some(source) = card.zinstant_html_url.as_deref() else {
+        return;
+    };
+    let mut matches = threads.iter_mut().flat_map(|t| &mut t.messages).filter(|m| {
+        m.storage_message_id() == msg_id
+            && m.allows_rich_preview()
+            && m.effective_oa_card().is_some_and(|current| {
+                current.needs_zinstant_hydrate()
+                    && current.zinstant_html_url.as_deref() == Some(source)
+            })
+    });
+    if let Some(message) = matches.next() {
+        if matches.next().is_none() {
+            message.oa_card = Some(card.clone());
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn zinstant_request_does_not_survive_account_switch_or_return() {
+    let scope = BackupMediaScope {
+        account_id: "owner".into(),
+        generation: 1,
+        retired: Default::default(),
+    };
+    assert!(scope.matches_owner("owner"));
+    assert!(!scope.matches_owner("other"));
+    scope.retired.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(!scope.matches_owner("owner"));
+    let fresh = BackupMediaScope {
+        account_id: "owner".into(),
+        generation: 2,
+        retired: Default::default(),
+    };
+    assert_ne!(scope.zinstant_key("112"), fresh.zinstant_key("112"));
+}
+
+#[cfg(test)]
+#[test]
+fn late_card_only_enriches_the_active_storage_id_and_original_document() {
+    use crate::chat::OaRichCard;
+    let requested = OaRichCard {
+        zinstant_html_url: Some("https://fixture.zadn.vn/static/fixture/demo?data=html".into()),
+        ..Default::default()
+    };
+    let active = ChatMessage {
+        id: "112".into(),
+        text: "visible".into(),
+        oa_card: Some(requested.clone()),
+        ..Default::default()
+    };
+    let mut threads = vec![Thread {
+        messages: vec![
+            active.clone(),
+            ChatMessage {
+                text: crate::chat::VANISH_EXPIRED_TEXT.into(),
+                oa_card: None,
+                ..active.clone()
+            },
+            ChatMessage {
+                backup_local_id: Some("backup:alias".into()),
+                ..active.clone()
+            },
+            ChatMessage {
+                oa_card: Some(OaRichCard {
+                    zinstant_html_url: Some("https://fixture.zadn.vn/static/other?data=html".into()),
+                    ..Default::default()
+                }),
+                ..active
+            },
+        ],
+        ..Default::default()
+    }];
+    let enriched = OaRichCard {
+        title: Some("PRIVATE_NAME".into()),
+        ..requested
+    };
+    apply_zinstant_card(&mut threads, "112", &enriched);
+    let changed: Vec<_> = threads[0].messages.iter().enumerate()
+        .filter(|(_, m)| m.oa_card.as_ref() == Some(&enriched))
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(changed, [0]);
+}
+
 /// Queues background hydration of a ZInstant PC HTML OA card without borrowing `ZaloGuiApp`.
 pub(crate) fn queue_zinstant_fetch(
     loading_stickers: &mut HashSet<String>,
@@ -3597,12 +3694,17 @@ pub(crate) fn queue_zinstant_fetch(
     if msg_id.is_empty() || url.is_empty() {
         return;
     }
-    let key = format!("zinst_{msg_id}");
+    let scope = backup_media_scope();
+    if !scope.is_current() || !crate::account_manager::is_safe_uin(&scope.account_id) {
+        return;
+    }
+    let key = scope.zinstant_key(&msg_id);
     enqueue_fetch_cmd(
         loading_stickers,
         failed_stickers,
         key,
         WorkerCmd::FetchZInstantCard {
+            scope,
             msg_id,
             url,
             base_card,
@@ -3986,6 +4088,26 @@ impl ZaloGuiApp {
         self.dismissed_sticker_suggest_for.clear();
         self.composer_sticker_selected = None;
         self.composer_focus_pending = false;
+    }
+
+    /// Recheck the current target before switching from another view or a popup.
+    fn select_available_thread(&mut self, idx: usize) -> bool {
+        if !self.is_logged_in || self.app_locked {
+            return false;
+        }
+        let Some(thread) = self.threads.get(idx) else {
+            return false;
+        };
+        if self.is_thread_hidden_locked(&thread.id, thread.presentation.hidden) {
+            self.open_hidden_pin_modal(HiddenPinAction::UnlockThread {
+                idx,
+                thread_id: thread.id.clone(),
+                is_group: thread.is_group,
+            });
+            return false;
+        }
+        self.switch_thread_with_draft(idx);
+        true
     }
 
     /// Đổi thread có giữ nháp: lưu cũ → đổi index → nạp mới (WaveA1).
@@ -4656,6 +4778,49 @@ impl ZaloGuiApp {
         self.backup_status.clear();
     }
 
+    /// Drop unsent payloads and view grants when the profile or local history changes.
+    /// A refresh of the same signed-in account keeps its current work.
+    fn reset_account_composer(&mut self) {
+        self.input_message.clear();
+        self.replying_to = None;
+        self.editing_message = None;
+        self.edit_history_cache.clear();
+        self.edit_history_open = None;
+        self.voice_recorder = None;
+        self.pending_attachments.clear();
+        self.attachment_drafts = Default::default();
+        self.draft_map.clear();
+        self.draft_reply_map.clear();
+        self.draft_threads.clear();
+        self.last_composer_text.clear();
+        self.composer_focus_pending = false;
+        self.dismissed_mention_suggest_for.clear();
+        self.dismissed_sticker_suggest_for.clear();
+        self.composer_sticker_selected = None;
+        self.dismissed_link_preview_for.clear();
+        self.forward_msg = None;
+        self.forward_filter.clear();
+        self.forward_selected_ids.clear();
+        self.forward_note.clear();
+        self.mention_profile_sheet = None;
+        self.incoming_popup = None;
+        self.toast_notice = None;
+        self.toast_reveal_path = None;
+        self.quote_jump = None;
+        self.unlocked_hidden_threads.clear();
+        self.hidden_pin_modal = None;
+        self.hidden_pin_search_cache = (String::new(), false);
+        self.pending_delete_thread = None;
+        self.pending_leave_group = None;
+        self.reminder_items.clear();
+        self.reminder_due_pending.clear();
+        self.remind_pick_msg = None;
+        self.remind_custom_open = false;
+        self.remind_custom_input.clear();
+        self.saved_note_drafts.clear();
+        self.saved_due_drafts.clear();
+    }
+
     /// Reset UI session state shared across normal logout and forgot-passcode sign-out.
     fn reset_session_ui_after_logout(&mut self) {
         self.phone_sync_status.clear();
@@ -4672,8 +4837,7 @@ impl ZaloGuiApp {
         self.background_unread.clear();
         self.member_requests = Default::default();
         self.group_members_map.clear();
-        self.pending_attachments.clear();
-        self.attachment_drafts = Default::default();
+        self.reset_account_composer();
         self.group_member_search.clear();
         self.threads.clear();
         self.unread_counts.clear();
@@ -4685,9 +4849,6 @@ impl ZaloGuiApp {
         self.selected_thread_index = 0;
         self.local_history_request = None;
         self.local_history_failed = false;
-        self.unlocked_hidden_threads.clear();
-        self.hidden_pin_modal = None;
-        self.hidden_pin_search_cache = (String::new(), false);
         self.reset_archived_chat_state(None);
         self.qr_status = "Đang xin mã QR mới…".into();
         self.status_msg = "Đã đăng xuất".into();
@@ -4719,7 +4880,6 @@ impl ZaloGuiApp {
         #[cfg(feature = "full")]
         self.scheduled_items.clear();
         self.clear_pending_texture_uploads();
-        self.incoming_popup = None;
         self.reaction_inbox = crate::reactions::ReactionInbox::default();
         self.publish_known_threads();
     }
@@ -5016,14 +5176,13 @@ impl ZaloGuiApp {
                     self.user_uin = uin;
                     crate::account_manager::set_active_uin(&self.user_uin);
                     self.background_unread.remove(&self.user_uin);
-                    if avatar.is_some() {
+                    if !is_refresh || avatar.is_some() {
                         self.user_avatar = avatar;
                     }
                     if !is_refresh {
                         self.member_requests = Default::default();
                         self.group_members_map.clear();
-                        self.pending_attachments.clear();
-                        self.attachment_drafts = Default::default();
+                        self.reset_account_composer();
                         self.group_member_search.clear();
                         self.threads.clear();
                         self.unread_counts.clear();
@@ -5035,12 +5194,6 @@ impl ZaloGuiApp {
                         self.local_history_request = None;
                         self.local_history_failed = false;
                         self.vanish_user_disabled.clear();
-                        self.draft_map.clear();
-                        self.draft_reply_map.clear();
-                        self.draft_threads.clear();
-                        self.reminder_items.clear();
-                        self.reminder_due_pending.clear();
-                        self.incoming_popup = None;
                         self.reaction_inbox = crate::reactions::ReactionInbox::default();
                         self.selected_thread_index = 0;
                         #[cfg(feature = "full")]
@@ -5613,8 +5766,7 @@ impl ZaloGuiApp {
                     self.image_viewer = None;
                     self.member_requests = Default::default();
                     self.group_members_map.clear();
-                    self.pending_attachments.clear();
-                    self.attachment_drafts = Default::default();
+                    self.reset_account_composer();
                     self.group_member_search.clear();
                     self.threads.clear();
                     self.unread_counts.clear();
@@ -5696,8 +5848,7 @@ impl ZaloGuiApp {
                     self.user_avatar = avatar;
                     self.member_requests = Default::default();
                     self.group_members_map.clear();
-                    self.pending_attachments.clear();
-                    self.attachment_drafts = Default::default();
+                    self.reset_account_composer();
                     self.group_member_search.clear();
                     self.threads = threads;
                     // Acc mới mang vanish policy riêng — rebuild watch để sweep
@@ -5737,18 +5888,6 @@ impl ZaloGuiApp {
                     self.group_stats_loading.clear();
                     self.group_summary_pending = None;
                     self.group_jump_pending = None;
-                    // Nháp + reminder theo acc cũ → xoá để nạp lại từ DB mới.
-                    self.draft_map.clear();
-                    self.draft_reply_map.clear();
-                    self.draft_threads.clear();
-                    self.reminder_items.clear();
-                    self.reminder_due_pending.clear();
-                    self.remind_pick_msg = None;
-                    self.remind_custom_open = false;
-                    self.remind_custom_input.clear();
-                    self.input_message.clear();
-                    self.replying_to = None;
-                    self.incoming_popup = None;
                     self.reaction_inbox = crate::reactions::ReactionInbox::default();
                     let switched_uin = self.user_uin.clone();
                     self.reset_archived_chat_state(Some(&switched_uin));
@@ -5874,16 +6013,7 @@ impl ZaloGuiApp {
                         } else {
                             msg_id
                         };
-                        let reply_to_thumb = quoted
-                            .link_thumb
-                            .clone()
-                            .filter(|u| !u.is_empty())
-                            .or_else(|| {
-                                quoted
-                                    .link_url
-                                    .clone()
-                                    .filter(|u| crate::chat::is_zalo_photo_cdn_url(u))
-                            });
+                        let reply_to_thumb = messages::outgoing_quote_thumbnail(&quoted);
                         let reply_to_text = {
                             let preview = crate::chat::quote_preview_text(&quoted);
                             if preview.trim().is_empty() {
@@ -6519,15 +6649,26 @@ impl ZaloGuiApp {
                         }
                     }
                 }
-                GuiEvent::ZInstantCardLoaded { msg_id, card } => {
-                    let key = format!("zinst_{msg_id}");
-                    self.loading_stickers.remove(&key);
-                    self.failed_stickers.remove(&key);
-                    for thread in &mut self.threads {
-                        for m in &mut thread.messages {
-                            if m.id == msg_id {
-                                m.oa_card = Some(card.clone());
-                            }
+                GuiEvent::ZInstantCardLoaded { scope, msg_id, card } => {
+                    let key = scope.zinstant_key(&msg_id);
+                    if !scope.is_current() || scope.account_id != self.user_uin {
+                        self.loading_stickers.remove(&key);
+                        continue;
+                    }
+                    if let Some(card) = card {
+                        self.loading_stickers.remove(&key);
+                        self.failed_stickers.remove(&key);
+                        apply_zinstant_card(&mut self.threads, &msg_id, &card);
+                    } else {
+                        handle_sticker_fetch_failure_ex(
+                            &mut self.loading_stickers,
+                            &mut self.failed_stickers,
+                            &key,
+                            std::time::Instant::now(),
+                            false,
+                        );
+                        if !is_sticker_fetch_exhausted(&self.failed_stickers, &key) {
+                            ctx.request_repaint_after(STICKER_RETRY_COOLDOWN);
                         }
                     }
                     ctx.request_repaint();
@@ -7997,7 +8138,7 @@ pub mod testkit_fixture {
             .collect();
         let first_thread = threads[0].id.clone();
         let mut app = ZaloGuiApp::initialize(
-            cc,
+            &cc.egui_ctx,
             crate::session::Session::new(false, false, false)?,
             false,
             threads,
@@ -9689,8 +9830,7 @@ impl ZaloGuiApp {
         self.reset_archived_chat_state(None);
         self.member_requests = Default::default();
         self.group_members_map.clear();
-        self.pending_attachments.clear();
-        self.attachment_drafts = Default::default();
+        self.reset_account_composer();
         self.group_member_search.clear();
         self.threads.clear();
         self.selected_thread_index = 0;

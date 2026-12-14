@@ -334,3 +334,210 @@ fn replayed_media_cannot_reopen_a_hidden_message_in_any_merge_path() {
     }
     assert!(revived.is_empty(), "{revived:?}");
 }
+
+#[test]
+fn hidden_reply_does_not_regain_its_quote_from_a_late_page() {
+    use zalo_rust::chat::{merge_thread_into, VANISH_EXPIRED_TEXT};
+    use zalo_rust::message_model::WireMessageRef;
+    let quote = json!({"msgId":"777","msg":"HIDDEN_QUOTE","fromD":"Test"});
+    for (text, outgoing) in [
+        ("visible", true),
+        ("[Tin nhắn đã thu hồi]", true),
+        ("[Tin nhắn đã bị xóa]", false),
+        ("[Tin nhắn đã tự xóa]", false),
+        (VANISH_EXPIRED_TEXT, false),
+    ] {
+        for wire in [true, false] {
+            let mut target = Thread {
+                id: "42".into(),
+                messages: vec![ChatMessage {
+                    id: "112".into(),
+                    text: text.into(),
+                    is_outgoing: outgoing,
+                    ts: 1700000000123,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let mut page = target.clone();
+            let old = &mut page.messages[0];
+            old.text = "visible".into();
+            if wire {
+                old.wire_ref = WireMessageRef::from_raw(&json!({"msgId":"112", "quote":quote}));
+            } else {
+                old.history_source = Some(json!({"meta":{"quote":quote}}));
+            }
+            merge_thread_into(&mut target, page, false);
+            assert_eq!(target.messages.len(), 1);
+            let message = &target.messages[0];
+            assert_eq!(message.text, text);
+            if text == "visible" {
+                assert_eq!(message.reply_to_text.as_deref(), Some("HIDDEN_QUOTE"));
+            } else {
+                assert!(message.reply_to_text.is_none(), "{text}, wire={wire}");
+                assert!(message.reply_to_id.is_none() && message.reply_to_sender.is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn hidden_media_does_not_reappear_during_history_repair() {
+    for text in [
+        "[Hình ảnh]",
+        "[Tin nhắn đã bị xóa]",
+        "[Tin nhắn đã tự xóa]",
+        zalo_rust::chat::VANISH_EXPIRED_TEXT,
+        "[Đã thu hồi] stale",
+    ] {
+        let mut msg = ChatMessage {
+            is_outgoing: true,
+            text: text.into(),
+            history_source: Some(json!({"msgType":2, "meta":{"attachsList":[
+                {"href":"https://example.invalid/old.jpg"}
+            ]}})),
+            ..Default::default()
+        };
+        let changed = msg.hydrate_media_metadata();
+        let visible = text == "[Hình ảnh]";
+        assert_eq!(changed, visible, "{text}");
+        assert_eq!(msg.link_url.is_some(), visible);
+        assert_eq!(msg.link_thumb.is_some(), visible);
+    }
+}
+
+#[test]
+fn deleted_rows_stay_hidden_through_persist_replay_and_cold_reopen() {
+    for text in ["[Tin nhắn đã bị xóa]", "[Tin nhắn đã tự xóa]"] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("fixture.db");
+        let path = file.to_str().unwrap();
+        let mut store = MessageStore::open(path).unwrap();
+        let old = received(
+            json!("chat.contact"),
+            json!({"title":"PRIVATE_NAME","description":"OLD_DETAILS"}),
+        );
+        let hidden = ChatMessage {
+            id: old.id.clone(),
+            text: text.into(),
+            kind: MessageKind::Text,
+            ts: old.ts,
+            ..Default::default()
+        };
+        let mut thread = Thread {
+            id: "42".into(),
+            is_group: true,
+            ..Default::default()
+        };
+        thread.messages = vec![hidden];
+        persist_threads(&mut store, std::slice::from_ref(&thread)).unwrap();
+        let control = ChatMessage {
+            id: "113".into(),
+            ..old.clone()
+        };
+        thread.messages = vec![old, control];
+        persist_threads(&mut store, std::slice::from_ref(&thread)).unwrap();
+        let snapshot = serde_json::to_vec(&[&thread]).unwrap();
+        store.ingest_startup_snapshot(snapshot.as_slice()).unwrap();
+        drop(store);
+
+        let store = MessageStore::open(path).unwrap();
+        thread.messages.clear();
+        store.hydrate_thread_page(&mut thread, 20).unwrap();
+        assert_eq!(thread.messages.len(), 2); // (INV-4)
+        let visible = thread.messages.iter().find(|m| m.id == "113").unwrap();
+        assert_eq!(visible.link_title.as_deref(), Some("PRIVATE_NAME"));
+        let deleted = thread.messages.iter().find(|m| m.id == "112").unwrap();
+        assert_eq!(deleted.text, text);
+        assert!(deleted.link_title.is_none() && deleted.link_desc.is_none());
+        let snapshot: String = store
+            .conn
+            .query_row(
+                "SELECT startup_snapshot_json FROM messages WHERE msg_id = '112'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(snapshot.is_empty());
+    }
+}
+
+#[test]
+fn ordinary_text_containing_a_delete_label_does_not_block_enrichment() {
+    for text in [
+        "Cũ: [Tin nhắn đã bị xóa]",
+        "[Tin nhắn đã tự xóa] sau một ngày",
+    ] {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        let mut row = StoredMessage::from(&ChatMessage {
+            text: text.into(),
+            id: "112".into(),
+            ..Default::default()
+        });
+        row.thread_id = "42".into();
+        store.upsert_message(&row).unwrap();
+        row.raw_json = json!({"is_starred":true}).to_string();
+        store.upsert_message(&row).unwrap();
+        assert_eq!(store.messages_for("42", 1).unwrap(), [row]);
+    }
+}
+
+#[test]
+fn late_oa_enrichment_skips_terminal_rows_without_touching_their_markers() {
+    let mut db = MessageStore::open(":memory:").unwrap();
+    let mut invalid = Vec::new();
+    for (id, text) in [
+        ("visible", "active"),
+        ("recalled", "[Tin nhắn đã thu hồi]"),
+        ("deleted", "[Tin nhắn đã bị xóa]"),
+        ("expired", zalo_rust::chat::VANISH_EXPIRED_TEXT),
+    ] {
+        let mut row = StoredMessage::from(&ChatMessage {
+            is_outgoing: true,
+            text: text.into(),
+            kind: MessageKind::WebContent,
+            id: id.into(),
+            ..Default::default()
+        });
+        row.thread_id = id.into();
+        db.upsert_message(&row).unwrap();
+        let before = db.messages_for(id, 1).unwrap();
+        let card = zalo_rust::chat::OaRichCard {
+            title: Some("PRIVATE_NAME".into()),
+            ..Default::default()
+        };
+        let changed = db.update_message_oa_card(id, &card).unwrap();
+        let after = db.messages_for(id, 1).unwrap();
+        if id == "visible" {
+            assert!(changed && after[0].raw_json.contains("PRIVATE_NAME"));
+        } else if changed || before != after {
+            invalid.push(id);
+        }
+    }
+    assert!(invalid.is_empty(), "late writes: {invalid:?}");
+}
+
+#[test]
+fn late_oa_enrichment_does_not_replace_a_different_document() {
+    let mut db = MessageStore::open(":memory:").unwrap();
+    let source = zalo_rust::chat::OaRichCard {
+        zinstant_html_url: Some("https://example.invalid/new".into()),
+        ..Default::default()
+    };
+    let mut row = StoredMessage::from(&ChatMessage {
+        id: "112".into(),
+        text: "active".into(),
+        kind: MessageKind::WebContent,
+        oa_card: Some(source),
+        ..Default::default()
+    });
+    row.thread_id = "42".into();
+    db.upsert_message(&row).unwrap();
+    let stale = zalo_rust::chat::OaRichCard {
+        zinstant_html_url: Some("https://example.invalid/old".into()),
+        title: Some("PRIVATE_NAME".into()),
+        ..Default::default()
+    };
+    assert!(!db.update_message_oa_card("112", &stale).unwrap());
+    assert_eq!(db.messages_for("42", 1).unwrap(), [row]);
+}

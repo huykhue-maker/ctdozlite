@@ -294,6 +294,51 @@ pub(crate) fn replace_active_mention_in_text(
 pub(crate) type ThreadListCache = Option<(String, String, usize, u64, usize, Vec<usize>, std::time::Instant)>;
 
 impl ZaloGuiApp {
+    /// Resolve a confirmation against the live list, never against the old row number.
+    pub(super) fn remove_confirmed_thread(&mut self, tid: &str, group: bool) -> bool {
+        if !self.is_logged_in || self.app_locked || tid.is_empty() {
+            return false;
+        }
+        // SQLite removal and text drafts key by ID alone, so ambiguity is not safe.
+        let mut matches = self.threads.iter().enumerate().filter(|(_, t)| t.id == tid);
+        let Some((pos, target)) = matches.next() else {
+            return false;
+        };
+        if target.is_group != group || matches.next().is_some() {
+            return false;
+        }
+        self.threads.remove(pos);
+        self.thread_list_cache = None;
+        self.draft_map.remove(tid);
+        self.draft_reply_map.remove(tid);
+        self.draft_threads.remove(tid);
+        self.attachment_drafts.forget(tid, group);
+        if pos < self.selected_thread_index {
+            self.selected_thread_index -= 1;
+        } else if pos == self.selected_thread_index {
+            // Switching normally would write the removed draft into the neighboring row.
+            self.local_history_request = None;
+            self.local_history_failed = false;
+            self.quote_jump = None;
+            self.editing_message = None;
+            self.replying_to = None;
+            self.input_message.clear();
+            self.pending_attachments.clear();
+            self.selected_thread_index = pos.min(self.threads.len().saturating_sub(1));
+            if let Some(next) = self.threads.get(self.selected_thread_index).filter(|thread| {
+                !self.is_thread_hidden_locked(&thread.id, thread.presentation.hidden)
+            }) {
+                let id = next.id.clone();
+                self.load_draft_for(&id);
+                self.select_attachment_draft();
+                self.filter_starred_only = false;
+                self.force_scroll_to_bottom = true;
+                self.chat_render_window = (id, CHAT_RENDER_STEP);
+            }
+        }
+        true
+    }
+
     pub(super) fn open_member_conversation(&mut self, member: crate::chat::SidebarMember) {
         if member.id.trim().is_empty() || member.id == "0" {
             return;
@@ -2992,8 +3037,7 @@ impl ZaloGuiApp {
                             }
                         }
                         ThreadCtxAction::OpenSchedule(idx) => {
-                            self.selected_thread_index = idx;
-                            self.schedule_modal_open = true;
+                            self.schedule_modal_open = self.select_available_thread(idx);
                         }
                         ThreadCtxAction::DeleteConv(idx, tid, tname, is_group, last_msg_id) => {
                             self.pending_delete_thread =
@@ -7623,12 +7667,9 @@ impl ZaloGuiApp {
                                                         &thread_name
                                                     };
                                                     let quoted_target = msg.reply_to_id.as_deref().and_then(|rid| {
-                                                        thread.messages.iter().find(|m| {
-                                                            crate::message_navigation::message_matches_reference(
-                                                                m,
-                                                                rid,
-                                                            )
-                                                        })
+                                                        crate::message_navigation::unique_reference_index(
+                                                            &thread.messages, rid,
+                                                        ).map(|index| &thread.messages[index])
                                                     });
                                                     let mut map_cache = MapCacheState {
                                                         textures: &self.map_textures,
@@ -9891,7 +9932,7 @@ impl ZaloGuiApp {
         self.render_settings_modal(ctx, pal);
         self.render_hidden_pin_modal(ctx, pal);
 
-        if let Some((del_idx, del_tid, del_name, del_is_group, del_last_id)) =
+        if let Some((_, del_tid, del_name, del_is_group, del_last_id)) =
             self.pending_delete_thread.clone()
         {
             let mut close_confirm = false;
@@ -9963,7 +10004,7 @@ impl ZaloGuiApp {
                         });
                     });
                 });
-            if confirmed_delete {
+            if confirmed_delete && self.remove_confirmed_thread(&del_tid, del_is_group) {
                 let uin = self.user_uin.clone();
                 let tid_bg = del_tid.clone();
                 std::thread::spawn(move || {
@@ -9972,19 +10013,6 @@ impl ZaloGuiApp {
                         let _ = store.delete_thread(&tid_bg);
                     }
                 });
-                if let Some(pos) = self.threads.iter().position(|t| t.id == del_tid).or_else(|| {
-                    if del_idx < self.threads.len() {
-                        Some(del_idx)
-                    } else {
-                        None
-                    }
-                }) {
-                    self.threads.remove(pos);
-                    if self.selected_thread_index >= self.threads.len() && !self.threads.is_empty()
-                    {
-                        self.selected_thread_index = self.threads.len() - 1;
-                    }
-                }
                 if let Some(tx) = WORKER_TX.get() {
                     let _ = tx.send(WorkerCmd::DeleteThread {
                         thread_id: del_tid,
@@ -10000,7 +10028,7 @@ impl ZaloGuiApp {
             }
         }
 
-        if let Some((del_idx, del_tid, del_name)) = self.pending_leave_group.clone() {
+        if let Some((_, del_tid, del_name)) = self.pending_leave_group.clone() {
             let mut close_confirm = false;
             let mut confirmed_leave = false;
             let silent_id = egui::Id::new("silent_leave_group_checkbox");
@@ -10077,7 +10105,7 @@ impl ZaloGuiApp {
                         });
                     });
                 });
-            if confirmed_leave {
+            if confirmed_leave && self.remove_confirmed_thread(&del_tid, true) {
                 let uin = self.user_uin.clone();
                 let tid_bg = del_tid.clone();
                 std::thread::spawn(move || {
@@ -10086,18 +10114,6 @@ impl ZaloGuiApp {
                         let _ = store.delete_thread(&tid_bg);
                     }
                 });
-                if let Some(pos) = self.threads.iter().position(|t| t.id == del_tid).or_else(|| {
-                    if del_idx < self.threads.len() {
-                        Some(del_idx)
-                    } else {
-                        None
-                    }
-                }) {
-                    self.threads.remove(pos);
-                    if self.selected_thread_index >= self.threads.len() && !self.threads.is_empty() {
-                        self.selected_thread_index = self.threads.len() - 1;
-                    }
-                }
                 if let Some(tx) = WORKER_TX.get() {
                     let _ = tx.send(WorkerCmd::LeaveGroup {
                         uin: self.user_uin.clone(),

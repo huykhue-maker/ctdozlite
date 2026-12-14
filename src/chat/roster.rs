@@ -155,7 +155,7 @@ impl GroupRoster {
                 }
             }
         }
-        if ids.is_empty() && total.is_none() && !list.is_some_and(Vec::is_empty) {
+        if ids.is_empty() && total.is_none() && list.is_none() {
             return None;
         }
         let creator = pick_str(info, &["creatorId"]);
@@ -231,6 +231,11 @@ impl SidebarMember {
 }
 
 impl SidebarPresentation {
+    /// A reported count alone cannot establish a visible member list.
+    pub(super) fn has_member_view(&self) -> bool {
+        self.roster_empty_view || !self.members.is_empty()
+    }
+
     /// O(1) projection. Member IDs are normalized on input, never during painting.
     pub fn member_summary(&self, fetch: Fetch) -> MemberSummary {
         let loaded = self.members.len() as u64;
@@ -273,12 +278,15 @@ impl Thread {
             }
         }
         let empty = data.members.is_empty();
-        let empty_view = data.input.list_entries == Some(0) && data.total != Some(0);
-        p.roster_empty_view = empty_view;
-        if !empty || empty_view || (data.total == Some(0) && data.listed) {
+        // An explicit visible list supersedes cached suggestions, even when no ID
+        // survives normalization or another field contradicts it. Missing is distinct.
+        if !empty || data.input.list_entries.is_some() || (data.total == Some(0) && data.listed) {
+            p.roster_empty_view = empty;
             let old: HashMap<_, _> = p.members.iter().map(|m| (&m.id, m)).collect();
+            let mut retained = 0;
             for member in &mut data.members {
                 if let Some(prev) = old.get(&member.id) {
+                    retained += 1;
                     if member.name.is_empty() {
                         member.name.clone_from(&prev.name);
                     }
@@ -286,6 +294,16 @@ impl Thread {
                         member.avatar.clone_from(&prev.avatar);
                     }
                 }
+            }
+            // Composite slots have no member IDs. If an old ID left the visible
+            // set, discard the whole composite instead of guessing which slot it was.
+            if (old.is_empty() || retained != old.len())
+                && self
+                    .avatar
+                    .as_deref()
+                    .is_some_and(|a| a.trim().starts_with("multi:"))
+            {
+                self.avatar = None;
             }
             p.members = data.members;
         }
@@ -314,6 +332,16 @@ impl Thread {
         let p = &mut self.presentation;
         if !p.total_verified && p.member_count == Some(p.members.len() as u64) {
             p.member_count = None;
+        }
+        if p.roster_empty_view {
+            p.members.clear();
+            if self
+                .avatar
+                .as_deref()
+                .is_some_and(|a| a.trim().starts_with("multi:"))
+            {
+                self.avatar = None;
+            }
         }
         let mut seen = HashSet::new();
         p.members.retain_mut(|m| {
@@ -394,5 +422,37 @@ impl Requests {
         self.entries.retain(|id, (_, state)| {
             *state == Fetch::Loading || map.contains_key(id) || Some(id) == active
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_avatar_fallback_keeps_count_only_groups_but_respects_an_empty_view() {
+        let mut group = Thread {
+            is_group: true,
+            name: "An, Binh".into(),
+            ..Default::default()
+        };
+        group.apply_group_sidebar_metadata(&serde_json::json!({"totalMember":2}));
+        let mut restricted = group.clone();
+        restricted.apply_group_sidebar_metadata(&serde_json::json!({"memVerList":[]}));
+        let mut threads = [
+            group,
+            restricted,
+            Thread {
+                name: "An".into(),
+                avatar: Some("https://example.invalid/a".into()),
+                ..Default::default()
+            },
+        ];
+        super::super::fill_local_group_avatars(&mut threads);
+        assert!(threads[0]
+            .avatar
+            .as_deref()
+            .is_some_and(|s| s.starts_with("multi:")));
+        assert!(threads[1].avatar.is_none());
     }
 }

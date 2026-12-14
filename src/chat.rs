@@ -293,6 +293,12 @@ impl ChatMessage {
                 && (text == "[Tin nhắn đã thu hồi]" || text.starts_with("[Đã thu hồi]")))
     }
 
+    /// A bare recall placeholder is not a preview, even under the existing
+    /// policy that can retain a marked incoming message with its original body.
+    pub(crate) fn allows_rich_preview(&self) -> bool {
+        self.allows_media_restore() && self.text.trim() != "[Tin nhắn đã thu hồi]"
+    }
+
     pub fn merge_message_metadata(&mut self, incoming: &Self) -> bool {
         let allows_media = self.allows_media_restore();
         let previous_mentions = self.resolved_mention_uids.clone();
@@ -680,7 +686,7 @@ impl ChatMessage {
 
     /// Repair cached media metadata without changing captions or signed URL bytes.
     pub fn hydrate_media_metadata(&mut self) -> bool {
-        if self.text == "[Tin nhắn đã thu hồi]" {
+        if !self.allows_rich_preview() {
             return false;
         }
         let before = (
@@ -740,7 +746,7 @@ impl ChatMessage {
     /// The parser layer wires this helper in the dependent protocol change.
     #[allow(dead_code)]
     fn merge_media_metadata(&mut self, incoming: &Self) -> bool {
-        if self.text == "[Tin nhắn đã thu hồi]" {
+        if !self.allows_rich_preview() {
             return false;
         }
         let before = (
@@ -937,12 +943,11 @@ pub fn is_vanished_message(msg: &ChatMessage) -> bool {
     msg.text.trim() == VANISH_EXPIRED_TEXT
 }
 
-/// Lật tin sang trạng thái đã biến mất: text thành `[Tin nhắn đã biến mất]`,
-/// vô hiệu media/link (xoá thumb/url/desc/sticker) để không mở lại được.
-/// Giữ `id`/`ts`/`sender` để merge/dedup/history không vỡ.
+/// Hide expired content without losing the identity used for history merges.
+/// Returns whether the message has just transitioned to the expired state.
 pub fn apply_vanish_expiry(msg: &mut ChatMessage) -> bool {
     if is_vanished_message(msg) {
-        msg.location = None;
+        clear_hidden_content(msg);
         return false;
     }
     msg.text = VANISH_EXPIRED_TEXT.to_string();
@@ -1033,8 +1038,8 @@ pub struct SidebarPresentation {
     /// Process-local publication order. Never compare across restarts.
     #[serde(skip)]
     pub roster_revision: u64,
-    /// An explicit empty view must survive a live merge, unlike missing metadata.
-    #[serde(skip)]
+    /// Preserve only the empty-list distinction across restarts, not local revisions.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub roster_empty_view: bool,
     pub last_message_ts: i64,
     pub last_message_id: String,
@@ -1653,6 +1658,10 @@ fn merge_delivery_state(
 pub(crate) fn apply_recall_merge(existing: &mut ChatMessage, incoming_text: &str) {
     let inc_trim = incoming_text.trim();
     let ex_trim = existing.text.trim();
+    if matches!(ex_trim, VANISH_EXPIRED_TEXT | "[Tin nhắn đã bị xóa]" | "[Tin nhắn đã tự xóa]") {
+        clear_hidden_content(existing);
+        return;
+    }
     if existing.is_outgoing
         && (inc_trim == "[Tin nhắn đã thu hồi]"
             || inc_trim.starts_with("[Đã thu hồi]")
@@ -1759,8 +1768,12 @@ pub fn merge_thread_into(
     incoming_id_is_authoritative: bool,
 ) {
     let same_thread = !target.id.is_empty() && target.id == incoming.id;
+    // Two restored snapshots have no comparable clock. A history page without a
+    // live revision cannot replace an accepted member view; a fresh response can.
+    let older_roster = incoming.presentation.roster_revision < target.presentation.roster_revision
+        || (incoming.presentation.roster_revision == 0 && target.presentation.has_member_view());
     if same_thread && target.is_group && incoming.is_group
-        && incoming.presentation.roster_revision >= target.presentation.roster_revision
+        && !older_roster
         && (incoming.presentation.member_count.is_some() || !incoming.presentation.members.is_empty()
             || incoming.presentation.roster_empty_view)
     {
@@ -1784,7 +1797,17 @@ pub fn merge_thread_into(
         target.id = incoming.id;
     }
     adopt_thread_name(target, incoming.name, incoming.presentation.contact_name);
-    if should_replace_avatar(target.avatar.as_deref(), incoming.avatar.as_deref()) {
+    // A delayed page must not undo a newer roster's removal of member photos.
+    let stale_composite = target.is_group
+        && incoming.avatar.as_deref().is_some_and(|a| a.trim().starts_with("multi:"))
+        && (older_roster
+            || target.presentation.roster_empty_view
+            || target.avatar.as_deref().is_some_and(|a| {
+                !a.trim().starts_with("multi:") && avatar_http_url_count(Some(a)) > 0
+            }));
+    if !stale_composite
+        && should_replace_avatar(target.avatar.as_deref(), incoming.avatar.as_deref())
+    {
         target.avatar = incoming.avatar;
     }
     target.is_group = target.is_group || incoming.is_group;
@@ -5619,6 +5642,11 @@ pub(crate) fn quote_preview_text(quoted: &ChatMessage) -> String {
         .unwrap_or(&quoted.text)
         .trim();
 
+    if quoted.kind == crate::message_model::MessageKind::Contact
+        || raw_text.starts_with("[Danh thiếp]")
+    {
+        return raw_text.to_string();
+    }
     if quoted.sticker_id.is_some()
         || quoted.kind == crate::message_model::MessageKind::Sticker
         || raw_text == "[Nhãn dán]"
@@ -6189,6 +6217,11 @@ fn merge_reply_metadata(existing: &mut ChatMessage, incoming: &ChatMessage) {
 /// and from matching target messages within the loaded conversation.
 pub(crate) fn repair_thread_quote_replies(messages: &mut [ChatMessage]) {
     for msg in messages.iter_mut() {
+        // Repair runs after merging. Neither wire nor history quotes may undo a tombstone.
+        if !msg.allows_media_restore() {
+            clear_hidden_content(msg);
+            continue;
+        }
         if msg
             .reply_to_text
             .as_deref()
@@ -7714,6 +7747,10 @@ pub async fn resolve_thread_names(s: &Session, threads: &mut [Thread]) {
         }
     }
 
+    fill_local_group_avatars(threads);
+}
+
+fn fill_local_group_avatars(threads: &mut [Thread]) {
     // Offline / local contact fallback for composite group avatars: match comma-separated member names
     // against known 1-1 contact threads so group avatars display real member photos even without network.
     let known_contacts: Vec<(String, String)> = threads
@@ -7732,7 +7769,8 @@ pub async fn resolve_thread_names(s: &Session, threads: &mut [Thread]) {
             continue;
         }
         let cur_ava = t.avatar.as_deref().unwrap_or("");
-        if avatar_http_url_count(Some(cur_ava)) > 0 {
+        // A comma-separated group name is not a source of roster membership.
+        if t.presentation.has_member_view() || avatar_http_url_count(Some(cur_ava)) > 0 {
             continue;
         }
         let parts: Vec<&str> = t

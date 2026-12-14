@@ -3204,8 +3204,7 @@ pub(crate) fn is_openable_oa_url(url: &str) -> bool {
 
 /// Extract a renderable OA / MiniApp rich card from `msg`, skipping vanished or recalled messages.
 pub(crate) fn extract_oa_card_view(msg: &ChatMessage) -> Option<crate::chat::OaRichCard> {
-    let trimmed = msg.text.trim();
-    if trimmed == crate::chat::VANISH_EXPIRED_TEXT || trimmed == "[Tin nhắn đã thu hồi]" {
+    if !msg.allows_rich_preview() {
         return None;
     }
     msg.effective_oa_card().filter(|c| !c.is_empty())
@@ -3398,7 +3397,7 @@ fn render_oa_rich_card(
             crate::gui::queue_zinstant_fetch(
                 loading_stickers,
                 failed_stickers,
-                msg.id.clone(),
+                msg.storage_message_id().to_owned(),
                 z_url.to_string(),
                 card.clone(),
             );
@@ -7237,11 +7236,41 @@ fn quote_active_thumb_key(
     qv.sticker_key_url.clone()
 }
 
+/// Do not copy a contact avatar or a hidden message's thumbnail into a reply.
+pub(super) fn outgoing_quote_thumbnail(quoted: &ChatMessage) -> Option<String> {
+    if !quoted.allows_rich_preview() || contact::visible(quoted) {
+        return None;
+    }
+    quoted
+        .link_thumb
+        .clone()
+        .filter(|u| !u.is_empty())
+        .or_else(|| quoted.link_url.clone().filter(|u| crate::chat::is_zalo_photo_cdn_url(u)))
+}
+
 /// Resolve display text and optional thumbnail URL for a quoted message block.
 pub(super) fn resolve_quote_view(
     msg: &ChatMessage,
     quoted_target: Option<&ChatMessage>,
 ) -> Option<ResolvedQuoteView> {
+    if !msg.allows_rich_preview() {
+        return None;
+    }
+    if let Some(target) = quoted_target.filter(|target| !target.allows_rich_preview()) {
+        // The original was hidden after this reply cached its text and thumbnail.
+        return Some(ResolvedQuoteView {
+            text: if target.is_outgoing && target.text.trim_start().starts_with("[Đã thu hồi]") {
+                "[Tin nhắn đã thu hồi]".into()
+            } else {
+                target.text.trim().into()
+            },
+            thumb_url: None,
+            thumb_fallback_url: None,
+            sticker_key_url: None,
+            is_video: false,
+            is_media_quote: false,
+        });
+    }
     let wire_q = msg
         .wire_ref
         .fields
@@ -7278,11 +7307,10 @@ pub(super) fn resolve_quote_view(
     }
 
     let final_text = sanitize_message_markers(text.as_deref()?);
-    let is_recalled_quote = matches!(
-        final_text.trim(),
-        "[Tin nhắn đã thu hồi]" | "[Tin nhắn đã bị xóa]" | "[Tin nhắn đã tự xóa]"
-    );
-    let is_video = !is_recalled_quote
+    let text_only = crate::chat::is_location_tombstone_text(&final_text)
+        || quoted_target.is_some_and(contact::visible)
+        || strip_recall_prefix(&final_text).starts_with("[Danh thiếp]");
+    let is_video = !text_only
         && (wire_thumb.as_ref().is_some_and(|(_, v)| *v)
             || quoted_target.is_some_and(|t| {
                 classify_attachment(t) == Some(AttachmentKind::Video)
@@ -7295,7 +7323,7 @@ pub(super) fn resolve_quote_view(
                 None | Some(AttachmentKind::Image | AttachmentKind::Video)
             )
     });
-    let thumb_url = if is_recalled_quote {
+    let thumb_url = if text_only {
         None
     } else {
         wire_thumb
@@ -7314,7 +7342,7 @@ pub(super) fn resolve_quote_view(
                 })
             })
     };
-    let thumb_fallback_url = if is_recalled_quote {
+    let thumb_fallback_url = if text_only {
         None
     } else {
         image_target
@@ -7327,7 +7355,7 @@ pub(super) fn resolve_quote_view(
             })
             .map(str::to_string)
     };
-    let sticker_key_url = if !is_recalled_quote && thumb_url.is_none() {
+    let sticker_key_url = if !text_only && thumb_url.is_none() {
         quoted_target.and_then(|t| {
             let (sid, cid) = is_sticker_message(t)?;
             let url = t.sticker_image_url()?;
@@ -7336,7 +7364,7 @@ pub(super) fn resolve_quote_view(
     } else {
         None
     };
-    let is_media_quote = !is_recalled_quote
+    let is_media_quote = !text_only
         && (thumb_url.is_some()
             || sticker_key_url.is_some()
             || is_video
@@ -7933,6 +7961,100 @@ pub(super) fn render_reactions(
 #[cfg(test)]
 mod preview_tests {
     use super::*;
+
+    #[test]
+    fn contact_quotes_show_text_without_fetching_avatars() {
+        let mut reply = ChatMessage {
+            text: "visible".into(),
+            reply_to_text: Some("[Hình ảnh]".into()),
+            reply_to_thumb: Some("https://example.invalid/old.jpg".into()),
+            ..Default::default()
+        };
+        assert!(resolve_quote_view(&reply, None).unwrap().thumb_url.is_some());
+        reply.reply_to_text = Some("[Danh thiếp] Vy".into());
+        let card = ChatMessage {
+            kind: crate::message_model::MessageKind::Contact,
+            text: "[Danh thiếp] Vy".into(),
+            link_thumb: Some("https://example.invalid/avatar.jpg".into()),
+            ..Default::default()
+        };
+        assert!(outgoing_quote_thumbnail(&card).is_none());
+        let photo = ChatMessage {
+            text: "[Hình ảnh]".into(),
+            kind: crate::message_model::MessageKind::Photo,
+            ..card.clone()
+        };
+        assert_eq!(outgoing_quote_thumbnail(&photo), photo.link_thumb);
+        for target in [Some(&card), None] {
+            let view = resolve_quote_view(&reply, target).unwrap();
+            assert_eq!(view.text, "[Danh thiếp] Vy");
+            assert!(view.thumb_url.is_none() && view.thumb_fallback_url.is_none());
+            assert!(!view.is_media_quote);
+        }
+    }
+
+    #[test]
+    fn active_reply_does_not_show_cached_content_of_a_known_hidden_target() {
+        let msg = ChatMessage {
+            text: "visible reply".into(),
+            reply_to_id: Some("777".into()),
+            reply_to_text: Some("HIDDEN_QUOTE".into()),
+            reply_to_thumb: Some("https://example.invalid/old.jpg".into()),
+            ..Default::default()
+        };
+        let mut target = ChatMessage {
+            id: "777".into(),
+            text: "HIDDEN_QUOTE".into(),
+            is_outgoing: true,
+            ..Default::default()
+        };
+        let preview = resolve_quote_view(&msg, Some(&target)).unwrap();
+        assert_eq!(preview.text, "HIDDEN_QUOTE");
+        assert!(preview.thumb_url.is_some());
+        target.text = "[Tin nhắn đã thu hồi]".into();
+        let reference = msg.reply_to_id.as_deref().unwrap();
+        let messages = [target.clone(), ChatMessage {
+            id: "888".into(),
+            client_message_id: reference.into(),
+            ..Default::default()
+        }];
+        assert_eq!(crate::message_navigation::unique_reference_index(&messages, reference), None);
+        let exact = crate::message_navigation::unique_reference_index(&messages[..1], reference);
+        let preview = resolve_quote_view(&msg, exact.map(|i| &messages[i])).unwrap();
+        assert_eq!(preview.text, target.text);
+        assert!(!preview.is_media_quote && preview.thumb_url.is_none());
+    }
+
+    #[test]
+    fn hidden_reply_skips_cached_and_wire_quote_previews() {
+        for text in [
+            "visible",
+            "[Tin nhắn đã thu hồi]",
+            "[Đã thu hồi] stale",
+            "[Tin nhắn đã bị xóa]",
+            "[Tin nhắn đã tự xóa]",
+            crate::chat::VANISH_EXPIRED_TEXT,
+        ] {
+            let mut msg = ChatMessage {
+                text: text.into(),
+                is_outgoing: true,
+                reply_to_text: Some("HIDDEN_QUOTE".into()),
+                reply_to_thumb: Some("https://example.invalid/old.jpg".into()),
+                ..Default::default()
+            };
+            for cached in [true, false] {
+                if !cached {
+                    msg.reply_to_text = None;
+                    msg.wire_ref.fields.insert(
+                        "quote".into(),
+                        serde_json::json!({"msgId":"777","msg":"HIDDEN_QUOTE"}),
+                    );
+                }
+                let preview = resolve_quote_view(&msg, None);
+                assert_eq!(preview.is_some(), text == "visible", "{text}, cached={cached}");
+            }
+        }
+    }
 
     #[test]
     #[cfg(feature = "full")]
