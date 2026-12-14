@@ -548,6 +548,9 @@ fn reaction_banner_hides_pin_chat_without_masking_other_conversations() {
             thread.messages[0].is_outgoing = true;
             thread.messages[0].text = format!("text-{}", thread.id);
         }
+        // A reaction timestamp is not the target identity; a different thread may share it.
+        app.threads[0].messages[0].ts = 123;
+        app.threads[1].messages[0].ts = 456;
         assert!(!app.should_mask_notifications());
         let event = |app: &mut ZaloGuiApp, tid: &str, eid: &str| {
             let reaction = crate::reactions::ReactionEvent {
@@ -555,6 +558,7 @@ fn reaction_banner_hides_pin_chat_without_masking_other_conversations() {
                 thread_id: tid.into(),
                 sender_id: "other".into(),
                 event_id: eid.into(),
+                ts: 123,
                 r_type: 1,
                 emoji: "♥".into(),
                 ..Default::default()
@@ -611,10 +615,97 @@ fn reaction_banner_hides_pin_chat_without_masking_other_conversations() {
             thread_id: "b".into(),
             sender_id: "other".into(),
             event_id: "6".into(),
+            ts: 123,
             r_type: 1,
             ..Default::default()
         };
         dispatch(app, ctx, GuiEvent::ReactionEventsReceived(vec![missing]));
         assert!(app.incoming_popup.is_none());
+        assert!(app.reaction_banner_mark.1.pending.contains(&6));
+        assert_eq!(app.reaction_unread_counts.get("b"), Some(&3));
+    });
+}
+
+#[test]
+fn reaction_target_requires_unique_owner_and_message_identity() {
+    let conversation = |group: bool| Thread {
+        id: "42".into(),
+        is_group: group,
+        messages: vec![ChatMessage {
+            id: "s1".into(),
+            client_message_id: "c1".into(),
+            ts: 123,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut threads = [conversation(false), conversation(true)];
+    let mut ev = crate::reactions::ReactionEvent {
+        thread_id: "g42".into(),
+        message_id: "s1".into(),
+        ts: 123,
+        ..Default::default()
+    };
+    assert!(find_reaction_target(&threads, &ev).unwrap().0.is_group);
+    ev.thread_id = "u42".into();
+    assert!(!find_reaction_target(&threads, &ev).unwrap().0.is_group);
+    for ambiguous in ["42", "", "missing"] {
+        ev.thread_id = ambiguous.into();
+        assert!(find_reaction_target(&threads, &ev).is_none());
+    }
+    ev.thread_id = "g42".into();
+    ev.client_message_id = "c1".into();
+    ev.message_id = "other".into();
+    assert!(find_reaction_target(&threads, &ev).is_none());
+    ev.message_id.clear();
+    assert!(find_reaction_target(&threads, &ev).unwrap().0.is_group);
+    threads[1]
+        .messages
+        .push(conversation(true).messages.remove(0));
+    assert!(find_reaction_target(&threads, &ev).is_none());
+    ev.client_message_id.clear();
+    assert!(find_reaction_target(&threads, &ev).is_none());
+}
+
+#[test]
+fn reaction_event_counts_once_and_keeps_intentional_skips_resolved() {
+    isolated(|app, ctx| {
+        populate_threads(app);
+        app.settings.enable_notifications = true;
+        app.settings.play_notification_sound = false;
+        app.settings.tray_bubble_mode = TrayBubbleMode::Full;
+        app.threads[1].messages[0].is_outgoing = true;
+        let mut event = crate::reactions::ReactionEvent {
+            thread_id: "b".into(),
+            message_id: "msg-b".into(),
+            sender_id: "other".into(),
+            event_id: "11".into(),
+            r_type: 1,
+            ..Default::default()
+        };
+        let push = |app: &mut ZaloGuiApp, ev: &crate::reactions::ReactionEvent| {
+            dispatch(app, ctx, GuiEvent::ReactionEventsReceived(vec![ev.clone()]));
+            assert!(app.reaction_banner_mark.1.is_done(ev));
+            app.incoming_popup.take()
+        };
+        assert_eq!(push(app, &event).unwrap().thread_id, "b");
+        assert!(push(app, &event).is_none());
+        event.event_id = "12".into();
+        event.r_type = -1;
+        assert!(push(app, &event).is_none());
+        event.event_id = "13".into();
+        event.r_type = 1;
+        event.sender_id = app.user_uin.clone();
+        assert!(push(app, &event).is_none());
+        event.event_id = "14".into();
+        event.sender_id = "other".into();
+        app.threads[1].presentation.muted = true;
+        assert!(push(app, &event).is_none());
+        app.threads[1].presentation.muted = false;
+        app.selected_thread_index = 1;
+        ctx.input_mut(|input| input.focused = true);
+        event.event_id = "15".into();
+        assert_eq!(push(app, &event).unwrap().thread_id, "b");
+        assert_eq!(app.reaction_unread_counts.get("b"), Some(&1));
     });
 }

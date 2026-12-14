@@ -671,31 +671,53 @@ fn resolve_reactor_name(thread: &Thread, sender_id: &str) -> String {
     }
     sender_id.to_string()
 }
-/// Find the message a reaction targets: ID match first (`message_id`, then
-/// `client_message_id`), timestamp only as fallback (#1745). Timestamp-first
-/// could attribute a reaction to an outgoing message in an earlier thread
-/// when two threads share a timestamp.
+/// Resolve one unambiguous notification target, before applying mute or visibility policy.
+/// The parser supplies a reaction timestamp, not a message timestamp. The inbox only
+/// admits events with a server or client message ID, so there is no time-only fallback.
 fn find_reaction_target<'a>(
-    messages: &'a [ChatMessage],
+    threads: &'a [Thread],
     ev: &crate::reactions::ReactionEvent,
-) -> Option<&'a ChatMessage> {
-    if !ev.message_id.is_empty() {
-        if let Some(m) = messages.iter().find(|m| m.id == ev.message_id) {
-            return Some(m);
+) -> Option<(&'a Thread, &'a ChatMessage)> {
+    let known = |id: &str| !id.trim().is_empty() && id != "0";
+    let server = known(&ev.message_id);
+    let client = known(&ev.client_message_id);
+    if !server && !client {
+        return None;
+    }
+    let mut hit = None;
+    let mut owner_seen = false;
+    for t in threads {
+        if !ev.thread_id.is_empty() {
+            // Use the same typed group/direct aliases as the notification mute gate.
+            if !crate::unread::mute_key_matches(&ev.thread_id, &t.id, t.is_group) {
+                continue;
+            }
+            if owner_seen {
+                return None;
+            }
+            owner_seen = true;
+        }
+        for m in &t.messages {
+            let matches = if server {
+                m.id == ev.message_id
+            } else {
+                m.client_message_id == ev.client_message_id
+            };
+            if !matches {
+                continue;
+            }
+            if hit.is_some()
+                || !known(&t.id)
+                || (client
+                    && known(&m.client_message_id)
+                    && m.client_message_id != ev.client_message_id)
+            {
+                return None;
+            }
+            hit = Some((t, m));
         }
     }
-    if !ev.client_message_id.is_empty() {
-        if let Some(m) = messages
-            .iter()
-            .find(|m| m.client_message_id == ev.client_message_id)
-        {
-            return Some(m);
-        }
-    }
-    if ev.ts > 0 {
-        return messages.iter().find(|m| m.ts == ev.ts);
-    }
-    None
+    hit
 }
 /// One backup request and its cancellation state shared with the worker.
 pub struct BackupOperation {
@@ -6122,12 +6144,7 @@ impl ZaloGuiApp {
                     }
                 }
                 GuiEvent::ReactionEventsReceived(events) => {
-                    // Count/banner ONLY newly accepted events (replays ignored) and
-                    // only onto MY OWN messages (peer→peer reactions excluded).
-                    // Target lookup is ID-first, timestamp-fallback (#1745); the
-                    // per-thread unread loop additionally requires `is_outgoing`
-                    // like the banner gate (#1812), and both loops iterate the
-                    // accepted subset so repeats never double-count (#473, #1773).
+                    // Deduplicate before deciding notification, unread and replay state.
                     let total = events.len();
                     let pending_before = self.reaction_inbox.pending_len();
                     let accepted = self.reaction_inbox.record_new(&events);
@@ -6164,126 +6181,64 @@ impl ZaloGuiApp {
                         );
                     }
                     let banner_state = self.reaction_banner_mark.1.clone();
-                    for ev in &accepted {
-                        if ev.r_type < 0 || ev.historical || banner_state.is_done(ev) {
-                            continue;
-                        }
-                        if ev.sender_id.is_empty() || ev.sender_id == my_uid {
-                            continue;
-                        }
-                        for t in &self.threads {
-                            let muted = crate::unread::is_thread_muted(
-                                &self.settings.muted_threads,
-                                t,
-                                now_ts_react,
-                            );
-                            if muted || !reactions_notify_on {
-                                continue;
-                            }
-                            let hit = find_reaction_target(&t.messages, ev);
-                            let Some(m) = hit else { continue };
-                            if !m.is_outgoing {
-                                continue;
-                            }
-                            // Decide while the matched thread still carries its PIN visibility.
-                            let (title, body, avatar) = if self.should_mask_notifications()
-                                || self.is_thread_hidden_locked(&t.id, t.presentation.hidden)
-                            {
-                                mask_chat_notification_payload(true, "", "", None, 1)
-                            } else {
-                                let reactor = resolve_reactor_name(t, &ev.sender_id);
-                                let body = crate::os_notify::reaction_banner_body(
-                                    &reactor,
-                                    &ev.emoji,
-                                    &m.text,
-                                );
-                                (
-                                    t.name.clone(),
-                                    body,
-                                    t.avatar.clone().filter(|u| !u.trim().is_empty()),
-                                )
-                            };
-                            masked_reactions.push((t.id.clone(), title, avatar, t.is_group, body));
-                            break;
-                        }
-                    }
-                    // Per-thread reaction unread counts (in-memory only; summaries persist).
-                    // Gate mirrors the banner block + focus/active-thread skip.
-                    let active_tid_now = self
-                        .threads
-                        .get(self.selected_thread_index)
-                        .map(|t| t.id.clone())
-                        .unwrap_or_default();
-                    let is_focused_now =
-                        !self.is_parked_in_windows_tray() && self.effective_window_focused(ctx);
-                    let my_uid_count = self.user_uin.clone();
-                    for ev in &accepted {
-                        if ev.r_type < 0 || ev.historical || banner_state.is_done(ev) {
-                            continue;
-                        }
-                        if ev.sender_id.is_empty() || ev.sender_id == my_uid_count {
-                            continue;
-                        }
-                        let mut hit_target: Option<(String, bool, bool)> = None;
-                        for t in &self.threads {
-                            let Some(m) = find_reaction_target(&t.messages, ev) else {
-                                continue;
-                            };
-                            if !m.is_outgoing {
-                                continue;
-                            }
-                            let tid_val = if !ev.thread_id.is_empty() {
-                                ev.thread_id.clone()
-                            } else {
-                                t.id.clone()
-                            };
-                            let t_muted = crate::unread::is_thread_muted(
-                                &self.settings.muted_threads,
-                                t,
-                                now_ts_react,
-                            );
-                            hit_target = Some((tid_val, t.is_group, t_muted));
-                            break;
-                        }
-                        let Some((tid, hit_is_group, hit_thread_muted)) = hit_target else {
-                            continue;
-                        };
-                        let is_muted = hit_thread_muted
-                            || crate::unread::active_mute_until(
-                                &self.settings.muted_threads,
-                                &tid,
-                                hit_is_group,
-                                now_ts_react,
-                            )
-                            .is_some();
-                        if is_muted {
-                            continue;
-                        }
-                        if tid == active_tid_now && is_focused_now {
-                            continue;
-                        }
-                        *self.reaction_unread_counts.entry(tid).or_insert(0) += 1;
-                    }
-                    // A peer reaction whose target message is not loaded yet got no banner
-                    // decision: keep it pending so a later replay can still banner it.
                     let mut next_state = banner_state.clone();
+                    let active_thread = self.threads.get(self.selected_thread_index);
+                    let focused =
+                        !self.is_parked_in_windows_tray() && self.effective_window_focused(ctx);
                     for ev in &accepted {
-                        let Some(seq) = crate::reactions::banner_seq(ev) else {
-                            continue;
-                        };
                         if banner_state.is_done(ev) {
                             continue;
                         }
-                        let needs_target = !(ev.r_type < 0
-                            || ev.historical
-                            || ev.sender_id.is_empty()
-                            || ev.sender_id == my_uid);
-                        let resolved = !needs_target
-                            || self
-                                .threads
-                                .iter()
-                                .any(|t| find_reaction_target(&t.messages, ev).is_some());
-                        next_state.record(seq, resolved);
+                        let eligible = ev.r_type >= 0
+                            && !ev.historical
+                            && !ev.sender_id.is_empty()
+                            && ev.sender_id != my_uid;
+                        let target = if eligible {
+                            find_reaction_target(&self.threads, ev)
+                        } else {
+                            None
+                        };
+                        // Unresolved targets stay pending; intentional skips are complete.
+                        if let Some(seq) = crate::reactions::banner_seq(ev) {
+                            next_state.record(seq, !eligible || target.is_some());
+                        }
+                        let Some((t, m)) = target else { continue };
+                        if !m.is_outgoing
+                            || crate::unread::is_thread_muted(
+                                &self.settings.muted_threads,
+                                t,
+                                now_ts_react,
+                            )
+                        {
+                            continue;
+                        }
+                        if !focused
+                            || !active_thread.is_some_and(|a| a.id == t.id && a.is_group == t.is_group)
+                        {
+                            *self.reaction_unread_counts.entry(t.id.clone()).or_insert(0) += 1;
+                        }
+                        if !reactions_notify_on {
+                            continue;
+                        }
+                        // Decide while the matched thread still carries its PIN visibility.
+                        let (title, body, avatar) = if self.should_mask_notifications()
+                            || self.is_thread_hidden_locked(&t.id, t.presentation.hidden)
+                        {
+                            mask_chat_notification_payload(true, "", "", None, 1)
+                        } else {
+                            let reactor = resolve_reactor_name(t, &ev.sender_id);
+                            let body = crate::os_notify::reaction_banner_body(
+                                &reactor,
+                                &ev.emoji,
+                                &m.text,
+                            );
+                            (
+                                t.name.clone(),
+                                body,
+                                t.avatar.clone().filter(|u| !u.trim().is_empty()),
+                            )
+                        };
+                        masked_reactions.push((t.id.clone(), title, avatar, t.is_group, body));
                     }
                     if next_state != banner_state {
                         self.reaction_banner_mark.1 = next_state.clone();
