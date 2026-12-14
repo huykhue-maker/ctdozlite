@@ -869,6 +869,8 @@ pub enum GuiEvent {
     #[cfg(windows)]
     SettingsFlushed,
     MessageSent {
+        epoch: u64,
+        from_composer: bool,
         client_message_id: String,
         thread_id: String,
         text: String,
@@ -884,11 +886,12 @@ pub enum GuiEvent {
         sticker_type: u32,
     },
     AttachmentSent {
+        epoch: u64,
         thread_id: String,
         msg: ChatMessage,
     },
     /// Files resolved by a picker, paste or drop, ready to join the composer queue.
-    AttachmentsPrepared(attachments::PreparedBatch),
+    AttachmentsPrepared(attachments::Owner, attachments::PreparedBatch),
     CallFrameReady {
         key: String,
         pending: std::sync::Arc<std::sync::Mutex<Option<egui::ColorImage>>>,
@@ -958,6 +961,7 @@ pub enum GuiEvent {
         is_oa: bool,
     },
     QuoteSent {
+        epoch: u64,
         client_message_id: String,
         thread_id: String,
         text: String,
@@ -1007,6 +1011,7 @@ pub enum GuiEvent {
         error: Option<String>,
     },
     ScreenshotCaptured {
+        owner: attachments::Owner,
         path: std::path::PathBuf,
         width: u32,
         height: u32,
@@ -2370,6 +2375,7 @@ pub struct ZaloGuiApp {
     composer_focus_pending: bool,
     /// Composer attachment queue (paste, drop, pickers, screenshots), capped at
     /// [`attachments::MAX_PENDING_ATTACHMENTS`].
+    attachment_drafts: attachments::Drafts,
     pending_attachments: Vec<attachments::PendingAttachment>,
     unread_counts: HashMap<String, usize>,
     reaction_unread_counts: HashMap<String, usize>,
@@ -2898,6 +2904,7 @@ impl ZaloGuiApp {
             composer_mention_selected: 0,
             dismissed_mention_suggest_for: String::new(),
             composer_focus_pending: false,
+            attachment_drafts: Default::default(),
             pending_attachments: Vec::new(),
             unread_counts: HashMap::new(),
             reaction_unread_counts: HashMap::new(),
@@ -4006,6 +4013,7 @@ impl ZaloGuiApp {
         self.save_current_draft();
         self.selected_thread_index = new_index;
         self.load_draft_for(&new_tid);
+        self.select_attachment_draft();
         self.filter_starred_only = false;
         self.force_scroll_to_bottom = true;
         self.chat_render_window = (new_tid, CHAT_RENDER_STEP);
@@ -4288,6 +4296,8 @@ impl ZaloGuiApp {
                                     .map(|t| t.is_group)
                                     .unwrap_or(false);
                                 let _ = wtx.send(WorkerCmd::SendMessage {
+                                    epoch: crate::account_manager::account_epoch(),
+                                    from_composer: false,
                                     to_id: o.thread_id.clone(),
                                     text: o.text.clone(),
                                     is_group,
@@ -4662,6 +4672,8 @@ impl ZaloGuiApp {
         self.background_unread.clear();
         self.member_requests = Default::default();
         self.group_members_map.clear();
+        self.pending_attachments.clear();
+        self.attachment_drafts = Default::default();
         self.group_member_search.clear();
         self.threads.clear();
         self.unread_counts.clear();
@@ -5010,6 +5022,8 @@ impl ZaloGuiApp {
                     if !is_refresh {
                         self.member_requests = Default::default();
                         self.group_members_map.clear();
+                        self.pending_attachments.clear();
+                        self.attachment_drafts = Default::default();
                         self.group_member_search.clear();
                         self.threads.clear();
                         self.unread_counts.clear();
@@ -5599,6 +5613,8 @@ impl ZaloGuiApp {
                     self.image_viewer = None;
                     self.member_requests = Default::default();
                     self.group_members_map.clear();
+                    self.pending_attachments.clear();
+                    self.attachment_drafts = Default::default();
                     self.group_member_search.clear();
                     self.threads.clear();
                     self.unread_counts.clear();
@@ -5680,6 +5696,8 @@ impl ZaloGuiApp {
                     self.user_avatar = avatar;
                     self.member_requests = Default::default();
                     self.group_members_map.clear();
+                    self.pending_attachments.clear();
+                    self.attachment_drafts = Default::default();
                     self.group_member_search.clear();
                     self.threads = threads;
                     // Acc mới mang vanish policy riêng — rebuild watch để sweep
@@ -5746,11 +5764,16 @@ impl ZaloGuiApp {
                     }
                 }
                 GuiEvent::MessageSent {
+                    epoch,
+                    from_composer,
                     client_message_id,
                     thread_id,
                     text,
                     msg_id,
                 } => {
+                    if !send_result::current(self.is_logged_in, epoch, crate::account_manager::account_epoch()) {
+                        continue;
+                    }
                     if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
                         t.preview = text.clone();
                         let now = crate::clock::now_clock();
@@ -5775,16 +5798,7 @@ impl ZaloGuiApp {
                         );
                         self.persist_threads_async();
                     }
-                    // Gửi xong → xoá nháp thread này (RAM + SQLite).
-                    self.draft_map.remove(&thread_id);
-                    self.draft_reply_map.remove(&thread_id);
-                    self.draft_threads.remove(&thread_id);
-                    {
-                        let db = crate::store::db_path_for_account(&self.user_uin);
-                        if let Ok(mut st) = crate::store::MessageStore::open(&db) {
-                            let _ = st.delete_draft(&thread_id);
-                        }
-                    }
+                    self.clear_idle_submitted_draft(&thread_id, from_composer);
                     self.status_msg = format!("Đã gửi tin nhắn lúc {}", crate::clock::now_clock());
                 }
                 GuiEvent::StickerSent {
@@ -5828,7 +5842,10 @@ impl ZaloGuiApp {
                     }
                     self.status_msg = format!("Đã gửi nhãn dán lúc {}", crate::clock::now_clock());
                 }
-                GuiEvent::AttachmentSent { thread_id, msg } => {
+                GuiEvent::AttachmentSent { epoch, thread_id, msg } => {
+                    if !send_result::current(self.is_logged_in, epoch, crate::account_manager::account_epoch()) {
+                        continue;
+                    }
                     if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
                         t.preview = msg.text.clone();
                         t.time = msg.time.clone();
@@ -5838,12 +5855,16 @@ impl ZaloGuiApp {
                     self.status_msg = format!("Đã gửi đính kèm lúc {}", crate::clock::now_clock());
                 }
                 GuiEvent::QuoteSent {
+                    epoch,
                     client_message_id,
                     thread_id,
                     text,
                     msg_id,
                     quoted,
                 } => {
+                    if !send_result::current(self.is_logged_in, epoch, crate::account_manager::account_epoch()) {
+                        continue;
+                    }
                     if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
                         t.preview = text.clone();
                         let now = crate::clock::now_clock();
@@ -5890,15 +5911,7 @@ impl ZaloGuiApp {
                         );
                         self.persist_threads_async();
                     }
-                    self.draft_map.remove(&thread_id);
-                    self.draft_reply_map.remove(&thread_id);
-                    self.draft_threads.remove(&thread_id);
-                    {
-                        let db = crate::store::db_path_for_account(&self.user_uin);
-                        if let Ok(mut st) = crate::store::MessageStore::open(&db) {
-                            let _ = st.delete_draft(&thread_id);
-                        }
-                    }
+                    self.clear_idle_submitted_draft(&thread_id, true);
                     self.status_msg = format!("Đã gửi trả lời lúc {}", crate::clock::now_clock());
                 }
                 GuiEvent::Reacted {
@@ -6345,15 +6358,18 @@ impl ZaloGuiApp {
                     }
                 },
                 GuiEvent::ScreenshotCaptured {
+                    owner,
                     path,
                     width,
                     height,
                     image,
                 } => {
+                    if !self.accept_attachment_result(&owner) { continue; }
                     self.queue_decoded_image(ctx, path, width, height, image);
                     self.status_msg = format!("Đã chụp ảnh màn hình ({width}×{height} px)");
                 }
-                GuiEvent::AttachmentsPrepared(batch) => {
+                GuiEvent::AttachmentsPrepared(owner, batch) => {
+                    if !self.accept_attachment_result(&owner) { continue; }
                     self.queue_attachments(ctx, batch.items, batch.truncated);
                 }
                 GuiEvent::TypingEventsReceived(evs) => {
@@ -7694,6 +7710,8 @@ impl ZaloGuiApp {
                     for o in &outbox {
                         if let Some(wtx) = WORKER_TX.get() {
                             let _ = wtx.send(WorkerCmd::SendMessage {
+                                epoch: crate::account_manager::account_epoch(),
+                                from_composer: false,
                                 to_id: o.thread_id.clone(),
                                 text: o.text.clone(),
                                 is_group,
@@ -8001,7 +8019,11 @@ pub mod testkit_fixture {
                 let mut duplicate = app.threads[1].messages[0].clone();
                 duplicate.id = "preview-duplicate".into();
                 app.threads[1].messages.insert(0, duplicate);
+                let origin = super::attachments::Owner::new(&first_thread, false);
                 app.input_message = "Nháp riêng của A".into();
+                app.queue_attachments(&cc.egui_ctx, vec![super::attachments::PreparedAttachment {
+                    path: "fixture-A.pdf".into(), preview: None,
+                }], 0);
                 app.draft_map.insert(second.clone(), "Nháp riêng của B".into());
                 app.open_message_hit(&second, "preview-1-0".into());
                 anyhow::ensure!(
@@ -8014,6 +8036,12 @@ pub mod testkit_fixture {
                         }) == Some(1),
                     "search hit crossed conversation drafts"
                 );
+                anyhow::ensure!(app.pending_attachments.is_empty(), "attachment from A reached B");
+                anyhow::ensure!(!app.accept_attachment_result(&origin), "late attachment accepted by B");
+                app.open_popup_thread(&first_thread, false);
+                anyhow::ensure!(app.pending_attachments.len() == 1 && app.input_message == "Nháp riêng của A", "popup lost draft A");
+                app.open_popup_thread(&second, true);
+                anyhow::ensure!(app.pending_attachments.is_empty() && app.input_message == "Nháp riêng của B", "popup mixed drafts");
                 app.open_member_conversation(crate::chat::SidebarMember {
                     id: app.threads[2].id.clone(),
                     name: app.threads[2].name.clone(),
@@ -8055,6 +8083,7 @@ pub mod testkit_fixture {
             "toast" => app.show_toast("Đã lưu cài đặt."),
             "attachment" => {
                 app.input_message = "Mình gửi bản ghi chú cho buổi trao đổi.".into();
+                app.select_attachment_draft();
                 app.pending_attachments.push(super::attachments::PendingAttachment {
                     path: "Ghi chú dự án.pdf".into(),
                     dims: None,
@@ -9660,6 +9689,8 @@ impl ZaloGuiApp {
         self.reset_archived_chat_state(None);
         self.member_requests = Default::default();
         self.group_members_map.clear();
+        self.pending_attachments.clear();
+        self.attachment_drafts = Default::default();
         self.group_member_search.clear();
         self.threads.clear();
         self.selected_thread_index = 0;
@@ -9724,6 +9755,42 @@ impl ZaloGuiApp {
         self.toast_reveal_path = reveal;
     }
 
+    fn clear_idle_submitted_draft(&mut self, thread: &str, from_composer: bool) {
+        let selected = self.threads.get(self.selected_thread_index).map(|t| t.id.as_str());
+        let busy = !self.input_message.is_empty() || self.replying_to.is_some()
+            || self.editing_message.is_some() || !self.pending_attachments.is_empty();
+        if !send_result::may_clear_draft(from_composer, selected, thread, busy) {
+            return;
+        }
+        self.draft_map.remove(thread);
+        self.draft_reply_map.remove(thread);
+        self.draft_threads.remove(thread);
+        let db = crate::store::db_path_for_account(&self.user_uin);
+        if let Ok(mut st) = crate::store::MessageStore::open(&db) {
+            let _ = st.delete_draft(thread);
+        }
+    }
+
+    fn select_attachment_draft(&mut self) {
+        if let Some(t) = self.threads.get(self.selected_thread_index) {
+            self.attachment_drafts.select(&t.id, t.is_group, crate::account_manager::account_epoch(), &mut self.pending_attachments);
+        }
+    }
+
+    fn accept_attachment_result(&mut self, owner: &attachments::Owner) -> bool {
+        if !self.is_logged_in || self.app_locked { return false; }
+        let Some(t) = self.threads.get(self.selected_thread_index) else { return false };
+        if self.is_thread_hidden_locked(&t.id, t.presentation.hidden) { return false; }
+        let epoch = crate::account_manager::account_epoch();
+        if owner.matches(&t.id, t.is_group, epoch) {
+            return true;
+        }
+        if owner.is_current_epoch() {
+            self.show_toast("Đã chuyển hội thoại. Hãy chọn lại tệp ở hội thoại gốc.");
+        }
+        false
+    }
+
     /// Append files to the composer queue, skipping duplicates and anything past the cap,
     /// then toast a summary. `truncated` counts files already dropped upstream.
     fn queue_attachments(
@@ -9732,6 +9799,8 @@ impl ZaloGuiApp {
         items: Vec<attachments::PreparedAttachment>,
         truncated: usize,
     ) {
+        self.select_attachment_draft();
+        let capacity = self.attachment_drafts.strip_capacity();
         let mut queued_paths: Vec<std::path::PathBuf> =
             self.pending_attachments.iter().map(|a| a.path.clone()).collect();
         let mut rejected = truncated;
@@ -9740,7 +9809,7 @@ impl ZaloGuiApp {
             let (n_added, n_rejected) = attachments::merge_into_queue(
                 &mut queued_paths,
                 vec![item.path.clone()],
-                attachments::MAX_PENDING_ATTACHMENTS,
+                capacity,
             );
             rejected += n_rejected;
             if n_added == 0 {
@@ -9772,7 +9841,7 @@ impl ZaloGuiApp {
             (0, 0) => "Không có tập tin mới để đính kèm".to_string(),
             (a, 0) => format!("Đã thêm {a} tệp ({total} đang chờ) — nhấn Enter để gửi"),
             (a, r) => format!(
-                "Đã thêm {a} tệp, bỏ qua {r} tệp vì vượt giới hạn {} tệp",
+                "Đã thêm {a} tệp, bỏ qua {r} tệp vì giới hạn chung {} tệp chờ",
                 attachments::MAX_PENDING_ATTACHMENTS
             ),
         };
@@ -9785,7 +9854,10 @@ impl ZaloGuiApp {
         let files = attachments::read_clipboard_file_list();
         if !files.is_empty() {
             if let Some(tx) = WORKER_TX.get() {
-                let _ = tx.send(WorkerCmd::PrepareAttachments { paths: files });
+                if let Some(t) = self.threads.get(self.selected_thread_index) {
+                    let owner = attachments::Owner::new(&t.id, t.is_group);
+                    let _ = tx.send(WorkerCmd::PrepareAttachments { owner, paths: files });
+                }
             }
             return true;
         }

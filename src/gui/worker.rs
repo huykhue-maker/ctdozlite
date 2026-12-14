@@ -263,11 +263,14 @@ pub enum WorkerCmd {
         threads: Vec<(String, String, bool)>,
     },
     SendMessage {
+        epoch: u64,
+        from_composer: bool,
         to_id: String,
         text: String,
         is_group: bool,
     },
     SendQuote {
+        epoch: u64,
         to_id: String,
         text: String,
         quoted: ChatMessage,
@@ -312,10 +315,12 @@ pub enum WorkerCmd {
     },
     /// Open a native picker and queue the chosen files in the composer.
     PickAttachments {
+        owner: super::attachments::Owner,
         mode: super::attachments::PickMode,
     },
     /// Decode previews for already-known paths (clipboard file list, drag-and-drop).
     PrepareAttachments {
+        owner: super::attachments::Owner,
         paths: Vec<std::path::PathBuf>,
     },
     /// Upload and send queued files one after another. Still photos are moved together to
@@ -323,13 +328,14 @@ pub enum WorkerCmd {
     /// album; everything else keeps its order. `caption` goes on the first photo, or, when
     /// the queue has no photo, is sent as a text message after the files.
     SendAttachments {
+        epoch: u64,
         to_id: String,
         is_group: bool,
         paths: Vec<std::path::PathBuf>,
         caption: String,
         original_hd: bool,
     },
-    TriggerScreenshot,
+    TriggerScreenshot(super::attachments::Owner),
     SendVoice {
         to_id: String,
         is_group: bool,
@@ -1986,6 +1992,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         let mut recovered_dbs = std::collections::HashSet::<String>::new();
                         loop {
                             tick.tick().await;
+                            let scheduled_epoch = crate::account_manager::account_epoch();
                             let cur_uin = crate::account_manager::active_uin();
                             if cur_uin.is_empty() {
                                 continue;
@@ -2044,6 +2051,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 item.id,
                                             );
                                             let _ = gui_tx_sched.send(GuiEvent::MessageSent {
+                                                epoch: scheduled_epoch,
+                                                from_composer: false,
                                                 client_message_id: client_id.to_string(),
                                                 thread_id: item.thread_id.clone(),
                                                 text: item.text.clone(),
@@ -2300,6 +2309,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                         .unwrap_or(false);
                                                     // Drain outbox qua SendMessage có sẵn.
                                                     let _ = wtx.send(WorkerCmd::SendMessage {
+                                                        epoch: crate::account_manager::account_epoch(),
+                                                        from_composer: false,
                                                         to_id: o.thread_id.clone(),
                                                         text: o.text.clone(),
                                                         is_group,
@@ -4250,6 +4261,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                                         if resp_error_code(&resp).is_none() {
                                                                             let msg_id = extract_msg_id(&resp);
                                                                             let _ = gui_tx_clone.send(GuiEvent::MessageSent {
+                                                                                epoch: poll_epoch,
+                                                                                from_composer: false,
                                                                                 client_message_id: client_id.to_string(),
                                                                                 thread_id: t.id.clone(),
                                                                                 text: reply_text,
@@ -5269,16 +5282,19 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::SendMessage {
+                            epoch: send_epoch,
+                            from_composer,
                             to_id,
                             text,
                             is_group,
                         } => {
-                            let send_epoch = crate::account_manager::account_epoch();
+                            if send_epoch != crate::account_manager::account_epoch() { continue; }
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if send_epoch != crate::account_manager::account_epoch() || !session_matches_active(&s) { return; }
                                 let client_id = crate::chat::next_client_message_id();
                                 if let Some(found_url) = crate::chat::extract_first_url(&text) {
                                     let meta = crate::chat::parse_link_metadata(&s, &found_url)
@@ -5337,6 +5353,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 ..Default::default()
                                             };
                                             let _ = gui_tx_clone.send(GuiEvent::AttachmentSent {
+                                                epoch: send_epoch,
                                                 thread_id: to_id,
                                                 msg,
                                             });
@@ -5367,6 +5384,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     Ok(resp) => {
                                         let msg_id = extract_msg_id(&resp);
                                         let _ = gui_tx_clone.send(GuiEvent::MessageSent {
+                                            epoch: send_epoch,
+                                            from_composer,
                                             client_message_id: client_id.to_string(),
                                             thread_id: to_id,
                                             text,
@@ -5418,17 +5437,19 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::SendQuote {
+                            epoch: send_epoch,
                             to_id,
                             text,
                             quoted,
                             is_group,
                         } => {
-                            let send_epoch = crate::account_manager::account_epoch();
+                            if send_epoch != crate::account_manager::account_epoch() { continue; }
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                if send_epoch != crate::account_manager::account_epoch() || !session_matches_active(&s) { return; }
                                 let client_id = crate::chat::next_client_message_id();
                                 match crate::chat::send_quote_message_with_client_id(
                                     &s, &to_id, &text, &quoted, is_group, client_id)
@@ -5436,6 +5457,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 {
                                     Ok(resp) => {
                                         let _ = gui_tx_clone.send(GuiEvent::QuoteSent {
+                                            epoch: send_epoch,
                                             client_message_id: client_id.to_string(),
                                             thread_id: to_id,
                                             text,
@@ -5510,6 +5532,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 ..Default::default()
                                             };
                                             let _ = gui_tx_clone.send(GuiEvent::AttachmentSent {
+                                                epoch: send_epoch,
                                                 thread_id: target_id.clone(),
                                                 msg: out_msg,
                                             });
@@ -5520,6 +5543,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 &msg.text
                                             };
                                             let _ = gui_tx_clone.send(GuiEvent::MessageSent {
+                                                epoch: send_epoch,
+                                                from_composer: false,
                                                 client_message_id: client_id.to_string(),
                                                 thread_id: target_id.clone(),
                                                 text: clean_text.to_string(),
@@ -6536,7 +6561,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 ctx_clone.request_repaint();
                             });
                         }
-                        WorkerCmd::PickAttachments { mode } => {
+                        WorkerCmd::PickAttachments { owner, mode } => {
+                            if !owner.is_current_epoch() { continue; }
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::task::spawn_blocking(move || {
@@ -6544,27 +6570,29 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     return;
                                 };
                                 let batch = super::attachments::prepare_batch(paths);
-                                let _ = gui_tx_clone.send(GuiEvent::AttachmentsPrepared(batch));
+                                let _ = gui_tx_clone.send(GuiEvent::AttachmentsPrepared(owner, batch));
                                 ctx_clone.request_repaint();
                             });
                         }
-                        WorkerCmd::PrepareAttachments { paths } => {
+                        WorkerCmd::PrepareAttachments { owner, paths } => {
+                            if !owner.is_current_epoch() { continue; }
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::task::spawn_blocking(move || {
                                 let batch = super::attachments::prepare_batch(paths);
-                                let _ = gui_tx_clone.send(GuiEvent::AttachmentsPrepared(batch));
+                                let _ = gui_tx_clone.send(GuiEvent::AttachmentsPrepared(owner, batch));
                                 ctx_clone.request_repaint();
                             });
                         }
                         WorkerCmd::SendAttachments {
+                            epoch: send_epoch,
                             to_id,
                             is_group,
                             paths,
                             caption,
                             original_hd,
                         } => {
-                            let send_epoch = crate::account_manager::account_epoch();
+                            if send_epoch != crate::account_manager::account_epoch() { continue; }
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
@@ -6588,6 +6616,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 // Sequential on purpose: concurrent uploads reorder the
                                 // resulting messages in the conversation.
                                 for (idx, path) in paths.into_iter().enumerate() {
+                                    if send_epoch != crate::account_manager::account_epoch() { return; }
                                     let fname = path
                                         .file_name()
                                         .and_then(|n| n.to_str())
@@ -6606,6 +6635,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     let item_caption =
                                         if Some(idx) == caption_idx { caption.as_str() } else { "" };
                                     let s = session_clone.lock().await.clone();
+                                    if send_epoch != crate::account_manager::account_epoch() || !session_matches_active(&s) { return; }
                                     let layout = album_slots[idx].map(|(slot, of)| {
                                         crate::chat::MediaGroupLayout::new(album_id.clone(), slot, of)
                                     });
@@ -6622,6 +6652,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     {
                                         Ok((_resp, cm)) => {
                                             let _ = gui_tx_clone.send(GuiEvent::AttachmentSent {
+                                                epoch: send_epoch,
                                                 thread_id: to_id.clone(),
                                                 msg: cm,
                                             });
@@ -6641,6 +6672,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                                 if caption_idx.is_none() && !caption.trim().is_empty() {
                                     let s = session_clone.lock().await.clone();
+                                    if send_epoch != crate::account_manager::account_epoch() || !session_matches_active(&s) { return; }
                                     let client_id = crate::chat::next_client_message_id();
                                     let res = if is_group {
                                         crate::chat::send_group_message_with_client_id(
@@ -6656,6 +6688,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     match res {
                                         Ok(resp) => {
                                             let _ = gui_tx_clone.send(GuiEvent::MessageSent {
+                                                epoch: send_epoch,
+                                                from_composer: false,
                                                 client_message_id: client_id.to_string(),
                                                 thread_id: to_id,
                                                 text: caption,
@@ -6677,11 +6711,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
                             });
                         }
-                        WorkerCmd::TriggerScreenshot => {
+                        WorkerCmd::TriggerScreenshot(owner) => {
+                            if !owner.is_current_epoch() { continue; }
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::task::spawn_blocking(move || {
-                                capture_screen_interactive(gui_tx_clone, ctx_clone);
+                                capture_screen_interactive(gui_tx_clone, ctx_clone, owner);
                             });
                         }
                         WorkerCmd::SendVoice {
@@ -6724,6 +6759,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 {
                                     Ok((_resp, cm)) => {
                                         let _ = gui_tx_clone.send(GuiEvent::AttachmentSent {
+                                            epoch: send_epoch,
                                             thread_id: to_id,
                                             msg: cm,
                                         });
@@ -8411,7 +8447,8 @@ fn extract_first_video_frame_from_file(path: &std::path::Path) -> Option<Vec<u8>
 }
 
 
-pub(crate) fn capture_screen_interactive(gui_tx: crate::gui::GuiTx, ctx: egui::Context) {
+pub(crate) fn capture_screen_interactive(gui_tx: crate::gui::GuiTx, ctx: egui::Context, owner: super::attachments::Owner) {
+    if !owner.is_current_epoch() { return; }
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -8471,6 +8508,7 @@ pub(crate) fn capture_screen_interactive(gui_tx: crate::gui::GuiTx, ctx: egui::C
                                 {
                                     let _ = std::fs::remove_file(&temp_path);
                                     let _ = gui_tx.send(crate::gui::GuiEvent::ScreenshotCaptured {
+                                        owner,
                                         path: final_path,
                                         width: w,
                                         height: h,

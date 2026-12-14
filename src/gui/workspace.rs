@@ -5835,6 +5835,12 @@ impl ZaloGuiApp {
                 if let Some((thread_id, thread_name, thread_avatar, is_group, _msg_count, thread_vanish)) =
                     thread_meta
                 {
+                    // Drawer actions can change selection after the header was captured.
+                    if !self.threads.get(self.selected_thread_index).is_some_and(|t| t.id == thread_id && t.is_group == is_group) {
+                        ctx.request_repaint();
+                        return;
+                    }
+                    self.select_attachment_draft();
                     if selected_is_hidden_locked {
                         ui.vertical_centered(|ui| {
                             ui.add_space(110.0);
@@ -8942,6 +8948,7 @@ impl ZaloGuiApp {
                                         (active_tid, WORKER_TX.get())
                                     {
                                         let _ = tx.send(WorkerCmd::SendAttachments {
+                                            epoch: crate::account_manager::account_epoch(),
                                             to_id: tid,
                                             is_group: is_grp,
                                             paths: dropped,
@@ -8951,7 +8958,7 @@ impl ZaloGuiApp {
                                         self.show_toast("Đang tải lên và gửi nhanh…");
                                     }
                                 } else if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::PrepareAttachments { paths: dropped });
+                                    let _ = tx.send(WorkerCmd::PrepareAttachments { owner: super::attachments::Owner::new(&thread_id, is_group), paths: dropped });
                                 }
                             }
 
@@ -8963,7 +8970,7 @@ impl ZaloGuiApp {
                             });
                             if trigger_screenshot_hotkey {
                                 if let Some(tx) = WORKER_TX.get() {
-                                    let _ = tx.send(WorkerCmd::TriggerScreenshot);
+                                    let _ = tx.send(WorkerCmd::TriggerScreenshot(super::attachments::Owner::new(&thread_id, is_group)));
                                     self.show_toast("Đang bật chế độ chụp màn hình… Kéo chuột để chọn vùng cần chụp");
                                 }
                             }
@@ -9061,6 +9068,7 @@ impl ZaloGuiApp {
                                 {
                                     if let Some(tx) = WORKER_TX.get() {
                                         let _ = tx.send(WorkerCmd::PickAttachments {
+                                            owner: super::attachments::Owner::new(&thread_id, is_group),
                                             mode: super::attachments::PickMode::Images,
                                         });
                                     }
@@ -9181,7 +9189,7 @@ impl ZaloGuiApp {
                                 );
                                 if let Some(mode) = pick_mode {
                                     if let Some(tx) = WORKER_TX.get() {
-                                        let _ = tx.send(WorkerCmd::PickAttachments { mode });
+                                        let _ = tx.send(WorkerCmd::PickAttachments { owner: super::attachments::Owner::new(&thread_id, is_group), mode });
                                     }
                                 }
 
@@ -9212,7 +9220,7 @@ impl ZaloGuiApp {
                                     .clicked()
                                 {
                                     if let Some(tx) = WORKER_TX.get() {
-                                        let _ = tx.send(WorkerCmd::TriggerScreenshot);
+                                        let _ = tx.send(WorkerCmd::TriggerScreenshot(super::attachments::Owner::new(&thread_id, is_group)));
                                         self.show_toast("Đang bật chế độ chụp màn hình… Kéo chuột để chọn vùng cần chụp");
                                     }
                                 }
@@ -9706,6 +9714,7 @@ impl ZaloGuiApp {
                                         response.request_focus();
                                         if let Some(tx) = WORKER_TX.get() {
                                             let _ = tx.send(WorkerCmd::SendAttachments {
+                                                epoch: crate::account_manager::account_epoch(),
                                                 to_id: thread_id.clone(),
                                                 is_group,
                                                 paths,
@@ -9752,6 +9761,8 @@ impl ZaloGuiApp {
                                                     self.show_toast("⏳ Đang lưu sửa đổi… (bên kia thấy thu hồi + tin mới)");
                                                 } else if !text.is_empty() {
                                                     let _ = tx.send(WorkerCmd::SendMessage {
+                                                        epoch: crate::account_manager::account_epoch(),
+                                                        from_composer: true,
                                                         to_id: thread_id.clone(),
                                                         text,
                                                         is_group,
@@ -9759,6 +9770,7 @@ impl ZaloGuiApp {
                                                 }
                                             } else if let Some(quoted) = quoted {
                                                 let _ = tx.send(WorkerCmd::SendQuote {
+                                                    epoch: crate::account_manager::account_epoch(),
                                                     to_id: thread_id.clone(),
                                                     text,
                                                     quoted,
@@ -9766,6 +9778,8 @@ impl ZaloGuiApp {
                                                 });
                                             } else {
                                                 let _ = tx.send(WorkerCmd::SendMessage {
+                                                    epoch: crate::account_manager::account_epoch(),
+                                                    from_composer: true,
                                                     to_id: thread_id.clone(),
                                                     text,
                                                     is_group,

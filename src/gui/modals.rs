@@ -369,6 +369,24 @@ fn render_labeled_progress_bar(ui: &mut egui::Ui, frac: f32, label: &str, pal: &
 }
 
 impl ZaloGuiApp {
+    pub(super) fn open_popup_thread(&mut self, tid: &str, group: bool) {
+        use crate::lifecycle_diagnostics::{Check, Finding};
+        if !self.is_logged_in || self.app_locked { return; }
+        let Some(idx) = self.threads.iter().position(|t| t.id == tid && t.is_group == group) else {
+            Check::PopupTarget.emit(Finding::Stale, None);
+            return;
+        };
+        if self.is_thread_hidden_locked(tid, self.threads[idx].presentation.hidden) {
+            self.open_hidden_pin_modal(HiddenPinAction::UnlockThread {
+                idx, thread_id: tid.to_owned(), is_group: group,
+            });
+            return;
+        }
+        self.switch_thread_with_draft(idx);
+        self.unread_counts.remove(tid);
+    }
+
+
     pub(super) fn render_profile_popover(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         if !self.profile_menu_open {
             return;
@@ -845,7 +863,7 @@ impl ZaloGuiApp {
         let screen = ctx.screen_rect();
 
         // 1. Native desktop corner mini popup (`show_viewport_immediate`, zero PowerShell latency)
-        let mut jump_to_tid: Option<String> = None;
+        let mut jump_to_tid: Option<(String, bool)> = None;
         let mut quick_reply_send: Option<(String, bool, String)> = None;
         let mut close_popup = false;
 
@@ -887,6 +905,7 @@ impl ZaloGuiApp {
                     .with_inner_size([popup_w, popup_h]);
 
                 let tid_cl = popup.thread_id.clone();
+                let is_grp = popup.is_group;
                 let simple_text = super::format_simple_tray_notification(
                     self.unread_counts.values().sum::<usize>().max(popup.unread_total),
                 );
@@ -944,7 +963,7 @@ impl ZaloGuiApp {
                                     text_resp = text_resp.on_hover_cursor(CursorIcon::PointingHand);
                                 }
                                 if allow_interact && text_resp.clicked() {
-                                    jump_to_tid = Some(tid_cl.clone());
+                                    jump_to_tid = Some((tid_cl.clone(), is_grp));
                                     close_popup = true;
                                 }
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -971,7 +990,7 @@ impl ZaloGuiApp {
                                     .map(|p| full_rect.contains(p))
                                     .unwrap_or(false)
                             {
-                                jump_to_tid = Some(tid_cl.clone());
+                                jump_to_tid = Some((tid_cl.clone(), is_grp));
                                 close_popup = true;
                             }
                         });
@@ -1117,7 +1136,7 @@ impl ZaloGuiApp {
                                                 .on_hover_cursor(CursorIcon::PointingHand)
                                                 .clicked()
                                             {
-                                                jump_to_tid = Some(tid_cl.clone());
+                                                jump_to_tid = Some((tid_cl.clone(), is_grp));
                                                 close_popup = true;
                                             }
                                         }
@@ -1239,7 +1258,7 @@ impl ZaloGuiApp {
                                     vp_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                                 }
                                 if body_click.clicked() {
-                                    jump_to_tid = Some(tid_cl.clone());
+                                    jump_to_tid = Some((tid_cl.clone(), is_grp));
                                     close_popup = true;
                                 }
 
@@ -1320,10 +1339,13 @@ impl ZaloGuiApp {
         }
         if allow_interact {
             if let Some((tid, is_group, text)) = quick_reply_send {
-                if !self.threads.iter().any(|t| t.id == tid && t.is_group == is_group) {
+                if !self.is_logged_in || !self.threads.iter().any(|t| t.id == tid && t.is_group == is_group
+                    && !self.is_thread_hidden_locked(&t.id, t.presentation.hidden)) {
                     Check::PopupTarget.emit(Finding::Stale, None);
                     self.show_toast("Hội thoại không còn khả dụng".to_owned());
                 } else if WORKER_TX.get().is_some_and(|tx| tx.send(WorkerCmd::SendMessage {
+                    epoch: crate::account_manager::account_epoch(),
+                    from_composer: false,
                     to_id: tid.clone(), text, is_group,
                 }).is_ok()) {
                     self.unread_counts.remove(&tid);
@@ -1333,13 +1355,8 @@ impl ZaloGuiApp {
                     self.show_toast("Không thể gửi trả lời nhanh".to_owned());
                 }
             }
-            if let Some(tid) = jump_to_tid {
-                if let Some(idx) = self.threads.iter().position(|t| t.id == tid) {
-                    self.selected_thread_index = idx;
-                    self.unread_counts.remove(&tid);
-                } else {
-                    Check::PopupTarget.emit(Finding::Stale, None);
-                }
+            if let Some((tid, group)) = jump_to_tid {
+                self.open_popup_thread(&tid, group);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
@@ -6822,6 +6839,8 @@ impl ZaloGuiApp {
             self.refresh_scheduled_items();
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::SendMessage {
+                    epoch: crate::account_manager::account_epoch(),
+                    from_composer: false,
                     to_id: item.thread_id,
                     text: item.text,
                     is_group: item.is_group,
@@ -7871,6 +7890,8 @@ impl ZaloGuiApp {
                                             cam_start_off: false,
                                         });
                                         let _ = tx.send(WorkerCmd::SendMessage {
+                                            epoch: crate::account_manager::account_epoch(),
+                                            from_composer: false,
                                             to_id: call.partner_id.clone(),
                                             text: tpl,
                                             is_group: false,
@@ -10600,6 +10621,8 @@ impl ZaloGuiApp {
                     });
                     if !note_text.is_empty() {
                         let _ = tx.send(WorkerCmd::SendMessage {
+                            epoch: crate::account_manager::account_epoch(),
+                            from_composer: false,
                             to_id: target_id,
                             text: note_text.clone(),
                             is_group: target_is_group,

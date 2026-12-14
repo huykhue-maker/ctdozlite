@@ -12,6 +12,16 @@ pub(super) fn current(logged_in: bool, epoch: u64, active: u64) -> bool {
     logged_in && epoch == active
 }
 
+/// Only the selected, now idle composer can retire its submitted draft.
+pub(super) fn may_clear_draft(
+    submitted_from_composer: bool,
+    selected: Option<&str>,
+    sent_to: &str,
+    busy: bool,
+) -> bool {
+    submitted_from_composer && !busy && !sent_to.is_empty() && selected == Some(sent_to)
+}
+
 pub(super) fn recovery(
     destination: &str,
     selected: Option<&str>,
@@ -67,6 +77,15 @@ pub(super) fn sticker_upload(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn late_ack_and_popup_reply_do_not_retire_another_draft() {
+        assert!(!may_clear_draft(true, Some("b"), "a", false));
+        assert!(!may_clear_draft(true, Some("a"), "a", true));
+        assert!(!may_clear_draft(false, Some("a"), "a", false));
+        assert!(!may_clear_draft(true, None, "a", false));
+        assert!(may_clear_draft(true, Some("a"), "a", false));
+    }
 
     #[test]
     fn failed_text_stays_with_its_owner_and_never_replaces_new_work() {

@@ -1225,6 +1225,7 @@ impl Drop for GroupMemberLeg {
 }
 
 struct PureRustCallState {
+    history_epoch: u64,
     call_id: i64,
     thread_id: String,
     partner_id: String,
@@ -2327,6 +2328,7 @@ impl CallBridge {
 
         tokio::spawn(async move {
             while let Some(cmd) = cmd_rx.recv().await {
+                let history_epoch = crate::account_manager::account_epoch();
                 match cmd {
                     CallEngineCmd::MakeCall {
                         partner_id,
@@ -2732,6 +2734,7 @@ impl CallBridge {
                                             )
                                             .ok();
                                         *active_clone.lock().await = Some(PureRustCallState {
+                                            history_epoch,
                                             call_id: real_call_id,
                                             thread_id: partner_id.clone(),
                                             partner_id,
@@ -2985,6 +2988,8 @@ impl CallBridge {
                                     reason: last_err_reason.clone(),
                                 });
                                 let _ = gui_tx_clone.send(GuiEvent::MessageSent {
+                                    epoch: history_epoch,
+                                    from_composer: false,
                                     client_message_id: String::new(),
                                     thread_id: partner_id,
                                     text: if is_video {
@@ -3006,6 +3011,7 @@ impl CallBridge {
                             let mut primary = dialed_legs.remove(0);
                             let primary_cid = primary.call_id;
                             *active_clone.lock().await = Some(PureRustCallState {
+                                history_epoch,
                                 call_id: primary.call_id,
                                 thread_id: partner_id.clone(),
                                 partner_id: primary.partner_id.clone(),
@@ -3329,10 +3335,13 @@ impl CallBridge {
                                 } else {
                                     let partner_id = st.thread_id.clone();
                                     let was_video = st.is_video;
+                                    let history_epoch = st.history_epoch;
                                     *guard = None;
                                     let _ = gui_tx_clone
                                         .send(GuiEvent::CallStateChanged("free".into()));
                                     let _ = gui_tx_clone.send(GuiEvent::MessageSent {
+                                        epoch: history_epoch,
+                                        from_composer: false,
                                         client_message_id: String::new(),
                                         thread_id: partner_id,
                                         text: if was_video {
@@ -3669,6 +3678,8 @@ impl CallBridge {
                                     (false, false) => format!("📞 Cuộc gọi đến ({duration_sec}s)"),
                                 };
                                 let _ = gui_tx.send(GuiEvent::MessageSent {
+                                    epoch: st.history_epoch,
+                                    from_composer: false,
                                     client_message_id: String::new(),
                                     thread_id: thread_id.clone(),
                                     text: label,
@@ -4320,6 +4331,8 @@ impl CallBridge {
                                     });
                                     if let Some(st) = taken {
                                         let _ = gui_tx.send(GuiEvent::MessageSent {
+                                            epoch: st.history_epoch,
+                                            from_composer: false,
                                             client_message_id: String::new(),
                                             thread_id: st.thread_id.clone(),
                                             text: if st.is_video {
@@ -4474,6 +4487,8 @@ impl CallBridge {
                                         (false, false, false) => "📞 Cuộc gọi nhỡ".to_string(),
                                     };
                                     let _ = gui_tx.send(GuiEvent::MessageSent {
+                                        epoch: st.history_epoch,
+                                        from_composer: false,
                                         client_message_id: String::new(),
                                         thread_id: st.thread_id.clone(),
                                         text: label,
@@ -4673,6 +4688,7 @@ impl CallBridge {
                                     let mut g = active_call.lock().await;
                                     if g.is_none() {
                                         *g = Some(PureRustCallState {
+                                            history_epoch,
                                             call_id,
                                             thread_id: effective_thread_id.clone(),
                                             partner_id: caller_id.clone(),

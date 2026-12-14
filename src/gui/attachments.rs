@@ -757,3 +757,111 @@ pub(super) mod win {
         }
     }
 }
+
+/// An asynchronous picker result belongs to the composer that requested it.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Owner {
+    epoch: u64,
+    thread: String,
+    group: bool,
+}
+
+impl Owner {
+    pub(super) fn new(thread: &str, group: bool) -> Self {
+        Self {
+            epoch: crate::account_manager::account_epoch(),
+            thread: thread.to_owned(),
+            group,
+        }
+    }
+
+    pub(super) fn is_current_epoch(&self) -> bool {
+        self.epoch == crate::account_manager::account_epoch()
+    }
+
+    pub(super) fn matches(&self, thread: &str, group: bool, epoch: u64) -> bool {
+        self.epoch == epoch && self.thread == thread && self.group == group
+    }
+}
+
+/// All parked queues share the original 50-file budget with the visible strip.
+#[derive(Default)]
+pub(super) struct Drafts {
+    active: Option<Owner>,
+    parked: std::collections::HashMap<Owner, Vec<PendingAttachment>>,
+}
+
+impl Drafts {
+    pub(super) fn select(
+        &mut self,
+        thread: &str,
+        group: bool,
+        epoch: u64,
+        strip: &mut Vec<PendingAttachment>,
+    ) {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|o| o.matches(thread, group, epoch))
+        {
+            return;
+        }
+        if let Some(old) = self.active.take() {
+            if old.epoch != epoch {
+                self.parked.clear();
+            } else if !strip.is_empty() {
+                self.parked.insert(old, std::mem::take(strip));
+            }
+        }
+        let next = Owner {
+            thread: thread.to_owned(),
+            group,
+            epoch,
+        };
+        *strip = self.parked.remove(&next).unwrap_or_default();
+        self.active = Some(next);
+    }
+
+    pub(super) fn strip_capacity(&self) -> usize {
+        MAX_PENDING_ATTACHMENTS.saturating_sub(self.parked.values().map(Vec::len).sum())
+    }
+}
+
+#[cfg(test)]
+mod owner_tests {
+    use super::*;
+
+    #[test]
+    fn queues_are_bounded_across_conversations_and_discarded_on_account_change() {
+        let mut drafts = Drafts::default();
+        let mut strip = vec![];
+        drafts.select("a", false, 7, &mut strip);
+        for i in 0..MAX_PENDING_ATTACHMENTS {
+            strip.push(PendingAttachment {
+                path: format!("sample-{i}").into(),
+                dims: None,
+                thumb: None,
+            });
+        }
+        drafts.select("b", false, 7, &mut strip);
+        assert!(strip.is_empty());
+        assert_eq!(drafts.strip_capacity(), 0);
+        drafts.select("a", true, 7, &mut strip);
+        assert!(strip.is_empty());
+        drafts.select("a", false, 7, &mut strip);
+        assert_eq!(strip.len(), MAX_PENDING_ATTACHMENTS);
+        drafts.select("b", false, 7, &mut strip);
+        drafts.select("a", false, 8, &mut strip);
+        assert!(strip.is_empty());
+        assert_eq!(drafts.strip_capacity(), MAX_PENDING_ATTACHMENTS);
+    }
+
+    #[test]
+    fn picker_completion_must_match_account_conversation_and_kind() {
+        let o = Owner::new("a", true);
+        assert!(o.matches("a", true, o.epoch));
+        assert!(!o.matches("a", false, o.epoch));
+        assert!(!o.matches("b", true, o.epoch));
+        assert!(!o.matches("a", true, o.epoch.wrapping_add(1)));
+    }
+}
