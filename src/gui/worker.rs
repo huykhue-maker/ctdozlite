@@ -5272,6 +5272,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             text,
                             is_group,
                         } => {
+                            let send_epoch = crate::account_manager::account_epoch();
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
@@ -5345,6 +5346,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             let err_s = e.to_string();
                                             crate::logger::log_error("gui::send_link", &err_s);
                                             let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                                epoch: send_epoch,
                                                 thread_id: to_id,
                                                 text,
                                                 error: err_s,
@@ -5375,6 +5377,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         let err_s = e.to_string();
                                         crate::logger::log_error("gui::send_message", &err_s);
                                         let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                            epoch: send_epoch,
                                             thread_id: to_id,
                                             text,
                                             error: err_s.clone(),
@@ -5419,6 +5422,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             quoted,
                             is_group,
                         } => {
+                            let send_epoch = crate::account_manager::account_epoch();
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
@@ -5442,6 +5446,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         let err_s = e.to_string();
                                         crate::logger::log_error("gui::send_quote", &err_s);
                                         let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                            epoch: send_epoch,
                                             thread_id: to_id,
                                             text,
                                             error: err_s,
@@ -5457,6 +5462,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             msg,
                             target_name,
                         } => {
+                            let send_epoch = crate::account_manager::account_epoch();
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
@@ -5474,6 +5480,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         let msg_id = extract_msg_id(&resp);
                                         if let Some(sid) = msg.sticker_id.filter(|v| *v > 0) {
                                             let _ = gui_tx_clone.send(GuiEvent::StickerSent {
+                                                epoch: send_epoch,
                                                 client_message_id: client_id.to_string(),
                                                 thread_id: target_id.clone(),
                                                 msg_id,
@@ -5815,6 +5822,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             sticker_type,
                             is_group,
                         } => {
+                            let send_epoch = crate::account_manager::account_epoch();
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
@@ -5848,39 +5856,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 });
                                         }
                                         let s = session_clone.lock().await.clone();
-                                        let client_id = crate::chat::next_client_message_id();
                                         let ami_tag = format!("#ami_fat_cat_{idx:02}");
-                                        match crate::chat::send_attachment(
+                                        let result = crate::chat::send_attachment(
                                             &s, &to_id, is_group, &gif_path, &ami_tag,
-                                        )
-                                        .await
-                                        {
-                                            Ok((_resp, cm)) => {
-                                                let _ = gui_tx_clone.send(GuiEvent::StickerSent {
-                                                    client_message_id: cm.client_message_id,
-                                                    thread_id: to_id,
-                                                    msg_id: cm.id,
-                                                    sticker_id,
-                                                    cate_id,
-                                                    sticker_type,
-                                                });
-                                            }
-                                            Err(e) => {
-                                                let err_s = e.to_string();
-                                                crate::logger::log_error(
-                                                    "gui::send_ami_sticker",
-                                                    &err_s,
-                                                );
-                                                let _ = gui_tx_clone.send(GuiEvent::StickerSent {
-                                                    client_message_id: client_id.to_string(),
-                                                    thread_id: to_id,
-                                                    msg_id: format!("out_{client_id}"),
-                                                    sticker_id,
-                                                    cate_id,
-                                                    sticker_type,
-                                                });
-                                            }
-                                        }
+                                        ).await;
+                                        let _ = gui_tx_clone.send(super::send_result::sticker_upload(
+                                            result, send_epoch, to_id, sticker_id, cate_id, sticker_type,
+                                        ));
                                         ctx_clone.request_repaint();
                                     });
                                     continue;
@@ -5909,6 +5891,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             })
                                             .unwrap_or_default();
                                         let _ = gui_tx_clone.send(GuiEvent::StickerSent {
+                                            epoch: send_epoch,
                                             client_message_id: client_id.to_string(),
                                             thread_id: to_id,
                                             msg_id,
@@ -5922,6 +5905,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         let err_s = e.to_string();
                                         crate::logger::log_error("gui::send_sticker", &err_s);
                                         let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                            epoch: send_epoch,
                                             thread_id: to_id,
                                             text: String::new(),
                                             error: err_s.clone(),
@@ -6579,6 +6563,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             caption,
                             original_hd,
                         } => {
+                            let send_epoch = crate::account_manager::account_epoch();
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
@@ -6644,6 +6629,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             let err_s = e.to_string();
                                             crate::logger::log_error("gui::send_attachment", &err_s);
                                             let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                                epoch: send_epoch,
                                                 thread_id: to_id.clone(),
                                                 text: item_caption.to_string(),
                                                 error: format!("Lỗi gửi '{fname}': {err_s}"),
@@ -6679,6 +6665,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             let err_s = e.to_string();
                                             crate::logger::log_error("gui::send_caption", &err_s);
                                             let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                                epoch: send_epoch,
                                                 thread_id: to_id,
                                                 text: caption,
                                                 error: err_s,
@@ -6704,6 +6691,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             mime,
                             duration_secs,
                         } => {
+                            let send_epoch = crate::account_manager::account_epoch();
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
@@ -6745,6 +6733,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         crate::logger::log_error("gui::send_voice", &err_s);
                                         cleanup();
                                         let _ = gui_tx_clone.send(GuiEvent::SendFailed {
+                                            epoch: send_epoch,
                                             thread_id: to_id,
                                             text: String::new(),
                                             error: format!("Lỗi gửi thoại: {err_s}"),

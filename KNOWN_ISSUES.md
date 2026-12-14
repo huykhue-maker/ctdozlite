@@ -16,6 +16,10 @@
 
 Ảnh minh họa và fixture Linux không chứng minh độ khớp với từng phiên bản Zalo PC. Còn phải kiểm tra Windows, DPI, System theme và màu do người dùng đặt. Hình xem trước Dark trong Settings cũng đổi màu khi ứng dụng đang ở Light.
 
+## RC.10 · Kết quả gửi và bản nháp
+
+Cần thử [chuyển hội thoại khi gửi lỗi](docs/lite/FEATURE_COMPLETENESS.md) trên Windows. Nháp khôi phục khi đang ở hội thoại khác chỉ giữ văn bản trong RAM, chưa bảo đảm qua khởi động lại, không kèm tệp hay quan hệ trả lời. Không ghi đè nháp mới. Còn phải kiểm tra ACK thành công đến trễ khi người dùng đang soạn tin khác, nhãn gửi sau khởi động và thao tác đổi tài khoản với lệnh còn chờ trong worker.
+
 ## RC.10 · Tin đa phương tiện sau khi mở lại
 
 [Fixture](docs/lite/FEATURE_COMPLETENESS.md) đã xác nhận các đường nạp và ghi trễ có thể làm hiện lại metadata. Đã chặn trong các ca thử với tin đi đã thu hồi, tin xóa và hết hạn. Chưa có bằng chứng Windows khi thiết bị kết nối lại, gói đến trễ hay mở hồ sơ cũ. Không có migration dọn dữ liệu ở các bản trước. Không suy ra xóa vật lý hay thay đổi cơ chế lưu tin đến.

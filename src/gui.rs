@@ -28,6 +28,7 @@ pub(crate) mod messages;
 mod modals;
 mod poll_card;
 mod reactions_dialog;
+mod send_result;
 mod stickers;
 mod theme;
 #[cfg(target_os = "linux")]
@@ -872,6 +873,7 @@ pub enum GuiEvent {
         msg_id: String,
     },
     StickerSent {
+        epoch: u64,
         client_message_id: String,
         thread_id: String,
         msg_id: String,
@@ -1011,6 +1013,7 @@ pub enum GuiEvent {
     TypingEventsReceived(Vec<crate::chat::TypingEvent>),
     SeenEventsReceived(Vec<crate::chat::SeenEvent>),
     SendFailed {
+        epoch: u64,
         thread_id: String,
         text: String,
         error: String,
@@ -5720,6 +5723,7 @@ impl ZaloGuiApp {
                     self.status_msg = format!("Đã gửi tin nhắn lúc {}", crate::clock::now_clock());
                 }
                 GuiEvent::StickerSent {
+                    epoch,
                     client_message_id,
                     thread_id,
                     msg_id,
@@ -5727,6 +5731,9 @@ impl ZaloGuiApp {
                     cate_id,
                     sticker_type,
                 } => {
+                    if !send_result::current(self.is_logged_in, epoch, crate::account_manager::account_epoch()) {
+                        continue;
+                    }
                     if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
                         t.preview = "[Nhãn dán]".into();
                         let now = crate::clock::now_clock();
@@ -6647,14 +6654,35 @@ impl ZaloGuiApp {
                     self.phone_lookup_error = Some(err);
                 }
                 GuiEvent::SendFailed {
-                    thread_id: _,
+                    epoch,
+                    thread_id,
                     text,
                     error,
                 } => {
+                    if !send_result::current(self.is_logged_in, epoch, crate::account_manager::account_epoch()) {
+                        continue;
+                    }
                     use crate::lifecycle_diagnostics::{Check, Finding};
                     Check::SendResult.emit(Finding::Failed, None);
-                    if self.input_message.is_empty() && !text.is_empty() {
-                        self.input_message = text;
+                    if !text.is_empty() {
+                        use send_result::Recovery;
+                        let selected = self.threads.get(self.selected_thread_index).map(|t| t.id.as_str());
+                        let busy = !self.input_message.is_empty() || self.editing_message.is_some()
+                            || self.replying_to.is_some() || !self.pending_attachments.is_empty();
+                        let has_draft = self.draft_map.contains_key(&thread_id)
+                            || self.draft_reply_map.contains_key(&thread_id)
+                            || self.draft_threads.contains(&thread_id);
+                        match send_result::recovery(&thread_id, selected, busy, has_draft) {
+                            Recovery::Composer => self.input_message = text,
+                            Recovery::BackgroundDraft if self.threads.iter().any(|t| t.id == thread_id) => {
+                                self.draft_threads.insert(thread_id.clone());
+                                self.draft_map.insert(thread_id, text);
+                                self.thread_list_cache = None;
+                                self.status_msg = "Gửi lỗi. Đã giữ bản nháp trong hội thoại gốc.".into();
+                                continue;
+                            }
+                            _ => {}
+                        }
                     }
                     self.status_msg = format!("Không gửi được: {error}");
                 }
