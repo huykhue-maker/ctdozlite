@@ -24,7 +24,7 @@ pub(super) fn show(ui: &mut egui::Ui, msg: &ChatMessage, pal: &ThemePalette, max
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty() && Some(*s) != title);
-    let width = ui.available_width().min(max_width).min(282.0).max(1.0);
+    let width = ui.available_width().min(max_width).clamp(1.0, 282.0);
     ui.vertical(|ui| {
         ui.set_width(width);
         ui.spacing_mut().item_spacing.y = 4.0;

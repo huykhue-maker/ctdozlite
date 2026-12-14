@@ -141,3 +141,131 @@ fn live_types_keep_their_identity_after_snapshot() {
         assert_eq!(offline(vec![msg])[0].kind, kind);
     }
 }
+
+#[test]
+fn stale_snapshots_cannot_repopulate_expired_or_recalled_attachments() {
+    for (text, outgoing) in [
+        ("[Tin nhắn đã thu hồi]", true),
+        ("[Đã thu hồi] PRIVATE_NAME", true),
+        ("[Tin nhắn đã bị xóa]", false),
+        (zalo_rust::chat::VANISH_EXPIRED_TEXT, false),
+    ] {
+        for kind in [MessageKind::Contact, MessageKind::Photo] {
+            let mut store = MessageStore::open(":memory:").unwrap();
+            let mut thread = Thread {
+                id: "42".into(),
+                is_group: true,
+                messages: vec![ChatMessage {
+                    id: "51".into(),
+                    is_outgoing: outgoing,
+                    kind,
+                    text: "Nội dung cũ".into(),
+                    link_title: Some("PRIVATE_NAME".into()),
+                    link_thumb: Some("https://example.invalid/old.jpg".into()),
+                    link_url: (kind == MessageKind::Photo)
+                        .then(|| "https://example.invalid/full.jpg".into()),
+                    ts: 1700000000123,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            persist_threads(&mut store, std::slice::from_ref(&thread)).unwrap();
+            thread.messages[0] = ChatMessage {
+                id: "51".into(),
+                text: text.into(),
+                kind: MessageKind::Text,
+                is_outgoing: outgoing,
+                ts: 1700000000123,
+                ..Default::default()
+            };
+            store.hydrate_single_thread(&mut thread, 10).unwrap();
+            assert_eq!(thread.messages.len(), 1);
+            let msg = &thread.messages[0];
+            assert_eq!(
+                msg.text,
+                if outgoing {
+                    "[Tin nhắn đã thu hồi]"
+                } else {
+                    text
+                }
+            );
+            assert_eq!(msg.kind, MessageKind::Text);
+            assert!(msg.link_title.is_none() && msg.link_url.is_none() && msg.link_thumb.is_none());
+        }
+    }
+}
+
+#[test]
+fn cold_deleted_rows_ignore_stale_video_and_card_fields() {
+    let mut store = MessageStore::open(":memory:").unwrap();
+    for kind in ["chat.contact", "chat.video"] {
+        store
+            .upsert_message(&StoredMessage {
+                thread_id: "42".into(),
+                msg_id: kind.into(),
+                text: "[Tin nhắn đã bị xóa]".into(),
+                ts: 1700000000123,
+                msg_type: kind.into(),
+                raw_json: json!({"link_url":"https://example.invalid/private.mp4",
+                "link_title":"PRIVATE_NAME","link_thumb":"https://example.invalid/old.jpg"})
+                .to_string(),
+                sender_id: "87".into(),
+                sender_name: "Test".into(),
+                is_outgoing: false,
+            })
+            .unwrap();
+    }
+    let mut thread = Thread {
+        id: "42".into(),
+        ..Default::default()
+    };
+    store.hydrate_single_thread(&mut thread, 10).unwrap();
+    assert_eq!(thread.messages.len(), 2);
+    for msg in thread.messages {
+        assert_eq!(msg.text, "[Tin nhắn đã bị xóa]");
+        assert_eq!(msg.kind, MessageKind::Text);
+        assert!(msg.link_title.is_none() && msg.link_url.is_none() && msg.link_thumb.is_none());
+    }
+}
+
+#[test]
+fn album_positions_and_sizes_survive_repeated_sqlite_reload() {
+    let photos = (0..2)
+        .map(|index| {
+            let mut photo = received(
+                json!("chat.photo"),
+                json!({
+                    "href":format!("https://example.invalid/photo-{index}.jpg"),
+                    "params":{"is_group_layout":1,"group_layout_id":"album-1","id_in_group":index,
+                        "total_item_in_group":2,"width":"640","height":480}
+                }),
+            );
+            photo.id = format!("11{index}");
+            photo
+        })
+        .collect();
+    let restored = offline(photos);
+    assert_eq!(restored.len(), 2);
+    // Equal timestamps have no SQLite tie-breaker. The grid uses layout.index.
+    for index in 0..2 {
+        let photo = restored
+            .iter()
+            .find(|m| m.id == format!("11{index}"))
+            .unwrap();
+        assert_eq!(photo.kind, MessageKind::Photo);
+        assert_eq!(photo.media_size, Some([640, 480]));
+        let layout = photo.media_group.as_ref().unwrap();
+        assert_eq!(layout.id, "album-1");
+        assert_eq!((layout.index, layout.total), (index, 2));
+    }
+}
+
+#[test]
+fn oversized_album_fields_do_not_wrap_to_plausible_positions() {
+    use zalo_rust::chat::MediaGroupLayout;
+    for (index, total) in [(4294967297u64, 2u64), (1, 4294967298)] {
+        let body = json!({"params":{"is_group_layout":1,"group_layout_id":"album-1",
+            "id_in_group":index,"total_item_in_group":total}});
+        assert!(MediaGroupLayout::from_content(&body).is_none());
+    }
+}

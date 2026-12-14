@@ -1,13 +1,11 @@
 # Bàn giao Nhevio
 
 <a name="checkpoint"></a>
-## Tiếp quản · 13/12/2026
+## Tiếp quản · 14/12/2026
 
 Đối chiếu GitHub `lite/implementation` theo [AGENTS](AGENTS.md), đọc [phạm vi và tiêu chí](PROJECT_SPEC.md#scope). RC.10 đang ở **Preview**, chưa đủ điều kiện phát hành. Giữ nguyên RC.9 và hồ sơ người dùng.
 
-- **Nguồn thành viên** trên nền `d5528c7`. Tự rà soát, 14 ca nhóm và log đạt. A/B Linux debug 5 tiến trình × 128 sự kiện, trung vị tắt 9,68 µs và bật 52,67 µs cho cả lô, ghi đủ mỗi lượt. Xem `GROUP_ROSTER.input` trên Windows. Chưa quy nguyên nhân danh sách thiếu. Không đổi schema hoặc API dịch vụ.
-- **Ảnh nhóm** trên nền `b1e3372`. Tự rà soát, ba ca tổng hợp avatar đạt, giữ giới hạn hàng đợi. Chờ thử cuộn Windows theo ma trận. Có thể revert độc lập, cache cũ vẫn đọc được.
-- **Tin nhắn** trên nền `50326066` và diff thẻ liên hệ, snapshot, định danh khi nạp lại. Lite đích đạt 85 ca, 2 bỏ qua, 8 invariants đạt. Tự rà soát và xem fixture Xvfb sáng/tối. [Ma trận và nghiệm thu Windows](docs/lite/FEATURE_COMPLETENESS.md) còn mở. Có thể revert mốc này, không đổi schema.
+- **Chất lượng Lite** từ `50326066` qua `4a1f8e2` và diff bảo vệ khi nạp SQLite, kiểm tra chỉ số album. Đã tự rà soát. Cloud đạt 473 Lite, 531 Full, 4 phép đo riêng trên Lite và 8 invariants. Clippy còn cảnh báo, RustSec còn 7 unmaintained và 2 unsound. [Ma trận, giới hạn và nghiệm thu Windows](docs/lite/FEATURE_COMPLETENESS.md) gồm danh thiếp, ID tin, avatar, `GROUP_ROSTER.input`, thu hồi và album. Chưa chứng minh nguyên nhân thiếu thành viên trên thiết bị.
 - **Đã triển khai** danh sách thành viên, Dark Mode và chẩn đoán tính đúng tại mốc `7aa6a90`. [Bằng chứng và ca thử RC.10](HANDOVER_HISTORY.md#rc10-evidence).
 - **Runtime Log** tại `174636f`. Công tắc [Cài đặt chung → Chẩn đoán](RUNTIME_LOG_SPEC.md) áp dụng khi thoát hẳn và mở lại. Fixture tiến trình riêng tái hiện ghi log dù tắt trước sửa, đạt sau sửa. Linux Lite 453 và Full 511 đạt, mỗi bộ bỏ qua 4 phép đo. Invariants 8/8, Clippy hai cấu hình còn cảnh báo. RustSec ngoại tuyến `9af89d8` báo 0 lỗ hổng, 7 unmaintained, 2 unsound, 5 yanked.
 - **Setup Preview** trên nền `2873d1d` và diff [ADR-0005](docs/adr/0005-setup-preview.md). Đã tái hiện regex từ chối phiên bản Preview. Sau sửa, PowerShell 7.4.19 đạt 35 kiểm tra, Linux TestKit 6, invariants 8/8. Kiểm tra index tổng hợp từ chối SKIP, TestKit bị sửa và phát hành Preview. RustSec cùng snapshot cho TestKit báo 0 lỗ hổng và 1 unmaintained.

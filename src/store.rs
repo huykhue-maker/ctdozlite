@@ -2851,21 +2851,7 @@ impl MessageStore {
                         };
                         if let Some(existing) = matching_cached_message(&mut t.messages, &cm, &mut unkeyed) {
                             existing.text = cm.text.clone();
-                            existing.translation = None;
-                            existing.link_url = None;
-                            existing.link_title = None;
-                            existing.link_desc = None;
-                            existing.link_thumb = None;
-                            existing.photo_original_url = None;
-                            existing.backup_media_ref = None;
-                            existing.link_src = None;
-                            existing.oa_card = None;
-                            existing.location = None;
-                            existing.media_group = None;
-                            existing.media_size = None;
-                            existing.sticker_id = None;
-                            existing.sticker_cate_id = None;
-                            existing.sticker_type = None;
+                            crate::chat::clear_hidden_content(existing);
                         } else {
                             t.messages.push(cm);
                             loaded_count += 1;
@@ -3026,8 +3012,8 @@ impl MessageStore {
                 } else {
                     parsed_kind
                 };
-                if sm.msg_type == "chat.ecall"
-                    || link_title.as_deref() == Some("sendBubbleMessage")
+                if !is_tombstone && (sm.msg_type == "chat.ecall"
+                    || link_title.as_deref() == Some("sendBubbleMessage"))
                 {
                     if !final_text.trim_start().starts_with("📞")
                         && !final_text.trim_start().starts_with("📹")
@@ -3046,7 +3032,9 @@ impl MessageStore {
                         link_title = None;
                         link_desc = None;
                     }
-                } else if !is_contact && (is_video_url || link_src.as_deref() == Some("Video Zalo")) {
+                } else if !is_tombstone && !is_contact
+                    && (is_video_url || link_src.as_deref() == Some("Video Zalo"))
+                {
                     link_src = Some("Video Zalo".to_string());
                     link_title = Some("Video".to_string());
                     final_kind = crate::message_model::MessageKind::Video;
@@ -3112,9 +3100,12 @@ impl MessageStore {
                 }
                 let outgoing_recalled = cm.is_outgoing
                     && (matches!(sm.msg_type.as_str(), "chat.undo" | "undo")
-                        || cm.text.trim() == "[Tin nhắn đã thu hồi]");
+                        || cm.text.trim() == "[Tin nhắn đã thu hồi]"
+                        || cm.text.trim_start().starts_with("[Đã thu hồi]"));
                 if outgoing_recalled {
                     crate::chat::apply_recall_merge(&mut cm, "[Tin nhắn đã thu hồi]");
+                } else if is_tombstone {
+                    crate::chat::clear_hidden_content(&mut cm);
                 } else if self.conn.query_row(
                     "SELECT EXISTS(SELECT 1 FROM backup_media WHERE msg_id = ?1)",
                     [&cm.id],
@@ -3123,6 +3114,20 @@ impl MessageStore {
                     cm.backup_media_ref = Some(format!("backup-media:{}", cm.id));
                 }
                 if let Some(existing) = matching_cached_message(&mut t.messages, &cm, &mut unkeyed) {
+                    // A delayed SQLite page must not revive a newer terminal state.
+                    if existing.is_outgoing && existing.text.trim_start().starts_with("[Đã thu hồi]") {
+                        crate::chat::apply_recall_merge(existing, "[Tin nhắn đã thu hồi]");
+                        continue;
+                    }
+                    if crate::chat::is_location_tombstone_text(&existing.text) {
+                        crate::chat::clear_hidden_content(existing);
+                        continue;
+                    }
+                    if is_tombstone && cm.text.trim() != "[Tin nhắn đã thu hồi]" {
+                        existing.text = cm.text;
+                        crate::chat::clear_hidden_content(existing);
+                        continue;
+                    }
                     if existing.link_title.as_deref() == Some("sendBubbleMessage") {
                         existing.link_title = None;
                         existing.link_desc = None;

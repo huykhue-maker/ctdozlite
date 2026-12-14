@@ -946,6 +946,12 @@ pub fn apply_vanish_expiry(msg: &mut ChatMessage) -> bool {
         return false;
     }
     msg.text = VANISH_EXPIRED_TEXT.to_string();
+    clear_hidden_content(msg);
+    true
+}
+
+/// Retain identity and the tombstone text, never a stale rich preview.
+pub(crate) fn clear_hidden_content(msg: &mut ChatMessage) {
     msg.kind = crate::message_model::MessageKind::Text;
     msg.translation = None;
     msg.link_url = None;
@@ -962,7 +968,10 @@ pub fn apply_vanish_expiry(msg: &mut ChatMessage) -> bool {
     msg.media_group = None;
     msg.media_size = None;
     msg.location = None;
-    true
+    msg.reply_to_text = None;
+    msg.reply_to_thumb = None;
+    msg.reply_to_sender = None;
+    msg.reply_to_id = None;
 }
 
 /// Quét 1 thread, lật mọi tin đã hết hạn tại `now_ms`.
@@ -1648,20 +1657,7 @@ pub(crate) fn apply_recall_merge(existing: &mut ChatMessage, incoming_text: &str
             || ex_trim.starts_with("[Đã thu hồi]"))
     {
         existing.text = "[Tin nhắn đã thu hồi]".to_string();
-        existing.kind = crate::message_model::MessageKind::Text;
-        existing.link_url = None;
-        existing.link_thumb = None;
-        existing.photo_original_url = None;
-        existing.backup_media_ref = None;
-        existing.link_title = None;
-        existing.link_desc = None;
-        existing.link_src = None;
-        existing.sticker_id = None;
-        existing.sticker_cate_id = None;
-        existing.sticker_type = None;
-        existing.oa_card = None;
-        existing.media_group = None;
-        existing.location = None;
+        clear_hidden_content(existing);
         return;
     }
     if inc_trim == "[Tin nhắn đã thu hồi]" {
@@ -3000,8 +2996,10 @@ impl MediaGroupLayout {
         let id = pick_str(&params, &["group_layout_id", "groupLayoutId"])
             .or_else(|| as_u64("group_layout_id", "groupLayoutId").map(|n| n.to_string()))
             .filter(|s| !s.is_empty() && s != "0")?;
-        let index = as_u64("id_in_group", "idInGroup").unwrap_or(0) as u32;
-        let total = as_u64("total_item_in_group", "totalItemInGroup").unwrap_or(0) as u32;
+        let index = u32::try_from(as_u64("id_in_group", "idInGroup").unwrap_or(0)).ok()?;
+        let total = u32::try_from(
+            as_u64("total_item_in_group", "totalItemInGroup").unwrap_or(0),
+        ).ok()?;
         Some(Self { id, index, total })
     }
 
