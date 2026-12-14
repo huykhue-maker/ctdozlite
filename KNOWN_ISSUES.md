@@ -6,6 +6,10 @@
 - [Setup Preview](docs/lite/INSTALL_WINDOWS.md) đã có kiểm tra đầu vào và luồng xóa hồ sơ. Chưa có kết quả cài đặt RC.10 trên Windows thật. Cần kiểm tra chữ ký, shortcuts, nâng cấp từ RC.9, rollback và các ca xác nhận, liên kết, khóa, quyền, xóa dở. Không thử gỡ trên máy cá nhân.
 - Giới hạn an toàn khi xóa gồm đường dẫn cục bộ dưới 260 ký tự, độ sâu tối đa 64 từ gốc ổ đĩa. Trình gỡ báo lỗi khi không thể xác minh. Không xóa kho ngoài Data hay bảo đảm xóa vật lý. Phải để bản sao và tệp xuất bên ngoài Data. Chưa kiểm tra các tình huống lỗi trên NTFS thật.
 
+## RC.10 · Mốc đối chứng build Windows
+
+Nền mã ứng dụng `6691f0b310858bafa7c4ab6c22e14cea235b516c` (rà soát độc lập), chưa có các cải tiến Runtime Log mới. Mốc đối chứng chỉ sửa tài liệu. Thử build native từ branch `lite/implementation` bằng [workflow Windows x64](.github/workflows/windows-lite.yml). Giữ SHA checkout trong biên bản, đối chiếu bản Portable và Developer TestKit với đúng lượt MSVC. Không dùng bản build đối chứng làm bằng chứng đã vượt qua các hồi quy Runtime Log ở mốc sau. Không phát hành ổn định hoặc chạy Setup trên hồ sơ RC.9.
+
 ## RC.10 · Sau rà soát độc lập
 
 Các sửa đổi được kiểm chứng bằng hồ sơ và dữ liệu thử; chưa chứng minh hành vi bộ chọn tệp, popup, khay, mic/camera hoặc đồng bộ trên Windows ở mốc mới. Phân biệt ca tự động với ca cần người và thiết bị được phép trong [quy trình Windows](docs/lite/RC10_LOCAL_ACCEPTANCE.md). RC.10 vẫn là Preview.
