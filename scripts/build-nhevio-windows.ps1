@@ -4,7 +4,10 @@ param(
     [ValidateRange(1, 32)][int] $Jobs = 1,
     [switch] $PreflightOnly,
     [switch] $FullRegression,
-    [string] $SmokeFfmpeg
+    [string] $SmokeFfmpeg,
+    [ValidatePattern('^[a-f0-9]{40}\z')][string] $PreviewSha,
+    [string] $PreviewFfmpegZip,
+    [switch] $PreviewDesktop
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,6 +18,18 @@ $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 
 if (!$IsWindows -or [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64') {
     throw 'PowerShell 7 x64 trên Windows là bắt buộc.'
+}
+
+if ($PreviewSha -and [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
+    throw 'Preview yêu cầu Windows x64.'
+}
+if ($PreviewSha -and ($SmokeFfmpeg -or $PreflightOnly -or $Jobs -ne 1)) {
+    throw 'Dùng -PreviewSha riêng, có thể thêm -PreviewFfmpegZip. Không nhận EXE rời.'
+}
+if ($PreviewDesktop -and !$PreviewSha) { throw '-PreviewDesktop yêu cầu -PreviewSha.' }
+if ($PreviewFfmpegZip) {
+    if (!$PreviewSha) { throw '-PreviewFfmpegZip yêu cầu -PreviewSha.' }
+    $PreviewFfmpegZip = (Resolve-Path -LiteralPath $PreviewFfmpegZip).Path
 }
 
 $rustupCommand = Get-Command rustup.exe -ErrorAction SilentlyContinue
@@ -41,6 +56,15 @@ if ($SmokeFfmpeg) { $SmokeFfmpeg = (Resolve-Path -LiteralPath $SmokeFfmpeg).Path
 $cargo = @('run', $toolchain, 'cargo')
 $nativeJobs = $env:CMAKE_BUILD_PARALLEL_LEVEL
 $testThreads = $env:RUST_TEST_THREADS
+$previewEnv = @{}
+if ($PreviewSha) {
+    . "$repo/packaging/windows/preview-checks.ps1"
+    . "$repo/packaging/windows/portable-input.ps1"
+    $FullRegression = $true
+    foreach ($key in 'LOCALAPPDATA','APPDATA','CARGO_TARGET_DIR','CARGO_NET_OFFLINE','CARGO_TERM_COLOR') {
+        $previewEnv[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
+    }
+}
 $env:CMAKE_BUILD_PARALLEL_LEVEL = "$Jobs"
 $env:RUST_TEST_THREADS = "$Jobs"
 
@@ -73,6 +97,7 @@ Push-Location -LiteralPath $repo
 try {
     $commit = & git rev-parse HEAD
     if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[a-f0-9]{40}$') { throw 'Không xác định được commit.' }
+    if ($PreviewSha) { Confirm-PreviewSource $PreviewSha }
     $compiler | Write-Output
     Write-Output "MSVC $env:VCToolsVersion, Windows SDK $env:WindowsSDKVersion, Cargo jobs $Jobs"
     & cmake --version
@@ -99,6 +124,24 @@ try {
         "Cargo.lock SHA-256=$((Get-FileHash -LiteralPath Cargo.lock).Hash)"
         "TestKit Cargo.lock SHA-256=$((Get-FileHash -LiteralPath tools/windows-testkit/Cargo.lock).Hash)"
     ) | Set-Content -LiteralPath (Join-Path $log 'provenance.txt')
+
+    if ($PreviewSha) {
+        $env:LOCALAPPDATA = (New-Item -ItemType Directory -Path "$run/test-local").FullName
+        $env:APPDATA = (New-Item -ItemType Directory -Path "$run/test-roaming").FullName
+        # Honour existing offline policies. Warm both lockfiles before isolating the test run.
+        foreach ($project in 'app','kit') {
+            $manifest = if ($project -eq 'app') { 'Cargo.toml' } else { 'tools/windows-testkit/Cargo.toml' }
+            Invoke-Logged "fetch-$project" $rustup ($cargo + @('fetch','--locked','--target',$target,'--manifest-path',$manifest))
+        }
+        $env:CARGO_NET_OFFLINE = 'true'
+        $env:CARGO_TERM_COLOR = 'never'
+        $env:CARGO_TARGET_DIR = (New-Item -ItemType Directory -Path (Join-Path $repo "target/nv-$stamp")).FullName
+        if ($PreviewFfmpegZip) {
+            $SmokeFfmpeg = Join-Path $run 'ffmpeg.exe'
+            Expand-PreviewFfmpeg $PreviewFfmpegZip $SmokeFfmpeg
+        } else { Write-Output 'SKIP H.264: không có ZIP FFmpeg đã ghim. Chỉ kiểm tra phần không cần codec.' }
+        Invoke-Logged 'preview-checks' 'pwsh' @('-NoProfile','-NonInteractive','-File','tests/preview-checks.ps1')
+    }
 
     $targetFlags = @('--locked', '--target', $target)
     $compileFlags = $targetFlags + @('--jobs', "$Jobs")
@@ -127,6 +170,22 @@ try {
         @('--no-default-features', '--features', 'lite,testkit-fixtures'))
     if ($FullRegression) {
         Invoke-Logged 'full-tests' $rustup ($cargo + @('test', '--no-fail-fast') + $compileFlags)
+    }
+
+    if ($PreviewSha) {
+        Invoke-Logged 'measurements' $rustup ($cargo + @('test') + $compileFlags + $lite +
+            @('--lib', '--test', 'rc10_correctness_log', '--test', 'sqlite_replay_benchmark',
+                '--', '--ignored', '--skip', 'runtime_log_headless_ab', '--test-threads=1', '--nocapture'))
+        $measurements = Get-PreviewMeasurements (Get-Content -LiteralPath "$log/measurements.txt") (Get-Content -LiteralPath "$log/runtime-log-ab.txt")
+        Invoke-Logged 'testkit-export' $rustup ($cargo + @('test','--release') + $compileFlags + $kit +
+            @('synthetic_report_export_cost','--','--ignored','--nocapture'))
+        $exports = @(Select-String -LiteralPath "$log/testkit-export.txt" -Pattern '"task":"write_files"')
+        if ($exports.Count -ne 1 -or $exports[0].Line -notmatch '"iterations":51[,}]' -or
+            $exports[0].Line -notmatch '"rows":900[,}]') { throw 'Missing TestKit export measurement.' }
+        $suites = [ordered]@{}
+        foreach ($edition in 'lite','full','testkit') {
+            $suites[$edition] = Get-PreviewSuite "$log/$edition-tests.txt"
+        }
     }
 
     $appStage = Join-Path $run 'app-stage'
@@ -158,11 +217,51 @@ try {
     if ($candidates.Parent.FullName -ne $run -or $candidates.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
         throw 'Thư mục ZIP không nằm trong lượt build.'
     }
+    if ($PreviewSha) {
+        # Use only this run's outputs. Validate the actual EXEs before promoting the ZIPs.
+        $trial = (New-Item -ItemType Directory -Path "$run/try").FullName
+        $appHash = (Get-FileHash -LiteralPath $sourceExe).Hash
+        $dailyHash = ($checksums[0] -split '  ')[0]
+        $kitHash = ($checksums[1] -split '  ')[0]
+        $release = New-NhevioRelease $PreviewSha $dailyHash $appHash
+        Expand-VerifiedPortable "$candidateDirectory/$($archiveNames[0])" "$trial/Portable" $release
+        Assert-PreviewKit "$candidateDirectory/$($archiveNames[1])" @{
+            'App/Nhevio.exe' = $appHash
+            'App/VERSION.txt' = (Get-FileHash -LiteralPath "$trial/Portable/App/VERSION.txt").Hash
+            'TestKit/TestKit.exe' = (Get-FileHash -LiteralPath $kitExe).Hash
+            'TestKit/TestKitFixture.exe' = (Get-FileHash -LiteralPath $fixtureExe).Hash
+        }
+        Assert-PreviewProfile $trial
+        $desktop = 'not_run'
+        if ($PreviewDesktop) {
+            Expand-Archive -LiteralPath "$candidateDirectory/$($archiveNames[1])" -DestinationPath "$trial/Kit"
+            Invoke-PreviewRender "$trial/Kit/TestKit/TestKitFixture.exe" "$run/render-data" $log
+            $desktop = 'synthetic_render_pass'
+        }
+        Confirm-PreviewSource $PreviewSha
+        $h264 = if ($SmokeFfmpeg) { 'synthetic_pass' } else { 'skipped_no_pinned_archive' }
+        [ordered]@{
+            scope='windows_preview_synthetic_only'; commit=$PreviewSha; version=$release.Version
+            target=$target; rust=$toolchain; msvc=$env:VCToolsVersion; sdk=$env:WindowsSDKVersion
+            os_build=[Environment]::OSVersion.Version.ToString(); ended_utc=[datetime]::UtcNow.ToString('o')
+            portable_sha256=$dailyHash; developer_testkit_sha256=$kitHash; exe_sha256=$release.ExeHash
+            regression=$suites; measurements=$measurements; testkit_export='synthetic_pass'
+            explicit_profile='pass'; h264=$h264; desktop=$desktop; product_gui='not_run'; live_device='not_run'; setup='not_built'
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$log/preview.json"
+        Copy-Item -LiteralPath "$repo/packaging/windows/try-preview.cmd" -Destination "$trial/TRY_NHEVIO.cmd"
+    }
     $verified = $candidates | Rename-Item -NewName 'verified' -PassThru
+    if ($PreviewSha) {
+        Write-Output "Preview: $log/preview.json | H.264: $h264 | Fixture: $desktop | Product GUI: NOT RUN | Setup: NOT BUILT"
+        Write-Output "Mở thử bằng hồ sơ riêng: $trial/TRY_NHEVIO.cmd"
+    }
     foreach ($name in $archiveNames) { Write-Output (Join-Path $verified.FullName $name) }
     $checksums | Write-Output
 } finally {
     Pop-Location
     $env:CMAKE_BUILD_PARALLEL_LEVEL = $nativeJobs
     $env:RUST_TEST_THREADS = $testThreads
+    foreach ($key in $previewEnv.Keys) {
+        [Environment]::SetEnvironmentVariable($key, $previewEnv[$key], 'Process')
+    }
 }

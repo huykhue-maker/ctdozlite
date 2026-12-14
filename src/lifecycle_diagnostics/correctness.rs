@@ -26,6 +26,7 @@ pub enum Finding {
     OutOfOrder,
     Incomplete,
     Reused,
+    Rejected,
 }
 
 /// Independent observations at request completion, before and after publication.
@@ -156,6 +157,9 @@ pub enum Check {
     InboxOrder,
     ServerIdentity,
     SendResult,
+    LocalHistoryCallback { exact: bool },
+    TranslationDispatch,
+    TranslationCallback,
     SeenReceipt,
     PopupOwner,
     PopupDispatch,

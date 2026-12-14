@@ -2290,10 +2290,14 @@ impl ZaloGuiApp {
                                                     if before != self.settings.runtime_log_enabled {
                                                         self.settings.save();
                                                     }
-                                                    let status = if crate::lifecycle_diagnostics::enabled() {
-                                                        "Phiên này đang bật."
-                                                    } else {
-                                                        "Phiên này đang tắt."
+                                                    use crate::lifecycle_diagnostics::Status;
+                                                    let status = match crate::lifecycle_diagnostics::status() {
+                                                        Status::Active => "Phiên này đang bật.",
+                                                        Status::Disabled => "Phiên này không bật ghi log.",
+                                                        Status::Unavailable => "Không thể khởi động hoặc duy trì ghi log.",
+                                                        Status::OutputFailed => "Lượt ghi gần nhất gặp lỗi, có thể thiếu dữ liệu.",
+                                                        Status::Capped => "Log đã đầy. Sao lưu rồi xóa tệp log để ghi tiếp.",
+                                                        Status::Stopped => "Phiên ghi log đã dừng.",
                                                     };
                                                     ui.label(RichText::new(format!("{status} Thay đổi có hiệu lực sau khi thoát hẳn và mở lại. Không tự gửi hoặc xóa nhật ký cũ."))
                                                         .color(pal.text_secondary).size(11.5));

@@ -12,6 +12,8 @@ Nền mã ứng dụng `6691f0b310858bafa7c4ab6c22e14cea235b516c` (rà soát đ�
 
 ## RC.10 · Sau rà soát độc lập
 
+[Trạng thái bản Windows mới](docs/lite/RC10_PREVIEW_DELIVERY.md): đã bật lại Actions, kiểm tra đúng kết quả gắn với từng SHA. Giữ gói đối chứng tách biệt; kiểm chứng lại với đúng SHA bằng Codex Local.
+
 Các sửa đổi được kiểm chứng bằng hồ sơ và dữ liệu thử; chưa chứng minh hành vi bộ chọn tệp, popup, khay, mic/camera hoặc đồng bộ trên Windows ở mốc mới. Phân biệt ca tự động với ca cần người và thiết bị được phép trong [quy trình Windows](docs/lite/RC10_LOCAL_ACCEPTANCE.md). RC.10 vẫn là Preview.
 
 ## RC.10 · Giới hạn bằng chứng Runtime Log

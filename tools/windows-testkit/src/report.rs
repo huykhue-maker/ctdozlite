@@ -207,7 +207,48 @@ fn cpu_stats<'a>(
 }
 
 fn complete_memory_sample(row: &Sample) -> bool {
-    row.expected_processes == Some(row.memory_processes)
+    row.memory_processes > 0 && row.expected_processes == Some(row.memory_processes)
+}
+
+/// Only display measured totals when the observed process set was covered.
+pub(crate) fn observed_private_bytes(row: &Sample) -> Option<u64> {
+    row.private_bytes.filter(|_| complete_memory_sample(row))
+}
+
+/// The collector matches PID + creation time. Requiring both endpoint counts
+/// also excludes an exiting child whose absence would look like a CPU drop.
+pub(crate) fn matched_interval(previous: Option<&Sample>, row: &Sample) -> bool {
+    previous.is_some_and(|prev| {
+        row.phase == prev.phase
+            && row.client == prev.client
+            && row.attempt == prev.attempt
+            && row.interval_ms > 0
+            && row.elapsed_ms.checked_sub(prev.elapsed_ms) == Some(row.interval_ms)
+            && row.processes > 0
+            && prev.processes == row.processes
+            && prev.expected_processes == Some(prev.processes)
+            && row.expected_processes == Some(row.processes)
+            && row.cpu_processes == row.processes
+            && row.cpu_seconds_delta.is_some()
+            && row.cpu_percent_core.is_some()
+            && row.cpu_percent_machine.is_some()
+    })
+}
+
+fn matched_cpu(samples: &[Sample]) -> impl Iterator<Item = &Sample> + Clone {
+    samples
+        .windows(2)
+        .filter_map(|pair| matched_interval(Some(&pair[0]), &pair[1]).then_some(&pair[1]))
+}
+
+/// Weighted by the elapsed time of usable intervals, never total phase time.
+pub(crate) fn comparison_cpu_core(samples: &[Sample]) -> Option<f64> {
+    let (seconds, ms) = matched_cpu(samples)
+        .filter_map(|s| s.cpu_seconds_delta.map(|cpu| (cpu, s.interval_ms)))
+        .fold((0.0, 0u64), |(total, ms), (cpu, delta)| {
+            (total + cpu, ms + delta)
+        });
+    (ms > 0).then(|| seconds * 100_000.0 / ms as f64)
 }
 
 fn memory_stats(samples: &[&Sample], field: impl Fn(&Sample) -> Option<u64>) -> Value {
@@ -258,26 +299,43 @@ fn html_escape(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-fn plot(samples: &[Sample], title: &str, value: impl Fn(&Sample) -> Option<f64>) -> String {
+fn plot(
+    samples: &[Sample],
+    title: &str,
+    value: impl Fn(Option<&Sample>, &Sample) -> Option<f64>,
+) -> String {
     let points: Vec<_> = samples
         .iter()
-        .filter_map(|s| value(s).map(|v| (s.elapsed_ms, v)))
+        .enumerate()
+        .filter_map(|(i, s)| value(i.checked_sub(1).map(|j| &samples[j]), s).map(|v| (i, v)))
         .collect();
     if points.is_empty() {
         return format!("<h2>{title}</h2><p>N/A</p>");
     }
-    let x = points.last().unwrap().0.max(1) as f64;
+    let x = samples.last().unwrap().elapsed_ms.max(1) as f64;
     let y = points.iter().map(|p| p.1).fold(1.0, f64::max);
     let mut dots = String::new();
-    for (t, v) in points {
+    let mut previous = None;
+    for (i, v) in points {
+        let row = &samples[i];
+        // Never draw a connecting line through missing observations or phase boundaries.
+        let continuous = previous == Some(i)
+            && row.interval_ms > 0
+            && i > 0
+            && row.phase == samples[i - 1].phase
+            && row.client == samples[i - 1].client
+            && row.attempt == samples[i - 1].attempt;
         let _ = write!(
             dots,
-            "{:.1},{:.1} ",
-            590.0 * t as f64 / x + 4.0,
-            125.0 - 115.0 * v / y
+            "{}{:.1},{:.1}{} ",
+            if continuous { "L" } else { "M" },
+            590.0 * row.elapsed_ms as f64 / x + 4.0,
+            125.0 - 115.0 * v / y,
+            if continuous { "" } else { "h0" }
         );
+        previous = Some(i + 1);
     }
-    format!("<h2>{title}</h2><p>Thang dọc 0–{y:.2} · Trục ngang 0–{:.1} giây</p><svg viewBox='0 0 600 130' role='img' aria-label='{title}'><polyline points='{dots}' fill='none' stroke='#17614e' stroke-width='2'/></svg>", x / 1000.0)
+    format!("<h2>{title}</h2><p>Thang dọc 0–{y:.2} · Trục ngang 0–{:.1} giây</p><svg viewBox='0 0 600 130' role='img' aria-label='{title}'><path d='{dots}' fill='none' stroke='#17614e' stroke-width='2' stroke-linecap='round'/></svg>", x / 1000.0)
 }
 
 pub(crate) fn write(
@@ -325,22 +383,25 @@ pub(crate) fn write_files(
     let phase_summaries: Vec<_> = groups
         .into_iter()
         .map(|(client, phase, attempt)| {
-            let rows: Vec<_> = samples
-                .iter()
-                .filter(|row| row.client == client && row.phase == phase && row.attempt == attempt)
-                .collect();
+            let in_group = |row: &&Sample| row.client == client && row.phase == phase && row.attempt == attempt;
+            let rows: Vec<_> = samples.iter().filter(in_group).collect();
+            let cpu = matched_cpu(samples).filter(in_group);
+            let excluded_ms = rows.iter().map(|s| s.interval_ms).sum::<u64>()
+                - cpu.clone().map(|s| s.interval_ms).sum::<u64>();
             let private = memory_stats(&rows, |s| s.private_bytes);
             let working_set = memory_stats(&rows, |s| s.working_set_bytes);
             json!({"phase":phase,"client":client,"attempt":attempt,"samples":rows.len(),
             "peak_private_bytes":private.get("peak"),
             "peak_working_set_bytes":working_set.get("peak"),
+            "excluded_cpu_ms": excluded_ms,
+            "no_cpu_interval_samples": rows.iter().filter(|s| s.interval_ms == 0).count(),
             "attributed_cpu_intervals": rows.iter().filter(|row| row.cpu_processes > 0).count(),
             "complete_memory_samples": rows.iter().filter(|row| complete_memory_sample(row)).count(),
             "private_bytes":private,
             "working_set":working_set,
             "private_working_set":memory_stats(&rows,|s|s.private_working_set_bytes),
-            "cpu_core":cpu_stats(rows.iter().copied(),|s|s.cpu_percent_core),
-            "cpu_machine":cpu_stats(rows.iter().copied(),|s|s.cpu_percent_machine)})
+            "cpu_core":cpu_stats(cpu.clone(),|s|s.cpu_percent_core),
+            "cpu_machine":cpu_stats(cpu,|s|s.cpu_percent_machine)})
         })
         .collect();
     let mut benchmark = json!({
@@ -352,9 +413,10 @@ pub(crate) fn write_files(
         "phases": phase_summaries, "peak_private_bytes": private_peak, "peak_working_set_bytes": ws_peak,
         "memory_peak_requires_complete_processes": true,
         "idle_private_growth_bytes": growth,
-        "cpu_seconds_observed": samples.iter().filter_map(|s| s.cpu_seconds_delta).reduce(|a,b|a+b),
-        "cpu_core": cpu_stats(samples, |s| s.cpu_percent_core),
-        "cpu_machine": cpu_stats(samples, |s| s.cpu_percent_machine),
+        "cpu_requires_matched_endpoints": true,
+        "cpu_seconds_observed": matched_cpu(samples).filter_map(|s| s.cpu_seconds_delta).reduce(|a,b|a+b),
+        "cpu_core": cpu_stats(matched_cpu(samples), |s| s.cpu_percent_core),
+        "cpu_machine": cpu_stats(matched_cpu(samples), |s| s.cpu_percent_machine),
         "collector_sampling_wall_ms": samples.iter().map(|s| s.collector_ms).sum::<u64>(),
         "collector_sampling_cpu_ms": samples.iter().filter_map(|s| s.collector_cpu_ms).reduce(|a,b|a+b),
         "counter_worker_wall_ms_observed": samples.iter().filter_map(|s| s.counter_worker_ms).reduce(|a,b|a+b),
@@ -362,6 +424,7 @@ pub(crate) fn write_files(
         "late_intervals": samples.iter().filter(|s| s.interval_ms > if matches!(mode, "media" | "ci_media") { 800 } else { 2500 }).count(),
         "limits": ["Working Set may count shared pages repeatedly", "Process transfer counters are not disk or network in isolation",
             "Reported memory peaks require full observed process coverage; partial samples remain in the CSV",
+            "Sampled CPU requires the same observed processes at both endpoints; excluded_cpu_ms omits zero-duration baselines. Partial CPU remains in METRICS.csv",
             "Short-lived or inaccessible descendants can be missed", "WM_NULL response verifies the window message pump only; authenticated UI readiness is unmeasured",
             "Private Working Set and Working Set share the same PSAPI EX2 observation; invalid or incomplete private totals are blank",
             "Slow samples are attached once with age; Windows provider CPU and final in-flight worker samples are excluded",
@@ -551,11 +614,15 @@ pub(crate) fn write_files(
     }
     let advice = crate::advisor::recommendations(hardware, &benchmark);
     let charts = [
-        plot(samples, "Private Bytes (MiB)", |s| {
-            s.private_bytes.map(|bytes| bytes as f64 / 1048576.0)
+        plot(samples, "Private Bytes (MiB)", |_, s| {
+            observed_private_bytes(s).map(|bytes| bytes as f64 / 1048576.0)
         }),
-        plot(samples, "CPU toàn máy (%)", |s| s.cpu_percent_machine),
-        plot(samples, "GPU engine cao nhất (%)", |s| {
+        plot(
+            samples,
+            "CPU nhóm tiến trình (% công suất máy)",
+            |prev, s| s.cpu_percent_machine.filter(|_| matched_interval(prev, s)),
+        ),
+        plot(samples, "GPU engine cao nhất (%)", |_, s| {
             s.gpu_max_engine_percent.map(|v| v as f64)
         }),
     ]

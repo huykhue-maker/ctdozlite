@@ -105,9 +105,10 @@ fn group_event_is_numeric_and_linked_to_build_without_account_or_payload() {
     assert!(row["build_commit"].is_string());
     let data = &row["data"];
     assert!(data["id"].is_u64() && data["elapsed_session_us"].is_u64());
+    assert!(data["attempt_seq"].is_u64());
     assert_eq!(
         data,
-        &json!({"id":data["id"],"elapsed_session_us":data["elapsed_session_us"],
+        &json!({"id":data["id"],"elapsed_session_us":data["elapsed_session_us"], "attempt_seq":data["attempt_seq"],
         "input":{"list_entries":1,"map_entries":null,"sample_entries":1,"used_map_fallback":false},
         "reported":83,"returned":1,"prior":null,"total":83,"loaded":1,"displayed":83,
         "fetch":"partial","finding":"partial","coverage":"partial"})

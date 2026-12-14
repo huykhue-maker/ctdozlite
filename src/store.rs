@@ -1477,8 +1477,22 @@ impl MessageStore {
     /// Query SQLite messages với operators: from:, in:, has:link|file|image|voice,
     /// before:/after: (YYYY-MM-DD), is:starred|pinned, "cụm chính xác", #hashtag.
     pub fn search_messages_advanced(&self, query: &crate::store::SearchQuery, limit: usize) -> Result<Vec<StoredMessage>> {
+        Ok(self.search_messages_with_owner(query, limit)?
+            .into_iter().map(|(message, _)| message).collect())
+    }
+
+    /// Join only the limited result page, in the same SQLite snapshot. An
+    /// unknown thread kind must not be mistaken for a direct conversation.
+    pub(crate) fn search_messages_with_owner(
+        &self,
+        query: &SearchQuery,
+        limit: usize,
+    ) -> Result<Vec<(StoredMessage, Option<bool>)>> {
         let mut sql = String::from(
-            "SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json FROM messages WHERE 1 = 1",
+            "SELECT p.msg_id, p.thread_id, p.sender_id, p.sender_name, p.text, p.msg_type, p.ts,
+                    p.is_outgoing, p.raw_json, t.is_group
+             FROM (SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
+                   FROM messages WHERE 1 = 1",
         );
         /// Mỗi điều kiện thêm 1 placeholder `?` để rusqlite bind đúng thứ tự.
         enum P { S(String), I(i64) }
@@ -1526,7 +1540,8 @@ impl MessageStore {
             sql.push_str(" AND LOWER(text) LIKE LOWER(?) ESCAPE '\\'");
             args.push(P::S(like(w)));
         }
-        sql.push_str(" ORDER BY ts DESC LIMIT ?");
+        sql.push_str(" ORDER BY ts DESC LIMIT ?) AS p
+                      LEFT JOIN threads AS t ON t.thread_id = p.thread_id ORDER BY p.ts DESC");
         args.push(P::I(limit as i64));
         let mut stmt = self.conn.prepare(&sql)?;
         let mut rows = stmt.query(rusqlite::params_from_iter(args.iter().map(|a| match a {
@@ -1536,7 +1551,12 @@ impl MessageStore {
         let mut out = Vec::new();
         while let Some(row) = rows.next()? {
             let is_outgoing_num: i64 = row.get(7)?;
-            out.push(StoredMessage {
+            let group = match row.get::<_, Option<i64>>(9)? {
+                Some(0) => Some(false),
+                Some(1) => Some(true),
+                _ => None,
+            };
+            out.push((StoredMessage {
                 msg_id: row.get(0)?, thread_id: row.get(1)?,
                 sender_id: row.get(2).unwrap_or_default(),
                 sender_name: row.get(3).unwrap_or_default(),
@@ -1544,7 +1564,7 @@ impl MessageStore {
                 msg_type: row.get(5).unwrap_or_default(),
                 ts: row.get(6)?, is_outgoing: is_outgoing_num != 0,
                 raw_json: row.get(8).unwrap_or_default(),
-            });
+            }, group));
         }
         Ok(out)
     }

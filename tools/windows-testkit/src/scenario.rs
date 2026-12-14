@@ -200,8 +200,10 @@ impl Runs<'_> {
     fn record(&mut self, row: Sample) {
         if let Some(events) = self.events {
             events(crate::orchestrator::Event::Sample {
-                cpu: row.cpu_percent_machine,
-                private: row.private_bytes,
+                cpu: row
+                    .cpu_percent_machine
+                    .filter(|_| report::matched_interval(self.rows.last(), &row)),
+                private: report::observed_private_bytes(&row),
             });
         }
         self.rows.push(row);
@@ -631,12 +633,6 @@ impl Runs<'_> {
                 std::thread::sleep(Duration::from_millis(80));
             }
             let samples = &self.rows[begin..];
-            let mean_cpu = samples
-                .iter()
-                .filter_map(|s| s.cpu_seconds_delta.map(|cpu| (cpu, s.interval_ms)))
-                .fold((0.0, 0u64), |(total, ms), (cpu, delta)| {
-                    (total + cpu, ms + delta)
-                });
             let complete = !self.cancel.load(Ordering::Relaxed)
                 && process.alive()
                 && start.elapsed().as_secs() >= seconds
@@ -644,9 +640,9 @@ impl Runs<'_> {
             records.push(json!({
                 "client":client,"phase":"logged_out_idle","scope":scope,
                 "startup_ms":startup_ms,"sample_count":samples.len(),"duration_ms":start.elapsed().as_millis() as u64,
-                "peak_private_bytes":samples.iter().filter_map(|sample| sample.private_bytes).max(),
+                "peak_private_bytes":samples.iter().filter_map(report::observed_private_bytes).max(),
                 "executable_bytes":executable_bytes,
-                "cpu_percent_core":(mean_cpu.1>0).then(|| mean_cpu.0 * 100_000.0 / mean_cpu.1 as f64),
+                "cpu_percent_core":report::comparison_cpu_core(samples),
                 "condition_matches":settings_before.is_some() && settings_before==hardware::power_and_display(),
                 "completed":complete
             }));
@@ -992,19 +988,13 @@ impl Runs<'_> {
                     reason,
                 ));
                 let measured = &self.rows[row_start..];
-                let cpu = measured
-                    .iter()
-                    .filter_map(|s| s.cpu_seconds_delta.map(|cpu| (cpu, s.interval_ms)))
-                    .fold((0.0, 0u64), |(total, ms), (cpu, delta)| {
-                        (total + cpu, ms + delta)
-                    });
                 events.push(json!({
                     "phase":key, "client":client, "attempt":attempt,
                     "start_unix_ms":start_utc, "end_unix_ms":epoch_ms(),
                     "duration_ms":before_phase.elapsed().as_millis() as u64,
                     "user_completed":complete, "functional_verified":false, "outcome":reason,
-                    "peak_private_bytes":measured.iter().filter_map(|s|s.private_bytes).max(),
-                    "cpu_percent_core":(cpu.1>0).then(|| cpu.0*100_000.0/cpu.1 as f64),
+                    "peak_private_bytes":measured.iter().filter_map(report::observed_private_bytes).max(),
+                    "cpu_percent_core":report::comparison_cpu_core(measured),
                     "sample_count":measured.len()
                 }));
                 if !repeated {

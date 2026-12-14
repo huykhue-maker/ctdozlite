@@ -5,6 +5,8 @@
 
 Đối chiếu GitHub `lite/implementation` theo [AGENTS](AGENTS.md), đọc [phạm vi và tiêu chí](PROJECT_SPEC.md#scope). RC.10 đang ở **Preview**, chưa đủ điều kiện phát hành. Giữ nguyên RC.9 và hồ sơ người dùng.
 
+- **Chốt Preview sau `6691f0b`**: [bằng chứng Runtime Log, độ phủ và trạng thái Windows](docs/lite/RC10_PREVIEW_DELIVERY.md). Chủ repo đã bật lại Actions. Dùng biên bản và lượt build đúng SHA thay vì suy ra từ trạng thái của workflow. Codex Local bắt đầu bằng [quy trình build theo SHA và hồ sơ riêng](docs/lite/RC10_LOCAL_ACCEPTANCE.md). Không dùng artifact RC.7 hoặc Preview cũ làm bằng chứng cho mốc này.
+
 - **Rà soát độc lập** trên nền `6a43be1`: kiểm tra ranh giới phiên và chủ sở hữu nháp, cache danh sách nhóm, cùng nội dung ẩn sau ghép/lưu lại. Xem [bằng chứng và giới hạn](docs/lite/RC10_INDEPENDENT_REVIEW.md) và [một vòng nghiệm thu Windows](docs/lite/RC10_LOCAL_ACCEPTANCE.md). Không kế thừa kết quả Windows từ bản Preview cũ.
 
 - **Nháp và thông báo** nền `062018f` cùng bản sửa quyền sở hữu. Cloud đạt 492 Lite, 550 Full, 4 phép đo riêng trên Lite, 8 invariants và 4 cảnh TestKit (2 cảnh × 2 giao diện). Clippy còn cảnh báo như trước. Giữ tối đa 50 tệp chờ trong RAM trên toàn phiên. Kiểm tra đổi hội thoại trong lúc chọn tệp, mở popup và ACK đến sau khi soạn nháp mới. Cần duyệt độc lập và thử Windows theo [ma trận](docs/lite/FEATURE_COMPLETENESS.md).

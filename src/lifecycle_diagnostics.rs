@@ -17,11 +17,13 @@ use std::{
 const CAPACITY: usize = 256;
 const RESERVE: u64 = 2048;
 const TAIL_BYTES: u64 = 8192;
-const REPOSITORY: &str = "https://github.com/huykhue-maker/ctdozlite";
 const COMMIT: &str = env!("NHEVIO_BUILD_SHA");
-const BRANCH: &str = env!("NHEVIO_BUILD_BRANCH");
+mod admission;
+mod coverage;
+use coverage::{Coverage, Storage};
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+static UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 static FIRST_WINDOW: OnceLock<WindowMetrics> = OnceLock::new();
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static FRAMES: Aggregate = Aggregate::new();
@@ -120,6 +122,7 @@ pub enum Event {
     GroupRoster,
     FunctionalCheck,
     Anomaly,
+    SessionSummary,
 }
 
 impl Event {
@@ -300,7 +303,14 @@ struct Runtime {
     started: Instant,
     queue: Mutex<VecDeque<Pending>>,
     wake: Condvar,
-    dropping: AtomicU64,
+    reserve: Mutex<VecDeque<Pending>>,
+    reserve_ready: AtomicBool,
+    admission: admission::Admission,
+    worker: OnceLock<std::thread::Thread>,
+    done: Mutex<()>,
+    timed_out: AtomicBool,
+    output_failed: AtomicBool,
+    capped: AtomicBool,
     shutdown: AtomicBool,
     terminal: OnceLock<Event>,
     stopped: AtomicBool,
@@ -310,6 +320,7 @@ struct Runtime {
 
 #[derive(Clone, Copy)]
 struct Pending {
+    sequence: u64,
     timestamp: u64,
     elapsed_us: u64,
     event: Event,
@@ -330,7 +341,7 @@ fn micros(elapsed: Duration) -> u64 {
 
 // Read only the preference before starting the writer. Older profiles opt in
 // by default. Fail closed on unreadable or malformed settings.
-fn profile_allows_logging(profile: &Path) -> bool {
+fn profile_allows_logging(profile: &Path) -> Option<bool> {
     #[derive(serde::Deserialize)]
     struct Preference {
         #[serde(default = "default_enabled")]
@@ -341,34 +352,31 @@ fn profile_allows_logging(profile: &Path) -> bool {
     }
     match File::open(profile.join("app_settings.json")) {
         Ok(file) => serde_json::from_reader::<_, Preference>(io::BufReader::new(file))
-            .is_ok_and(|preference| preference.runtime_log_enabled),
-        Err(error) => error.kind() == io::ErrorKind::NotFound,
+            .ok()
+            .map(|preference| preference.runtime_log_enabled),
+        Err(error) => (error.kind() == io::ErrorKind::NotFound).then_some(true),
     }
 }
 
 /// Starts the file writer after the profile's single-instance lock is held.
 pub fn start(profile: &Path) {
     if std::env::var("NHEVIO_RUNTIME_LOG").is_ok_and(|v| matches!(v.as_str(), "off" | "0"))
-        || !profile_allows_logging(profile)
     {
         return;
     }
-    let Ok(random) = getrandom::u64() else { return };
-    if RUNTIME
-        .set(Runtime {
-            session: random,
-            started: Instant::now(),
-            queue: Mutex::new(VecDeque::with_capacity(CAPACITY)),
-            wake: Condvar::new(),
-            dropping: AtomicU64::new(0),
-            shutdown: AtomicBool::new(false),
-            stopped: AtomicBool::new(false),
-            idle: AtomicBool::new(false),
-            profile: AtomicU64::new(0),
-            terminal: OnceLock::new(),
-        })
-        .is_err()
-    {
+    match profile_allows_logging(profile) {
+        Some(true) => (),
+        Some(false) => return,
+        None => {
+            UNAVAILABLE.store(true, Relaxed);
+            return;
+        }
+    }
+    let Ok(random) = getrandom::u64() else {
+        UNAVAILABLE.store(true, Relaxed);
+        return;
+    };
+    if RUNTIME.set(Runtime::new(random)).is_err() {
         return;
     }
     let limit = std::env::var("NHEVIO_RUNTIME_LIMIT_MIB")
@@ -384,10 +392,9 @@ pub fn start(profile: &Path) {
         .name("nhevio-runtime-log".into())
         .spawn(move || {
             let Some(rt) = RUNTIME.get() else { return };
+            let _guard = admission::OnStop(rt);
+            let _ = rt.worker.set(std::thread::current());
             writer(rt, file);
-            let _queue = rt.queue.lock();
-            rt.stopped.store(true, Relaxed);
-            rt.wake.notify_all();
         });
     if spawned.is_err() {
         if let Some(rt) = RUNTIME.get() {
@@ -398,7 +405,32 @@ pub fn start(profile: &Path) {
 
 /// Returns whether diagnostics are active for this process.
 pub fn enabled() -> bool {
-    RUNTIME.get().is_some_and(|rt| !rt.stopped.load(Relaxed))
+    RUNTIME
+        .get()
+        .is_some_and(|rt| !rt.stopped.load(Relaxed) && !rt.shutdown.load(Relaxed))
+}
+
+/// Last writer observation, not a guarantee about the current filesystem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Disabled,
+    Unavailable,
+    Active,
+    OutputFailed,
+    Capped,
+    Stopped,
+}
+
+pub fn status() -> Status {
+    match RUNTIME.get() {
+        None if UNAVAILABLE.load(Relaxed) => Status::Unavailable,
+        None => Status::Disabled,
+        Some(rt) if rt.shutdown.load(Relaxed) => Status::Stopped,
+        Some(rt) if rt.stopped.load(Relaxed) => Status::Unavailable,
+        Some(rt) if rt.output_failed.load(Relaxed) => Status::OutputFailed,
+        Some(rt) if rt.capped.load(Relaxed) => Status::Capped,
+        Some(_) => Status::Active,
+    }
 }
 
 /// Enqueues an allowlisted event without waiting on file I/O.
@@ -436,31 +468,8 @@ fn enqueue(event: Event, work: Option<Work>) {
 }
 
 fn queue_entry(event: Event, work: Option<Work>, evidence: Option<Evidence>) {
-    let Some(rt) = RUNTIME.get() else { return };
-    let Ok(mut queue) = rt.queue.try_lock() else {
-        rt.dropping.fetch_add(1, Relaxed);
-        return;
-    };
-    if queue.len() == CAPACITY {
-        rt.dropping.fetch_add(1, Relaxed);
-        if !event.critical() {
-            return;
-        }
-        let Some(index) = queue.iter().position(|entry| !entry.event.critical()) else {
-            return;
-        };
-        queue.remove(index);
-    }
-    let is_urgent = queue.is_empty() || event.critical();
-    queue.push_back(Pending {
-        timestamp: unix_ms(),
-        elapsed_us: micros(rt.started.elapsed()),
-        event,
-        work,
-        evidence,
-    });
-    if is_urgent {
-        rt.wake.notify_one();
+    if let Some(rt) = RUNTIME.get() {
+        rt.admit(event, work, evidence);
     }
 }
 
@@ -519,16 +528,20 @@ fn finish_with(event: Event) {
     if rt.terminal.set(event).is_err() {
         return;
     }
-    let Ok(queue) = rt.queue.lock() else { return };
+    let done = rt.done.lock().unwrap_or_else(|e| e.into_inner());
     rt.shutdown
         .store(true, std::sync::atomic::Ordering::Release);
-    rt.wake.notify_all();
-    // The writer releases the queue lock before file I/O and signals again after flushing.
-    let _completion = rt
+    rt.signal();
+    if let Ok((_guard, wait)) = rt
         .wake
-        .wait_timeout_while(queue, Duration::from_millis(500), |_| {
+        .wait_timeout_while(done, Duration::from_millis(500), |_| {
             !rt.stopped.load(Relaxed)
-        });
+        })
+    {
+        if wait.timed_out() {
+            rt.timed_out.store(true, Relaxed);
+        }
+    }
 }
 
 struct Aggregate {
@@ -638,6 +651,7 @@ fn writer(rt: &Runtime, mut file: LogFile) {
     let mut idle_memory_steps = 0_u8;
     let mut idle = false;
     let mut pending = Vec::with_capacity(CAPACITY);
+    let mut coverage = Coverage::default();
     loop {
         let now = Instant::now();
         let stopping = rt.shutdown.load(std::sync::atomic::Ordering::Acquire);
@@ -650,8 +664,11 @@ fn writer(rt: &Runtime, mut file: LogFile) {
             return;
         };
         let stopping = stopping || rt.shutdown.load(std::sync::atomic::Ordering::Acquire);
-        let urgent = queue.iter().any(|entry| entry.event.critical());
-        let flush = stopping || urgent || now.duration_since(last_flush) >= Duration::from_secs(5);
+        let urgent = rt.reserve_ready.load(std::sync::atomic::Ordering::Acquire)
+            || queue.iter().any(|entry| entry.event.critical());
+        let flush = stopping
+            || urgent
+            || (!queue.is_empty() && now.duration_since(last_flush) >= Duration::from_secs(5));
         if !flush && !due {
             let delay = if queue.is_empty() {
                 sample_wait
@@ -659,15 +676,19 @@ fn writer(rt: &Runtime, mut file: LogFile) {
                 sample_wait
                     .min(Duration::from_secs(5).saturating_sub(now.duration_since(last_flush)))
             };
-            let _unused = rt.wake.wait_timeout(queue, delay);
+            drop(queue);
+            std::thread::park_timeout(delay);
             continue;
         }
         pending.extend(queue.drain(..));
         drop(queue);
+        rt.drain_reserve(&mut pending, stopping);
 
+        let before = file.storage.errors();
         let previous_unclean = file.take_previous_unclean(rt.session).unwrap_or(false);
         for entry in pending.drain(..) {
-            let fields = entry.work.map_or_else(
+            coverage.observe(&entry);
+            let mut fields = entry.work.map_or_else(
                 || {
                     if let Some(evidence) = entry.evidence {
                         let mut fields = json!(evidence);
@@ -683,6 +704,7 @@ fn writer(rt: &Runtime, mut file: LogFile) {
                 },
                 |w| json!(w),
             );
+            fields["attempt_seq"] = json!(entry.sequence);
             file.write_at(
                 rt.session,
                 entry.event,
@@ -750,7 +772,7 @@ fn writer(rt: &Runtime, mut file: LogFile) {
             })).ok();
             let drain_budget = DRAIN_BUDGET.swap(0, Relaxed);
             let frame_buckets = FRAME_BUCKETS.each_ref().map(|slot| slot.swap(0, Relaxed));
-            let dropped = rt.dropping.swap(0, Relaxed);
+            let dropped = rt.admission.interval_drops();
             file.write(rt.session, Event::Aggregate, json!({
                 "gui_updates":FRAMES.drain(),"drain":DRAIN.drain(),"texture_uploads":TEXTURES.drain(),
                 "image_stages":images::drain(),
@@ -762,13 +784,15 @@ fn writer(rt: &Runtime, mut file: LogFile) {
                 "frame_p95_upper_ms":percentile_upper_ms(&frame_buckets, 95, 20),
                 "frame_p99_upper_ms":percentile_upper_ms(&frame_buckets, 99, 100),
                 "wasm_calls":WASM.drain(),"wasm_errors":WASM_FAILURES.swap(0, Relaxed),
-                "drain_budget_hits":drain_budget,"dropped_records":dropped
+                "drain_budget_hits":drain_budget,"dropped_records":dropped,
+                "admission":rt.admission.snapshot(), "storage":file.storage
             })).ok();
             if (drain_budget >= 8
                 || idle_memory_steps >= 3
                 || (comparable && cpu_pct.is_some_and(|p| p >= 5.0)))
                 && last_anomaly.is_none_or(|t| t.elapsed() >= Duration::from_secs(300))
             {
+                coverage.anomalies += 1;
                 file.write(rt.session, Event::Anomaly, json!({
                     "reason": if drain_budget >= 8 {"gui_backlog_indicator"}
                         else if idle_memory_steps >= 3 {"persistent_private_bytes_growth_while_idle"}
@@ -782,6 +806,10 @@ fn writer(rt: &Runtime, mut file: LogFile) {
             last_sample = Some(now);
         }
         if stopping {
+            // Account for the final event batch before describing its coverage.
+            let _ = file.close_batch();
+            let summary = coverage.summary(rt, &file.storage);
+            let _ = file.write(rt.session, Event::SessionSummary, summary);
             // This is the final row so the next launch can classify the previous session from the tail.
             if let Some(event) = rt.terminal.get() {
                 file.write(rt.session, *event, Value::Null).ok();
@@ -790,6 +818,9 @@ fn writer(rt: &Runtime, mut file: LogFile) {
             return;
         }
         let _ = file.close_batch();
+        rt.capped.store(file.capped, Relaxed);
+        rt.output_failed
+            .store(file.storage.errors() != before, Relaxed);
         last_flush = now;
     }
 }
@@ -800,6 +831,9 @@ pub struct LogFile {
     limit: u64,
     capped: bool,
     checked_previous: bool,
+    check_cap: bool,
+    batch_rows: u64,
+    storage: Storage,
     batch: Option<(BufWriter<File>, u64)>,
 }
 impl LogFile {
@@ -810,6 +844,9 @@ impl LogFile {
             limit,
             capped: false,
             checked_previous: false,
+            check_cap: true,
+            batch_rows: 0,
+            storage: Storage::default(),
             batch: None,
         }
     }
@@ -819,8 +856,9 @@ impl LogFile {
         if self.checked_previous {
             return Ok(false);
         }
+        let tail = self.tail().inspect_err(|_| self.storage.tail_errors += 1)?;
         self.checked_previous = true;
-        let Some(last) = self.tail()? else {
+        let Some(last) = tail else {
             return Ok(false);
         };
         Ok(last["session_id"]
@@ -835,11 +873,18 @@ impl LogFile {
     }
 
     fn tail(&self) -> io::Result<Option<Value>> {
-        if fs::symlink_metadata(&self.path).is_ok_and(|meta| !meta.is_file()) {
-            return Ok(None);
+        if self
+            .path
+            .parent()
+            .is_some_and(|dir| fs::symlink_metadata(dir).is_ok_and(|meta| !meta.is_dir()))
+            || fs::symlink_metadata(&self.path).is_ok_and(|meta| !meta.is_file())
+        {
+            return Err(io::Error::other("invalid log target"));
         }
-        let Ok(mut file) = OpenOptions::new().read(true).open(&self.path) else {
-            return Ok(None);
+        let mut file = match OpenOptions::new().read(true).open(&self.path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
         };
         let length = file.metadata()?.len();
         file.seek(SeekFrom::Start(length.saturating_sub(TAIL_BYTES)))?;
@@ -872,6 +917,32 @@ impl LogFile {
         fields: Value,
         subsystem: Option<&str>,
     ) -> io::Result<()> {
+        let result = self.try_write(session, event, timestamp, fields, subsystem);
+        if result.is_err() {
+            self.storage.failed_writes += 1;
+            self.fail_batch();
+        } else if self.capped {
+            self.storage.capped_rows += 1;
+        } else {
+            self.batch_rows += 1;
+        }
+        result
+    }
+
+    fn fail_batch(&mut self) {
+        self.storage.unconfirmed_batch_rows += std::mem::take(&mut self.batch_rows);
+        self.capped = false;
+        self.check_cap = true;
+    }
+
+    fn try_write(
+        &mut self,
+        session: u64,
+        event: Event,
+        timestamp: u64,
+        fields: Value,
+        subsystem: Option<&str>,
+    ) -> io::Result<()> {
         let (mut file, len) = match self.batch.take() {
             Some(open) => open,
             None => {
@@ -888,7 +959,6 @@ impl LogFile {
             Err(error) => {
                 // After partial I/O, the next batch must reopen and inspect the actual tail.
                 let _ = file.into_parts();
-                self.capped = false;
                 Err(error)
             }
         }
@@ -902,7 +972,10 @@ impl LogFile {
         if result.is_err() {
             // Drop would otherwise attempt to write the remaining buffered bytes again.
             let _ = buffer.into_parts();
-            self.capped = false;
+            self.storage.flush_errors += 1;
+            self.fail_batch();
+        } else {
+            self.storage.flushed_rows += std::mem::take(&mut self.batch_rows);
         }
         result
     }
@@ -937,7 +1010,7 @@ impl LogFile {
         Ok((file, metadata.len()))
     }
 
-    fn separate_torn_row(&self, file: &mut File, len: u64) -> io::Result<u64> {
+    fn separate_torn_row(&mut self, file: &mut File, len: u64) -> io::Result<u64> {
         if len == 0 || len >= self.limit || self.capped {
             return Ok(len);
         }
@@ -948,6 +1021,7 @@ impl LogFile {
         const TORN: &[u8] = b" [incomplete]\n";
         if byte[0] != b'\n' && len + TORN.len() as u64 <= self.limit {
             file.write_all(TORN)?;
+            self.storage.torn_separated += 1;
             return Ok(len + TORN.len() as u64);
         }
         Ok(len)
@@ -964,10 +1038,17 @@ impl LogFile {
         fields: Value,
         subsystem: Option<&str>,
     ) -> io::Result<u64> {
+        let prior = if len != 0 && (self.check_cap || event == Event::StartupBegin) {
+            self.tail()?
+        } else {
+            None
+        };
+        self.check_cap = false;
         if len == 0 {
             self.capped = false;
             let header = header();
             if header.len() as u64 + RESERVE >= self.limit {
+                self.capped = true;
                 return Ok(len);
             }
             file.write_all(header.as_bytes())?;
@@ -977,26 +1058,23 @@ impl LogFile {
                 file.write_all(&recreated)?;
                 len += recreated.len() as u64;
             }
-        } else if self.capped {
-            return Ok(len);
-        } else if event == Event::StartupBegin {
-            let prior = self.tail()?;
-            if prior
+        } else if self.capped
+            || prior
                 .as_ref()
                 .is_some_and(|last| last["event"] == "LOG_LIMIT_REACHED")
-            {
-                self.capped = true;
-                return Ok(len);
-            }
-            if !prior.as_ref().is_some_and(|last| {
+        {
+            self.capped = true;
+            return Ok(len);
+        } else if event == Event::StartupBegin
+            && !prior.as_ref().is_some_and(|last| {
                 last["build_commit"] == COMMIT
                     && last["product_version"] == crate::branding::VERSION
-            }) {
-                let boundary = format!("\n```\n\n### Build changed\n\n{}```jsonl\n", identity());
-                if len + boundary.len() as u64 <= self.limit.saturating_sub(RESERVE) {
-                    file.write_all(boundary.as_bytes())?;
-                    len += boundary.len() as u64;
-                }
+            })
+        {
+            let boundary = format!("\n```\n\n### Build changed\n\n{}```jsonl\n", identity());
+            if len + boundary.len() as u64 <= self.limit.saturating_sub(RESERVE) {
+                file.write_all(boundary.as_bytes())?;
+                len += boundary.len() as u64;
             }
         }
         let row = row(session, event, timestamp, fields, subsystem)?;
@@ -1006,7 +1084,7 @@ impl LogFile {
                 session,
                 Event::LogLimitReached,
                 timestamp,
-                json!({"limit_bytes":self.limit}),
+                json!({"limit_bytes":self.limit, "coverage":"partial", "reason":"file_cap", "subsequent_events":"not_collected_until_recreated"}),
                 None,
             )?;
             if len + marker.len() as u64 <= self.limit {
@@ -1039,7 +1117,7 @@ fn row(
 fn identity() -> String {
     use std::fmt::Write as _;
     let mut s = format!(
-        "Repository: {REPOSITORY}\n\nBranch: {BRANCH}\n\nCommit: {COMMIT}\n\nVersion: {}\n\nBuild Unix seconds: {}\n\nSource state: {}\n\nTarget: {}\n\nProfile: {}\n\nFeatures: {}\n\nRust: {}\n\nSchema: 1\n\nInstrumentation: 1\n\n",
+        "Commit: {COMMIT}\n\nVersion: {}\n\nBuild Unix seconds: {}\n\nSource state: {}\n\nTarget: {}\n\nProfile: {}\n\nFeatures: {}\n\nRust: {}\n\nSchema: 1\n\nInstrumentation: 2\n\n",
         crate::branding::VERSION,
         env!("NHEVIO_BUILD_UNIX"),
         env!("NHEVIO_BUILD_SOURCE_STATE"),
@@ -1048,34 +1126,21 @@ fn identity() -> String {
         env!("NHEVIO_BUILD_FEATURES"),
         env!("NHEVIO_BUILD_RUST")
     );
-    if BRANCH != "unavailable" {
-        let _ = writeln!(s, "Branch URL: {REPOSITORY}/tree/{BRANCH}\n");
-    } else {
-        s.push_str("Branch URL unavailable (detached or missing Git metadata).\n\n");
-    }
     if COMMIT != "unavailable" {
-        let _ = writeln!(s, "Source: {REPOSITORY}/tree/{COMMIT}\n");
-        for doc in [
-            "AGENTS.md",
-            "PROJECT_SPEC.md",
-            "HANDOVER.md",
-            "PERFORMANCE_BASELINE.md",
-            "KNOWN_ISSUES.md",
-            "RUNTIME_LOG_SPEC.md",
-            "OBSERVABILITY_MAP.md",
-        ] {
-            let _ = writeln!(s, "- [{doc}]({REPOSITORY}/blob/{COMMIT}/{doc})");
+        let _ = writeln!(
+            s,
+            "Source references in the project repository (relative):\n"
+        );
+        for doc in ["RUNTIME_LOG_SPEC.md", "OBSERVABILITY_MAP.md"] {
+            let _ = writeln!(s, "- `/blob/{COMMIT}/{doc}`");
         }
-        s.push('\n');
-    } else {
-        s.push_str("Pinned links unavailable (build Git commit could not be resolved).\n\n");
     }
     s
 }
 
 fn header() -> String {
     format!(
-        "# Nhevio Runtime Log\n\nCustomized by Nguyễn Huy Khuê. Upstream ctdoteam1110 and contributors, MIT OR Apache-2.0.\n\n{}\n{}\n\n## Hardware and environment\n\n{}\n\nSee RUNTIME_LOG_SPEC.md for data sources and the reasons unavailable counters are null.\n\n## Runtime Records\n\n```jsonl\n",
+        "# Nhevio Runtime Log\n\nLocal diagnostics only. Coverage is partial. MIT OR Apache-2.0.\n\n{}\n{}\n\n## Hardware and environment\n\n{}\n\nSee RUNTIME_LOG_SPEC.md for data sources and the reasons unavailable counters are null.\n\n## Runtime Records\n\n```jsonl\n",
         identity(),
         include_str!("../docs/runtime-ai-instructions.md"),
         environment()
@@ -1351,14 +1416,20 @@ mod tests {
         let mut batch = BufWriter::new(OpenOptions::new().write(true).open("/dev/full").unwrap());
         batch.write_all(b"pending diagnostic record\n").unwrap();
         log.batch = Some((batch, 26));
+        log.batch_rows = 1;
         log.capped = true;
 
         let error = log.close_batch().unwrap_err();
         assert_eq!(error.raw_os_error(), Some(libc::ENOSPC));
         assert!(log.batch.is_none());
         assert!(!log.capped);
+        assert_eq!(log.storage.flush_errors, 1);
+        assert_eq!(log.storage.unconfirmed_batch_rows, 1);
+        assert_eq!(log.storage.flushed_rows, 0);
 
         log.event(1, Event::Resume).unwrap();
+        assert_eq!(log.storage.flushed_rows, 1);
+        assert_eq!(log.storage.flush_errors, 1);
         let body = fs::read_to_string(&log.path).unwrap();
         assert!(body.contains("\"event\":\"RESUME\""));
         assert!(!body.contains("pending diagnostic record"));
@@ -1439,3 +1510,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod contention;

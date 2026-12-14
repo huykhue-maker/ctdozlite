@@ -24,6 +24,9 @@ Các chuỗi event và operation là API báo cáo. Duy trì bảng khi đổi h
 | STARTUP_BEGIN.environment.platform.primary_adapter_vendor, FIRST_WINDOW_VISIBLE.window | `src/lifecycle_diagnostics.rs` → `primary_adapter_vendor`, `first_window` và `src/gui.rs` → `update` | Hãng adapter màn hình chính, API và phiên bản GL từ glow, scale gốc của viewport. Đối chiếu Standard trên desktop với HARDWARE.json. Không quy hoạt động cho GPU cụ thể. |
 | PANIC_OBSERVED, GUI_EXIT_ERROR, CRASH_DETECTED, ABNORMAL_TERMINATION, LOG_RECREATED, LOG_LIMIT_REACHED, ANOMALY | `src/main.rs`, `src/lifecycle_diagnostics.rs` | Fixed enum, ký hiệu bounded tail, cap và batch. Test phân loại lỗi GUI và panic, lỗi lưu trữ, phục hồi, cap và dữ liệu giả nhạy cảm. |
 | NETWORK_AUTHENTICATION_REFUSED, NETWORK_ACCESS_REFUSED, NETWORK_BACKOFF_REQUESTED, ws_outbound_queued | `src/session.rs`, `src/socket.rs` | Quyết định mạng nền theo thế hệ phiên và độ sâu hàng đợi gửi active. Fixture HTTP/WebSocket loopback xác minh từ chối, cooldown, resume và cursor. |
+| attempt_seq, admission, dropped_records | `src/lifecycle_diagnostics/admission.rs::admit`, `push`, `drain_reserve` | Thứ tự thử cục bộ, từ chối do bận/đầy/đóng và số mục bị thay. `admission::tests` ép đầy cả hai vùng; `nhevio_diagnostics_regressions` dùng 8 producer × 2.000 lượt và đối chiếu bộ đếm với hàng thực. |
+| SESSION_SUMMARY, storage, LOG_LIMIT_REACHED | `src/lifecycle_diagnostics.rs::writer`, `LogFile`, `coverage.rs` | Chỉ quan sát trước hàng kết thúc. Kiểm soát đồng bộ/ép khóa, lỗi đường dẫn, chạm giới hạn và timeout trong `lifecycle_diagnostics::contention`; ENOSPC trên Linux trong `full_storage_discards_failed_batch_and_allows_next_event`. Đọc cả hàng cuối và source_state. |
+| Trạng thái Chẩn đoán | `src/main.rs` → `lifecycle_diagnostics::start/status` → `src/gui/modals.rs` | `runtime_log_preference` tách tắt khỏi tùy chọn hỏng. Không ghi gì nếu không khởi tạo. Trạng thái đầu ra là lô gần nhất; chưa thử GUI Windows. |
 
 Instrumentation chưa có trong bảng cần được kiểm chứng trước khi thêm. Ưu tiên cache tin/ảnh ngoài LRU texture, media theo phiên, độ phủ cây tiến trình, SQLite contention và các phép đo resource theo từng trạng thái.
 
@@ -50,3 +53,17 @@ Tra tại `git show <build_commit>:<path>` của đúng hàng. Dùng `git grep -
 | v2_completion | `src/history_sync/v2.rs::V2Progress::result` | Từ chối báo hoàn tất khi còn công việc hoặc thiếu metadata. |
 
 Hồi quy tổng hợp gồm `rc10_functional`, `rc10_cache_failure`, `rc10_correctness_log`, `rc10_store`, `rc10_v2` và `message_identity_integration`. Không có đối chiếu toàn bộ lịch sử, theo dõi nội dung hay xác nhận đọc từ phía người nhận.
+
+## Chỉ số Developer TestKit
+
+- **TestKit riêng**: `tools/windows-testkit/src/collector.rs::Collector::collect` ghép theo PID + thời điểm tạo trong RAM. `report.rs::matched_interval` và `observed_private_bytes` gác số liệu UI, tóm tắt, so sánh và biểu đồ qua `scenario.rs`. Biểu đồ ngắt tại khoảng thiếu và ranh giới pha. Thử `cpu_summaries_exclude_partial_intervals_but_keep_raw_observations` và `comparisons_reject_cross_attempt_and_incomplete_data`. Chỉ nhận diện tiến trình quan sát được. Media fixture dùng CPU và peak commit của Job Object riêng, không đo trực tiếp từng tiến trình con của cuộc gọi thật.
+- **Giới hạn**: histogram callback GUI và drain không phải FPS hay nguyên nhân chặn. Số event xử lý và độ sâu WebSocket không đo tuổi hay độ sâu mọi hàng đợi. Span SQLite bắt đầu giao dịch, commit và rollback không tách thời gian bận khóa khỏi I/O và không phủ từng truy vấn. Bộ đếm tải/giải mã ảnh không phải độ trễ từng bước; kích thước LRU và RGBA ước tính không phải VRAM. Tín hiệu resume/reconnect không xác nhận Windows đã ngủ. TestKit ghi GPU engine cao nhất theo mẫu, bộ nhớ adapter là dung lượng, pin là mức xả toàn hệ thống khi đủ điều kiện. Chưa đo mức tiêu thụ điện riêng ứng dụng hay frame được trình bày.
+
+## Dịch tin và callback
+
+- `translation_dispatch`, `translation_callback` tại `src/gui/translation.rs`: chặn sai phiên, hội thoại đã khóa, ID trống, nhiều ứng viên, tin bị sửa/ẩn và lỗi worker. Ticket là cấu trúc nội bộ, không được serialize vào log. Chỉ ghi tên kiểm tra, phân loại và số thao tác. Thành công trong fixture nghĩa là chỉ cập nhật đúng bản ghi hiện hành; không xác nhận chất lượng bản dịch, mạng dịch vụ hoặc chính sách máy chủ.
+- `local_history_callback`: `src/gui.rs::request_local_history` → `src/gui/worker.rs::LoadLocalHistory` → `src/store.rs::hydrate_search_page` → `src/gui.rs::LocalHistoryLoaded`. Trang sai hội thoại hoặc loại direct/group bị chặn trước khi ghép. Fixture `local_history_callback_refuses_stored_group_page_for_live_direct_conversation` dùng SQLite thật và hai loại hội thoại tổng hợp.
+
+## Ranh giới chưa có tín hiệu riêng
+
+Danh thiếp (`chat/contact.rs`), phiếu (`gui/poll_card.rs`), bố trí album (`gui/messages.rs`), `LinkPreviewReady`, quyền sở hữu nháp/tệp ở `gui/attachments.rs` và thao tác cuộn tới tin tìm thấy chưa có bằng chứng runtime riêng cho mọi nhánh. Ưu tiên fixture hoặc quan sát Windows có kiểm soát. Không dùng sự im lặng của log để kết luận thành công.

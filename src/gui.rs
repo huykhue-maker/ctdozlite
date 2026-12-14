@@ -33,6 +33,7 @@ mod reactions_dialog;
 mod send_result;
 mod stickers;
 mod theme;
+mod translation;
 #[cfg(target_os = "linux")]
 mod tray;
 #[cfg(windows)]
@@ -750,6 +751,7 @@ pub enum BackupImageError {
 pub struct LocalHistoryRequest {
     account: String,
     thread_id: String,
+    group: bool,
     epoch: u64,
     sequence: u64,
     message: Option<String>,
@@ -760,6 +762,7 @@ impl LocalHistoryRequest {
         Self {
             account: account.into(),
             thread_id: thread_id.into(),
+            group: false,
             epoch,
             sequence,
             message: None,
@@ -951,11 +954,8 @@ pub enum GuiEvent {
     },
     LinkPreviewReady(crate::chat::LinkMetadata),
     MessageTranslated {
-        thread_id: String,
-        msg_id: String,
-        text: String,
-        /// Generation lúc request được gửi; stale completion bị bỏ qua.
-        generation: u64,
+        ticket: std::sync::Arc<translation::Ticket>,
+        outcome: translation::Outcome,
     },
     GroupMembersLoaded {
         group_id: String,
@@ -2395,10 +2395,7 @@ pub struct ZaloGuiApp {
     reaction_banner_mark: (String, crate::reactions::BannerMark),
     link_metadata_cache: HashMap<String, crate::chat::LinkMetadata>,
     loading_link_previews: HashSet<String>,
-    /// Tin đang chờ dịch (translate_request_key) → disable menu Dịch.
-    translate_pending: HashSet<String>,
-    /// Generation mới nhất của mỗi request dịch → bỏ stale completion.
-    translate_generation: HashMap<String, u64>,
+    translations: Vec<std::sync::Arc<translation::Ticket>>,
     dismissed_link_preview_for: String,
     friend_status_map: HashMap<String, crate::chat::FriendshipStatus>,
     checking_friend_status: HashSet<String>,
@@ -2922,8 +2919,7 @@ impl ZaloGuiApp {
             reaction_banner_mark: (String::new(), Default::default()),
             link_metadata_cache: HashMap::new(),
             loading_link_previews: HashSet::new(),
-            translate_pending: HashSet::new(),
-            translate_generation: HashMap::new(),
+            translations: Vec::new(),
             dismissed_link_preview_for: String::new(),
             friend_status_map: HashMap::new(),
             checking_friend_status: HashSet::new(),
@@ -4225,7 +4221,7 @@ impl ZaloGuiApp {
         if message.is_none() && self
             .local_history_request
             .as_ref()
-            .is_some_and(|r| r.targets(&self.user_uin, &thread.id, epoch))
+            .is_some_and(|r| r.group == thread.is_group && r.targets(&self.user_uin, &thread.id, epoch))
         {
             return false;
         }
@@ -4236,6 +4232,7 @@ impl ZaloGuiApp {
             epoch,
             self.local_history_sequence,
         );
+        request.group = thread.is_group;
         request.message = message;
         if worker.send(WorkerCmd::LoadLocalHistory(request.clone())).is_ok() {
             self.local_history_request = Some(request);
@@ -4781,6 +4778,7 @@ impl ZaloGuiApp {
     /// Drop unsent payloads and view grants when the profile or local history changes.
     /// A refresh of the same signed-in account keeps its current work.
     fn reset_account_composer(&mut self) {
+        self.translations.clear();
         self.input_message.clear();
         self.replying_to = None;
         self.editing_message = None;
@@ -5223,20 +5221,36 @@ impl ZaloGuiApp {
                 }
                 GuiEvent::StartupThreadsLoaded { .. } => {}
                 GuiEvent::LocalHistoryLoaded { request, thread } => {
+                    use crate::lifecycle_diagnostics::{Check, Finding};
+                    let check = Check::LocalHistoryCallback { exact: request.message.is_some() };
                     let Some(selected) = self.threads.get(self.selected_thread_index) else {
+                        check.emit(Finding::Stale, None);
                         continue;
                     };
-                    if !self.is_logged_in
-                        || self.is_thread_hidden_locked(&selected.id, selected.presentation.hidden)
+                    if !self.is_logged_in || request.group != selected.is_group
                         || !request.is_current(
-                        self.local_history_request.as_ref(),
-                        &self.user_uin,
-                        &selected.id,
-                        crate::account_manager::account_epoch(),
-                    ) {
+                            self.local_history_request.as_ref(),
+                            &self.user_uin,
+                            &selected.id,
+                            crate::account_manager::account_epoch(),
+                        )
+                    {
+                        check.emit(Finding::Stale, None);
+                        continue;
+                    }
+                    if self.is_thread_hidden_locked(&selected.id, selected.presentation.hidden) {
+                        check.emit(Finding::Rejected, None);
                         continue;
                     }
                     if let Some(page) = thread {
+                        // A fresh SQLite page has not seen the live conversation's kind.
+                        // Never let its metadata or rows change the owner of the selected chat.
+                        if page.id != request.thread_id || page.is_group != request.group {
+                            check.emit(Finding::Conflict, None);
+                            self.local_history_failed = true;
+                            self.show_toast("Lịch sử lưu trên máy không khớp với hội thoại đã chọn.");
+                            continue;
+                        }
                         ensure_cjk_font(ctx, thread_texts(std::slice::from_ref(&page)));
                         let selected = &mut self.threads[self.selected_thread_index];
                         let outside = page.messages.len() > crate::store::MessageStore::PRELOAD_MSGS;
@@ -5245,6 +5259,7 @@ impl ZaloGuiApp {
                             self.focus_stored_message(key, outside);
                         }
                     } else {
+                        check.emit(Finding::Failed, None);
                         self.local_history_failed = true;
                         self.show_toast(
                             "Không tải được tin nhắn đã lưu. Chọn lại hội thoại để thử lại.",
@@ -6776,32 +6791,8 @@ impl ZaloGuiApp {
                         self.persist_threads_async();
                     }
                 }
-                GuiEvent::MessageTranslated {
-                    thread_id,
-                    msg_id,
-                    text,
-                    generation,
-                } => {
-                    let key = crate::chat::translate_request_key(&thread_id, &msg_id);
-                    // Bỏ completion cũ (user đã bấm Dịch lại với target khác).
-                    if self.translate_generation.get(&key).copied().unwrap_or(0) != generation {
-                        return;
-                    }
-                    self.translate_generation.remove(&key);
-                    self.translate_pending.remove(&key);
-                    if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
-                        if let Some(m) = t
-                            .messages
-                            .iter_mut()
-                            .find(|m| crate::message_navigation::message_matches_reference(m, &msg_id))
-                        {
-                            // Từ chối kết quả tới sau khi tin đã vanish.
-                            if crate::chat::is_vanished_message(m) {
-                                return;
-                            }
-                            m.translation = Some(text);
-                        }
-                    }
+                GuiEvent::MessageTranslated { ticket, outcome } => {
+                    self.finish_translation(ticket, outcome);
                 }
                 GuiEvent::GroupMembersLoaded { group_id, ticket, result } => {
                     use crate::chat::roster::Fetch;

@@ -1787,13 +1787,16 @@ impl ZaloGuiApp {
                         if query.chars().count() >= 2 && !pin_query_matched {
                             let mut hits = Vec::new();
                             let mut loaded = Vec::new();
+                            let search_now_ms = chrono::Utc::now().timestamp_millis();
                             // RAM scan trước (nhanh, giữ hành vi cũ).
                             for t in &self.threads {
                                 if self.is_thread_hidden_locked(&t.id, t.presentation.hidden) {
                                     continue;
                                 }
                                 for m in t.messages.iter().rev() {
-                                    if matches_vn_query(&m.text, &query, &query_folded) {
+                                    if matches_vn_query(&m.text, &query, &query_folded)
+                                        && search::searchable(t, m, search_now_ms)
+                                    {
                                         loaded.push((t.id.as_str(), m.storage_message_id()));
                                         hits.push(MessageHit {
                                             thread_id: t.id.clone(),
@@ -1822,9 +1825,9 @@ impl ZaloGuiApp {
                             if use_db || hits.len() < search::LIMIT {
                                 let db = crate::store::db_path_for_account(&self.user_uin);
                                 if let Ok(st) = crate::store::MessageStore::open_no_migrate(&db) {
-                                    if let Ok(db_hits) = st.search_messages_advanced(&pq, search::LIMIT) {
+                                    if let Ok(db_hits) = st.search_messages_with_owner(&pq, search::LIMIT) {
                                         search::append_stored(
-                                            &mut hits, &loaded, &self.threads, db_hits,
+                                            &mut hits, &loaded, &self.threads, db_hits, search_now_ms,
                                             |t| self.is_thread_hidden_locked(&t.id, t.presentation.hidden),
                                         );
                                     }
@@ -7698,9 +7701,7 @@ impl ZaloGuiApp {
                                                             let ts_ms = crate::clock::normalize_ts_ms(msg.ts);
                                                             v.remaining_ms(ts_ms, vanish_now_ms)
                                                         }),
-                                                        self.translate_pending.contains(
-                                                            &crate::chat::translate_request_key(&thread_id, &msg.id),
-                                                        ),
+                                                        translation::pending(&self.translations, &thread_id, is_group, msg.storage_message_id()),
                                                         #[cfg(feature = "full")]
                                                         self.doc_previews.get_text(&msg.id).as_deref(),
                                                         #[cfg(not(feature = "full"))]
@@ -8291,34 +8292,7 @@ impl ZaloGuiApp {
                                     }
                                 }
                                 BubbleAction::TranslateFrom(source) => {
-                                    let key = crate::chat::translate_request_key(&thread_id, &m.id);
-                                    // Guard: đang pending → không gửi trùng.
-                                    if self.translate_pending.contains(&key) {
-                                        self.show_toast("⏳ Đang dịch tin này…");
-                                    } else {
-                                        let generation = self
-                                            .translate_generation
-                                            .get(&key)
-                                            .copied()
-                                            .unwrap_or(0)
-                                            .wrapping_add(1);
-                                        self.translate_generation.insert(key.clone(), generation);
-                                        self.translate_pending.insert(key);
-                                        self.show_toast("🌐 Đang dịch…");
-                                        if let Some(tx) = WORKER_TX.get() {
-                                            let _ = tx.send(WorkerCmd::TranslateMessage {
-                                                thread_id: thread_id.clone(),
-                                                msg_id: m.id.clone(),
-                                                text: m.text.clone(),
-                                                target_lang: self
-                                                    .settings
-                                                    .translate_target
-                                                    .clone(),
-                                                source_lang: source.to_string(),
-                                                generation,
-                                            });
-                                        }
-                                    }
+                                    self.request_translation(&thread_id, is_group, &m, source);
                                 }
                             }
                         }

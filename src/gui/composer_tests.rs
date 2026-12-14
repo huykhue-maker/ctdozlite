@@ -272,3 +272,261 @@ fn removing_selection_does_not_load_a_locked_neighbors_draft() {
         assert!(app.replying_to.is_none() && app.pending_attachments.is_empty());
     });
 }
+
+fn translation_target(text: &str) -> Thread {
+    Thread {
+        id: "a".into(),
+        messages: vec![ChatMessage {
+            id: "msg-a".into(),
+            text: text.into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+fn previous_translation(app: &mut ZaloGuiApp) -> GuiEvent {
+    let message = app.threads[0].messages[0].clone();
+    let ticket = app.begin_translation("a", false, &message).unwrap();
+    GuiEvent::MessageTranslated {
+        ticket,
+        outcome: translation::Outcome::Translated("PRIVATE_TRANSLATION".into()),
+    }
+}
+
+#[test]
+fn translation_callback_cannot_cross_accounts_with_identical_ids_and_body() {
+    isolated(|app, ctx| {
+        app.threads = vec![translation_target("source")];
+        let late = previous_translation(app);
+        dispatch(app, ctx, login("account-b"));
+        app.threads = vec![translation_target("source")];
+        let current = previous_translation(app);
+        dispatch(app, ctx, late);
+        assert!(app.threads[0].messages[0].translation.is_none());
+        assert_eq!(app.translations.len(), 1);
+        dispatch(app, ctx, current);
+        assert_eq!(
+            app.threads[0].messages[0].translation.as_deref(),
+            Some("PRIVATE_TRANSLATION")
+        );
+        assert!(app.translations.is_empty());
+    });
+}
+
+#[test]
+fn translation_callback_cannot_restore_recalled_content() {
+    isolated(|app, ctx| {
+        app.threads = vec![translation_target("source")];
+        let late = previous_translation(app);
+        app.threads[0].messages[0].text = "[Tin nhắn đã thu hồi]".into();
+        dispatch(app, ctx, late);
+        assert!(app.threads[0].messages[0].translation.is_none());
+    });
+}
+
+#[test]
+fn translation_callback_only_targets_the_selected_message_not_an_alias() {
+    isolated(|app, ctx| {
+        app.threads = vec![translation_target("source")];
+        let late = previous_translation(app);
+        app.threads[0].messages.insert(
+            0,
+            ChatMessage {
+                id: "other".into(),
+                client_message_id: "msg-a".into(),
+                text: "source".into(),
+                ..Default::default()
+            },
+        );
+        dispatch(app, ctx, late);
+        assert!(app.threads[0].messages[0].translation.is_none());
+        assert_eq!(
+            app.threads[0].messages[1].translation.as_deref(),
+            Some("PRIVATE_TRANSLATION")
+        );
+    });
+}
+
+#[test]
+fn translation_callback_rejects_edited_deleted_expired_ambiguous_or_locked_rows() {
+    isolated(|app, ctx| {
+        for condition in 0..8 {
+            app.threads = vec![translation_target("source")];
+            let late = previous_translation(app);
+            let thread = &mut app.threads[0];
+            match condition {
+                0 => thread.messages[0].text = "edited".into(),
+                1 => thread.messages[0].text = "[Tin nhắn đã bị xóa]".into(),
+                2 => {
+                    crate::chat::apply_vanish_expiry(&mut thread.messages[0]);
+                }
+                3 => thread.messages.push(thread.messages[0].clone()),
+                4 => thread.is_group = true,
+                5 => app.app_locked = true,
+                6 => {
+                    thread.messages[0].ts = 1_700_000_000_000;
+                    thread.vanish = Some(crate::chat::VanishSetting {
+                        duration_sec: 1,
+                        started_at_sec: 1_700_000_000,
+                    });
+                }
+                _ => thread.messages[0].backup_local_id = Some("replaced".into()),
+            }
+            dispatch(app, ctx, late);
+            assert!(app.translations.is_empty());
+            assert!(
+                app.threads[0]
+                    .messages
+                    .iter()
+                    .all(|m| m.translation.is_none()),
+                "case {condition}"
+            );
+            app.app_locked = false;
+        }
+    });
+}
+
+#[test]
+fn translation_callback_retry_retires_only_the_matching_request() {
+    isolated(|app, ctx| {
+        app.threads = vec![translation_target("source")];
+        let message = app.threads[0].messages[0].clone();
+        let ticket = app.begin_translation("a", false, &message).unwrap();
+        assert!(app.begin_translation("a", false, &message).is_none());
+        dispatch(
+            app,
+            ctx,
+            GuiEvent::MessageTranslated {
+                ticket: ticket.clone(),
+                outcome: translation::Outcome::Failed,
+            },
+        );
+        assert!(app.translations.is_empty());
+        let retry = app.begin_translation("a", false, &message).unwrap();
+        dispatch(
+            app,
+            ctx,
+            GuiEvent::MessageTranslated {
+                ticket,
+                outcome: translation::Outcome::Translated("STALE".into()),
+            },
+        );
+        assert_eq!(app.translations.len(), 1);
+        assert!(app.threads[0].messages[0].translation.is_none());
+
+        // Exercise the real worker decision without a request to any service.
+        let mut session = Session::new(false, false, false).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        assert!(matches!(
+            rt.block_on(retry.run(&session, "vi", "vi")),
+            translation::Outcome::Stale
+        ));
+        session.login = Some(crate::session::LoginInfo {
+            uin: app.user_uin.clone(),
+            ..Default::default()
+        });
+        let outcome = rt.block_on(retry.run(&session, "vi", "vi"));
+        assert!(matches!(outcome, translation::Outcome::Skipped));
+        dispatch(
+            app,
+            ctx,
+            GuiEvent::MessageTranslated {
+                ticket: retry,
+                outcome,
+            },
+        );
+        assert!(app.translations.is_empty());
+        app.request_translation("a", false, &message, "vi");
+        assert!(
+            app.translations.is_empty(),
+            "closed worker retained the ticket"
+        );
+    });
+}
+
+#[test]
+fn local_history_callback_refuses_stored_group_page_for_live_direct_conversation() {
+    use crate::store::{MessageStore, StoredMessage};
+    isolated(|app, ctx| {
+        let mut db = MessageStore::open(":memory:").unwrap();
+        let group = Thread {
+            id: "shared".into(),
+            is_group: true,
+            ..Default::default()
+        };
+        let mut row = StoredMessage::from(&ChatMessage {
+            id: "private-msg".into(),
+            text: "PRIVATE_GROUP_CONTENT".into(),
+            ts: 100,
+            ..Default::default()
+        });
+        row.thread_id = group.id.clone();
+        db.persist_mobile_batch(&group, [&row], None).unwrap();
+        // The worker loads into a fresh thread, NOT the live thread that already has a kind.
+        let mut page = Thread {
+            id: group.id.clone(),
+            ..Default::default()
+        };
+        db.hydrate_search_page(&mut page, MessageStore::PRELOAD_MSGS, Some("private-msg"))
+            .unwrap();
+        assert!(page.is_group && page.messages.len() == 1);
+        let mut direct = Thread {
+            id: group.id.clone(),
+            ..Default::default()
+        };
+        direct.presentation.last_message_ts = 500;
+        app.threads = vec![direct];
+        let mut request = LocalHistoryRequest::new(
+            &app.user_uin,
+            &group.id,
+            crate::account_manager::account_epoch(),
+            1,
+        );
+        request.message = Some("private-msg".into());
+        app.local_history_request = Some(request.clone());
+        dispatch(
+            app,
+            ctx,
+            GuiEvent::LocalHistoryLoaded {
+                request: request.clone(),
+                thread: Some(page.clone()),
+            },
+        );
+        assert!(
+            app.threads[0].messages.is_empty(),
+            "group rows reached direct conversation"
+        );
+        assert!(!app.threads[0].is_group);
+        assert!(app.quote_jump.is_none());
+        assert!(app.local_history_failed);
+        // A later selection must not legitimize the old request.
+        app.threads[0].is_group = true;
+        app.local_history_failed = false;
+        dispatch(
+            app,
+            ctx,
+            GuiEvent::LocalHistoryLoaded {
+                request: request.clone(),
+                thread: Some(page.clone()),
+            },
+        );
+        assert!(app.threads[0].messages.is_empty() && !app.local_history_failed);
+        // The same page for a fresh, correctly typed request may resolve the exact hit.
+        request.group = true;
+        request.sequence += 1;
+        app.local_history_request = Some(request.clone());
+        dispatch(
+            app,
+            ctx,
+            GuiEvent::LocalHistoryLoaded {
+                request,
+                thread: Some(page),
+            },
+        );
+        assert_eq!(app.threads[0].messages.len(), 1);
+        assert!(app.quote_jump.is_some());
+    });
+}

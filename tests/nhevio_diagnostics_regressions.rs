@@ -22,6 +22,9 @@ fn creates_self_describing_log_and_appends_typed_rows() {
     log.event(1, Event::ReconnectScheduled).unwrap();
     let body = std::fs::read_to_string(directory.path().join(PATH)).unwrap();
     assert!(body.starts_with("# Nhevio Runtime Log"));
+    for excluded in ["http://", "https://", "Nguyễn Huy Khuê", "huykhue-maker"] {
+        assert!(!body.contains(excluded));
+    }
     assert!(body.contains("Instructions for AI-assisted maintenance"));
     assert!(body.contains(env!("NHEVIO_BUILD_SHA")));
     assert!(
@@ -56,6 +59,20 @@ fn capped_log_stops_growing_and_recreates_after_deletion() {
         .event(2, Event::StartupBegin)
         .unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+
+    // A transient path error on startup must not allow another limit marker
+    // when the first successful write of this session is a non-startup event.
+    let blocked = directory.path().join("logs");
+    let saved = directory.path().join("saved");
+    std::fs::rename(&blocked, &saved).unwrap();
+    std::fs::write(&blocked, b"synthetic").unwrap();
+    let mut retry = LogFile::new(directory.path(), LIMIT);
+    assert!(retry.event(3, Event::StartupBegin).is_err());
+    std::fs::remove_file(&blocked).unwrap();
+    std::fs::rename(&saved, &blocked).unwrap();
+    retry.event(3, Event::Resume).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+
     std::fs::remove_file(&path).unwrap();
     log.event(1, Event::Resume).unwrap();
     let body = std::fs::read_to_string(path).unwrap();
@@ -177,10 +194,31 @@ fn concurrent_producers_are_bounded_and_graceful_shutdown_drains() {
     assert_eq!(rows.first().unwrap()["event"], "STARTUP_BEGIN");
     assert_eq!(rows.last().unwrap()["event"], "SHUTDOWN_COMPLETE");
     assert!(rows.len() < 16_000);
-    assert!(
-        rows.iter()
-            .any(|r| r["data"]["dropped_records"].as_u64().unwrap_or(0) > 0)
+    let summary = &rows[rows.len() - 2];
+    assert_eq!(summary["event"], "SESSION_SUMMARY");
+    assert_eq!(summary["data"]["coverage"], "partial");
+    let counts = &summary["data"]["admission"];
+    let count = |field: &str| counts[field].as_u64().unwrap();
+    assert_eq!(count("attempts"), 16_003); // startup, producers, two spans
+    assert_eq!(
+        count("attempts"),
+        count("admitted")
+            + count("rejected_full")
+            + count("rejected_busy")
+            + count("rejected_closed")
     );
+    let ids = rows
+        .iter()
+        .filter_map(|r| r["data"]["attempt_seq"].as_u64())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(ids.len() as u64, count("admitted") - count("displaced"));
+    assert_eq!(summary["data"]["queue_drained"], ids.len());
+    assert_eq!(summary["data"]["storage"]["failed_writes"], 0);
+    assert_eq!(summary["data"]["storage"]["unconfirmed_batch_rows"], 0);
+    assert_eq!(summary["data"]["storage"]["capped_rows"], 0);
+    assert!(rows
+        .iter()
+        .any(|r| r["data"]["dropped_records"].as_u64().unwrap_or(0) > 0));
 }
 
 #[test]
