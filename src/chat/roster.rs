@@ -107,10 +107,13 @@ impl GroupRoster {
             }
             false
         };
-        let list = info.get("memVerList").and_then(Value::as_array);
+        let list = match info.get("memVerList") {
+            Some(value) => Some(value.as_array()?),
+            None => None,
+        };
         let map = info.get("memberVerMap").and_then(Value::as_object);
         let sample = info.get("topMember").and_then(Value::as_array);
-        let mut input = RosterInput {
+        let input = RosterInput {
             list_entries: list.map(Vec::len),
             map_entries: map.map(serde_json::Map::len),
             sample_entries: sample.map(Vec::len),
@@ -126,22 +129,8 @@ impl GroupRoster {
                 }
             }
             if let Some(map) = map {
-                // Never union competing snapshots. Only a complete, clean superset
-                // in this response can fill gaps, and disagreement stays partial.
-                let subset = seen.iter().all(|uid| map.contains_key(uid));
-                if !subset || seen.len() != map.len() {
-                    if valid
-                        && subset
-                        && total == Some(map.len() as u64)
-                        && map.keys().all(|k| id(k) == Some(k.as_str()))
-                    {
-                        for uid in map.keys() {
-                            add(uid, &mut seen);
-                        }
-                        input.used_map_fallback = true;
-                    }
-                    valid = false;
-                }
+                // A shorter list may reflect visibility. Never expand it to match a total.
+                valid &= seen.len() == map.len() && seen.iter().all(|uid| map.contains_key(uid));
             }
         } else if let Some(map) = map {
             for uid in map.keys() {
@@ -155,14 +144,18 @@ impl GroupRoster {
         for p in sample.into_iter().flatten() {
             if let Some(key) = pick_str(p, &["id", "userId", "uid"]) {
                 if let Some(uid) = id(&key) {
-                    if add(uid, &mut seen) {
+                    if !seen.contains(uid) {
                         valid = false;
+                        if list.is_some() || map.is_some() {
+                            continue;
+                        }
+                        add(uid, &mut seen);
                     }
                     top.insert(uid.to_owned(), p);
                 }
             }
         }
-        if ids.is_empty() && total.is_none() {
+        if ids.is_empty() && total.is_none() && !list.is_some_and(Vec::is_empty) {
             return None;
         }
         let creator = pick_str(info, &["creatorId"]);
@@ -280,7 +273,9 @@ impl Thread {
             }
         }
         let empty = data.members.is_empty();
-        if !empty || (data.total == Some(0) && data.listed) {
+        let empty_view = data.input.list_entries == Some(0) && data.total != Some(0);
+        p.roster_empty_view = empty_view;
+        if !empty || empty_view || (data.total == Some(0) && data.listed) {
             let old: HashMap<_, _> = p.members.iter().map(|m| (&m.id, m)).collect();
             for member in &mut data.members {
                 if let Some(prev) = old.get(&member.id) {

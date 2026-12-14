@@ -1841,6 +1841,35 @@ impl AppSettings {
     }
 }
 
+/// Keep already cached mention and reaction lists aligned with a newer visible roster.
+fn merge_with_member_cache(
+    target: &mut Thread,
+    incoming: Thread,
+    authoritative: bool,
+    cache: &mut HashMap<String, Vec<crate::chat::SidebarMember>>,
+) {
+    let revision = target.presentation.roster_revision;
+    crate::chat::merge_thread_into(target, incoming, authoritative);
+    if target.presentation.roster_revision != revision {
+        if let Some(members) = cache.get_mut(&target.id) {
+            members.clone_from(&target.presentation.members);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn mention_cache_follows_a_narrower_roster() {
+    let mut group = Thread { id: "g".into(), is_group: true, ..Default::default() };
+    let mut newer = group.clone();
+    group.apply_group_sidebar_metadata(&serde_json::json!({"totalMember":2,"memVerList":["1_1","2_1"]}));
+    let mut cache = HashMap::from([(group.id.clone(), group.presentation.members.clone())]);
+    newer.apply_group_sidebar_metadata(&serde_json::json!({"totalMember":2,"memVerList":["1_1"]}));
+    merge_with_member_cache(&mut group, newer, true, &mut cache);
+    assert_eq!(cache["g"].len(), 1);
+    assert_eq!(cache["g"][0].id, "1");
+}
+
 /// A loaded-message jump stays bound to its conversation and exact reference.
 struct QuoteJump {
     thread_id: String,
@@ -4871,7 +4900,7 @@ impl ZaloGuiApp {
                                 if let Some(existing) =
                                     self.threads.iter_mut().find(|t| t.id == incoming.id)
                                 {
-                                    crate::chat::merge_thread_into(existing, incoming, false);
+                                    merge_with_member_cache(existing, incoming, false, &mut self.group_members_map);
                                 } else {
                                     self.threads.push(incoming);
                                 }
@@ -5011,7 +5040,7 @@ impl ZaloGuiApp {
                     }
                     if let Some(page) = thread {
                         ensure_cjk_font(ctx, thread_texts(std::slice::from_ref(&page)));
-                        crate::chat::merge_thread_into(selected, page, true);
+                        merge_with_member_cache(selected, page, true, &mut self.group_members_map);
                     } else {
                         self.local_history_failed = true;
                         self.show_toast(
@@ -5128,7 +5157,7 @@ impl ZaloGuiApp {
                                 {
                                     nt.vanish = None;
                                 }
-                                crate::chat::merge_thread_into(existing, nt, true);
+                                merge_with_member_cache(existing, nt, true, &mut self.group_members_map);
                                 if let Some(until) = settings_muted_until {
                                     existing.presentation.muted = true;
                                     existing.unread.muted = true;
@@ -5310,7 +5339,7 @@ impl ZaloGuiApp {
                                 {
                                     nt.vanish = None;
                                 }
-                                crate::chat::merge_thread_into(existing, nt, true);
+                                merge_with_member_cache(existing, nt, true, &mut self.group_members_map);
                                 if let Some(until) = settings_muted_until {
                                     existing.presentation.muted = true;
                                     existing.unread.muted = true;
@@ -7350,7 +7379,7 @@ impl ZaloGuiApp {
                             }
                             if let Some(existing) = self.threads.iter_mut().find(|t| t.id == nt.id)
                             {
-                                crate::chat::merge_thread_into(existing, nt, true);
+                                merge_with_member_cache(existing, nt, true, &mut self.group_members_map);
                                 if is_pinned {
                                     existing.presentation.pinned = true;
                                 }

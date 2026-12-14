@@ -3994,6 +3994,13 @@ impl ZaloGuiApp {
                                         });
                                     ui.add_space(8.0);
 
+                                    if presentation.is_some_and(|p| {
+                                        p.member_count.is_some_and(|n| n > group_members.len() as u64)
+                                    }) && matches!(phase, crate::chat::roster::Fetch::Partial) {
+                                        ui.label(RichText::new(
+                                            "Danh sách có thể chưa đủ do giới hạn quyền xem. Trong cộng đồng, bạn có thể chỉ thấy quản trị viên.",
+                                        ).size(11.5).color(pal.text_secondary));
+                                    }
                                     if is_fetching && group_members.is_empty() {
                                         ui.horizontal(|ui| {
                                             ui.spinner();

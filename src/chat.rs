@@ -1033,6 +1033,9 @@ pub struct SidebarPresentation {
     /// Process-local publication order. Never compare across restarts.
     #[serde(skip)]
     pub roster_revision: u64,
+    /// An explicit empty view must survive a live merge, unlike missing metadata.
+    #[serde(skip)]
+    pub roster_empty_view: bool,
     pub last_message_ts: i64,
     pub last_message_id: String,
     pub last_sender: String,
@@ -1758,13 +1761,18 @@ pub fn merge_thread_into(
     let same_thread = !target.id.is_empty() && target.id == incoming.id;
     if same_thread && target.is_group && incoming.is_group
         && incoming.presentation.roster_revision >= target.presentation.roster_revision
-        && (incoming.presentation.member_count.is_some() || !incoming.presentation.members.is_empty())
+        && (incoming.presentation.member_count.is_some() || !incoming.presentation.members.is_empty()
+            || incoming.presentation.roster_empty_view)
     {
         let p = &incoming.presentation;
         target.apply_roster(roster::GroupRoster {
             total: p.member_count,
             members: p.members.clone(),
             listed: p.roster_complete,
+            input: roster::RosterInput {
+                list_entries: p.roster_empty_view.then_some(0),
+                ..Default::default()
+            },
             ..Default::default()
         });
         target.presentation.roster_revision = p.roster_revision;

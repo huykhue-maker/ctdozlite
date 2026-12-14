@@ -187,7 +187,7 @@ fn sample_cannot_prove_a_partial_list_complete() {
 }
 
 #[test]
-fn short_list_does_not_hide_a_matching_complete_version_map() {
+fn a_full_version_map_must_not_expand_an_explicit_list() {
     for list in [json!([]), json!(["7_1", "7_2"])] {
         let mut t = group();
         let phase = t.apply_roster(
@@ -196,7 +196,7 @@ fn short_list_does_not_hide_a_matching_complete_version_map() {
             }))
             .unwrap(),
         );
-        assert_eq!(t.presentation.members.len(), 2);
+        assert_eq!(t.presentation.members.len(), usize::from(list != json!([])));
         assert_eq!(phase, Fetch::Partial);
     }
 }
@@ -236,4 +236,60 @@ fn identical_sources_are_complete_and_unproven_additions_are_ignored() {
         assert_eq!(t.apply_roster(GroupRoster::parse(&data).unwrap()), phase);
         assert_eq!(t.presentation.members.len(), loaded);
     }
+}
+
+#[test]
+fn admin_subset_is_not_expanded_by_other_fields_or_cached_members() {
+    let mut t = group();
+    t.apply_group_sidebar_metadata(&json!({"totalMember":3,"memVerList":["1_1","2_1","3_1"]}));
+    let subset = GroupRoster::parse(&json!({
+        "totalMember":3, "memVerList":["1_1"], "adminIds":["1"],
+        "memberVerMap":{"1":1,"2":1,"3":1},
+        "topMember":[{"id":"1","name":"visible"},{"id":"2","name":"other"}]
+    }))
+    .unwrap();
+    assert_eq!(
+        subset.members.len(),
+        1,
+        "worker must only enrich listed IDs"
+    );
+    assert_eq!(subset.members[0].name, "visible");
+    assert!(!subset.input.used_map_fallback);
+    assert_eq!(t.apply_roster(subset), Fetch::Partial);
+    let view = t.presentation.member_summary(Fetch::Partial);
+    assert_eq!((view.loaded, view.displayed), (1, Some(3)));
+    assert_eq!(view.coverage, Coverage::Partial);
+    assert!(!view.label().contains("lỗi"));
+}
+
+#[test]
+fn explicit_empty_visible_list_does_not_republish_older_members() {
+    let mut t = group();
+    t.apply_group_sidebar_metadata(&json!({"totalMember":2,"memVerList":["1_1","2_1"]}));
+    t.apply_group_sidebar_metadata(&json!({"totalMember":2,"memVerList":[]}));
+    assert!(t.presentation.members.is_empty());
+    assert_eq!(t.presentation.member_count, Some(2));
+    assert_eq!(
+        t.presentation.member_summary(Fetch::Partial).coverage,
+        Coverage::Partial
+    );
+}
+
+#[test]
+fn malformed_list_is_not_an_invitation_to_enumerate_profiles() {
+    assert!(GroupRoster::parse(&json!({
+        "memVerList":"bad","memberVerMap":{"1":1},"topMember":[{"id":"2"}]
+    }))
+    .is_none());
+}
+
+#[test]
+fn an_empty_visible_list_survives_a_thread_refresh_merge() {
+    let mut t = group();
+    t.apply_group_sidebar_metadata(&json!({"totalMember":2,"memVerList":["1_1","2_1"]}));
+    let mut incoming = group();
+    incoming.apply_group_sidebar_metadata(&json!({"totalMember":2,"memVerList":[]}));
+    merge_thread_into(&mut t, incoming, false);
+    assert!(t.presentation.members.is_empty());
+    assert_eq!(t.presentation.member_count, Some(2));
 }
