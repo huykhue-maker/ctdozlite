@@ -777,6 +777,21 @@ mod location_unit_tests {
     }
 
     #[test]
+    fn malformed_clause_does_not_hide_a_later_location() {
+        for suffix in [
+            "geo:21.0,105.0",
+            "https://www.google.com/maps?q=21.0,105.0",
+            "tọa độ (21.0, 105.0)",
+        ] {
+            let text = format!("tọa độ ( lỗi {suffix}");
+            let location = extract_location_from_text(&text).expect("valid location after bad input");
+            assert_eq!((location.lat, location.lon), (21.0, 105.0));
+        }
+        let both = extract_location_from_text("geo:1,2 tọa độ (3,4)").expect("clause wins");
+        assert_eq!((both.lat, both.lon), (3.0, 4.0));
+    }
+
+    #[test]
     fn parse_geo_uri_is_linear_on_repeated_prefixes() {
         let hostile = "(geo:".repeat(50_000);
         let started = std::time::Instant::now();

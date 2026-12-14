@@ -22,7 +22,9 @@ Cần thử [chuyển hội thoại khi gửi lỗi](docs/lite/FEATURE_COMPLETEN
 
 Tìm kiếm toàn cục vẫn mở truy vấn theo hội thoại, chưa chứng minh nhảy đúng từng tin trùng nội dung nằm ngoài trang đã nạp. Cần đo chi phí truy vấn SQLite trong `workspace.rs` khi gõ. Kiểm tra riêng tệp đính kèm chờ gửi và chuyển nhóm trong lúc chọn tệp. Ca nháp TestKit chỉ xác nhận văn bản.
 
-Ca `location_map_integration` với 100.000 lần lặp tọa độ thiếu dấu đóng đôi khi vượt 500 ms trên Linux debug, kể cả khi chạy riêng. Xem [kết quả](docs/lite/FEATURE_COMPLETENESS.md). Chưa có số đo trên Windows.
+## RC.10 · Vị trí trong văn bản dài
+
+Trước sửa, ca 100.000 đoạn tọa độ thiếu dấu đóng đôi khi vượt 500 ms trên Linux debug. Sau sửa đã đạt [kiểm tra lặp](docs/lite/FEATURE_COMPLETENESS.md). Windows cần chạy lại `location_map_integration`, thử đoạn lỗi ngay trước tọa độ hợp lệ và kiểm tra thao tác mở bản đồ. Chưa có số đo trên Windows.
 
 ## RC.10 · Tin đa phương tiện sau khi mở lại
 

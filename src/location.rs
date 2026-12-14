@@ -870,8 +870,16 @@ pub fn extract_location_from_text(text: &str) -> Option<LocationData> {
         return None;
     }
 
-    if let Some(loc) = parse_vietnamese_coord_clause(trimmed) {
-        return Some(loc);
+    // Only a parenthesized pair can match a clause. Avoid building a byte
+    // map for ordinary text and for long sequences of unclosed clauses.
+    if trimmed.contains(')') && trimmed.contains('(') {
+        if let Some(loc) = parse_vietnamese_coord_clause(trimmed) {
+            return Some(loc);
+        }
+    }
+    // The remaining formats all require a scheme (geo:, http: or https:).
+    if !trimmed.contains(':') {
+        return None;
     }
     if let Some(loc) = parse_geo_uri(trimmed) {
         return Some(loc);
