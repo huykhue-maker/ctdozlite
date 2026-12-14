@@ -20,6 +20,10 @@
 
 Cần thử [chuyển hội thoại khi gửi lỗi](docs/lite/FEATURE_COMPLETENESS.md) trên Windows. Nháp khôi phục khi đang ở hội thoại khác chỉ giữ văn bản trong RAM, chưa bảo đảm qua khởi động lại, không kèm tệp hay quan hệ trả lời. Không ghi đè nháp mới. Còn phải kiểm tra ACK thành công đến trễ khi người dùng đang soạn tin khác, nhãn gửi sau khởi động và thao tác đổi tài khoản với lệnh còn chờ trong worker.
 
+Tìm kiếm toàn cục vẫn mở truy vấn theo hội thoại, chưa chứng minh nhảy đúng từng tin trùng nội dung nằm ngoài trang đã nạp. Cần đo chi phí truy vấn SQLite trong `workspace.rs` khi gõ. Kiểm tra riêng tệp đính kèm chờ gửi và chuyển nhóm trong lúc chọn tệp. Ca nháp TestKit chỉ xác nhận văn bản.
+
+Ca `location_map_integration` với 100.000 lần lặp tọa độ thiếu dấu đóng đôi khi vượt 500 ms trên Linux debug, kể cả khi chạy riêng. Xem [kết quả](docs/lite/FEATURE_COMPLETENESS.md). Chưa có số đo trên Windows.
+
 ## RC.10 · Tin đa phương tiện sau khi mở lại
 
 [Fixture](docs/lite/FEATURE_COMPLETENESS.md) đã xác nhận các đường nạp và ghi trễ có thể làm hiện lại metadata. Đã chặn trong các ca thử với tin đi đã thu hồi, tin xóa và hết hạn. Chưa có bằng chứng Windows khi thiết bị kết nối lại, gói đến trễ hay mở hồ sơ cũ. Không có migration dọn dữ liệu ở các bản trước. Không suy ra xóa vật lý hay thay đổi cơ chế lưu tin đến.

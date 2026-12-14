@@ -1919,7 +1919,7 @@ impl IncomingPopupState {
     }
 }
 
-/// Message search hits for the sidebar: (thread_idx, msg_id, sender, text, is_outgoing).
+/// Sidebar hits contain the thread index, title, text, clock and group flag.
 pub(crate) type MsgHits = Vec<(usize, String, String, String, bool)>;
 
 /// Active passcode management workflow inside the Settings -> Security panel.
@@ -7931,6 +7931,31 @@ pub mod testkit_fixture {
         app.settings.animations_enabled = false;
         app.settings.enable_notifications = false;
         match scene {
+            "search" => {
+                let second = app.threads[1].id.clone();
+                app.input_message = "Nháp riêng của A".into();
+                app.draft_map.insert(second, "Nháp riêng của B".into());
+                app.open_message_hit(1, "bản phác thảo".into());
+                anyhow::ensure!(
+                    app.selected_thread_index == 1
+                        && app.input_message == "Nháp riêng của B"
+                        && app.draft_map.get(&first_thread).map(String::as_str) == Some("Nháp riêng của A")
+                        && app.in_chat_search_open,
+                    "search hit crossed conversation drafts"
+                );
+                app.open_member_conversation(crate::chat::SidebarMember {
+                    id: app.threads[2].id.clone(),
+                    name: app.threads[2].name.clone(),
+                    ..Default::default()
+                });
+                anyhow::ensure!(
+                    app.selected_thread_index == 2 && app.input_message.is_empty(),
+                    "member navigation carried the group draft"
+                );
+                app.toast_notice = None;
+                app.open_message_hit(1, "bản phác thảo".into());
+                anyhow::ensure!(app.input_message == "Nháp riêng của B", "group draft was lost");
+            }
             "cards" => {
                 let thread = &mut app.threads[0];
                 thread.messages.clear();
@@ -7947,6 +7972,13 @@ pub mod testkit_fixture {
                         thread.messages.push(message);
                     }
                 }
+                anyhow::ensure!(thread.messages.len() == 3, "contact fixture lost a card");
+                if let Some(last) = thread.messages.last() {
+                    thread.preview.clone_from(&last.text);
+                    thread.time.clone_from(&last.time);
+                }
+                thread.presentation = Default::default();
+                thread.refresh_sidebar_presentation();
             }
             "chat" => {}
             "toast" => app.show_toast("Đã lưu cài đặt."),

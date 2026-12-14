@@ -1,5 +1,6 @@
 use super::*;
 mod drawer;
+mod search;
 
 /// Computes the vertical height reserved for the central chat message ScrollArea
 /// so the composer toolbar and optional sticker picker remain visible on compact windows (e.g. 480x360).
@@ -293,6 +294,42 @@ pub(crate) fn replace_active_mention_in_text(
 pub(crate) type ThreadListCache = Option<(String, String, usize, u64, usize, Vec<usize>, std::time::Instant)>;
 
 impl ZaloGuiApp {
+    pub(super) fn open_member_conversation(&mut self, member: crate::chat::SidebarMember) {
+        if member.id.trim().is_empty() || member.id == "0" {
+            return;
+        }
+        if let Some(idx) = self.threads.iter().position(|t| t.id == member.id) {
+            let target = &self.threads[idx];
+            if target.is_group {
+                self.show_toast("Không xác định được hội thoại cá nhân.");
+                return;
+            }
+            if self.is_thread_hidden_locked(&target.id, target.presentation.hidden) {
+                self.open_hidden_pin_modal(HiddenPinAction::UnlockThread {
+                    idx,
+                    thread_id: member.id,
+                    is_group: false,
+                });
+                return;
+            }
+            self.switch_thread_with_draft(idx);
+        } else {
+            // Appending leaves the old composer owner at its original index until saved.
+            let idx = self.threads.len();
+            self.threads.push(Thread {
+                id: member.id,
+                name: member.name.clone(),
+                preview: "Bắt đầu cuộc trò chuyện".to_string(),
+                time: crate::clock::now_clock(),
+                avatar: member.avatar,
+                ..Default::default()
+            });
+            self.switch_thread_with_draft(idx);
+            self.persist_threads_async();
+        }
+        self.show_toast(format!("Đã mở cuộc trò chuyện với {}", member.name));
+    }
+
     /// Start loading the full-resolution texture the image viewer shows. Message bubbles and
     /// the media grid keep a 480 px copy; the `hd_` key keeps this one (and its disk cache) apart.
     pub(super) fn request_hd_texture(&mut self, full_url: &str) -> Option<String> {
@@ -1704,6 +1741,7 @@ impl ZaloGuiApp {
                     let msg_hits: crate::gui::MsgHits =
                         if query.chars().count() >= 2 && !pin_query_matched {
                             let mut hits = Vec::new();
+                            let mut loaded = Vec::new();
                             // RAM scan trước (nhanh, giữ hành vi cũ).
                             for (t_idx, t) in self.threads.iter().enumerate() {
                                 if self.is_thread_hidden_locked(&t.id, t.presentation.hidden) {
@@ -1711,6 +1749,7 @@ impl ZaloGuiApp {
                                 }
                                 for m in t.messages.iter().rev() {
                                     if matches_vn_query(&m.text, &query, &query_folded) {
+                                        loaded.push((t.id.as_str(), m.storage_message_id()));
                                         hits.push((
                                             t_idx,
                                             t.name.clone(),
@@ -1718,12 +1757,12 @@ impl ZaloGuiApp {
                                             m.time.clone(),
                                             t.is_group,
                                         ));
-                                        if hits.len() >= 25 {
+                                        if hits.len() >= search::LIMIT {
                                             break;
                                         }
                                     }
                                 }
-                                if hits.len() >= 25 {
+                                if hits.len() >= search::LIMIT {
                                     break;
                                 }
                             }
@@ -1733,21 +1772,14 @@ impl ZaloGuiApp {
                             let use_db = pq.from.is_some() || pq.in_thread.is_some() || !pq.has.is_empty()
                                 || pq.before_ms.is_some() || pq.after_ms.is_some()
                                 || pq.is_starred || pq.is_pinned || !pq.phrases.is_empty() || !pq.hashtags.is_empty();
-                            if use_db || hits.len() < 25 {
+                            if use_db || hits.len() < search::LIMIT {
                                 let db = crate::store::db_path_for_account(&self.user_uin);
                                 if let Ok(st) = crate::store::MessageStore::open_no_migrate(&db) {
-                                    if let Ok(db_hits) = st.search_messages_advanced(&pq, 25) {
-                                        for sm in db_hits {
-                                            if hits.len() >= 25 { break; }
-                                            if hits.iter().any(|(_, _, txt, _, _)| *txt == sm.text) { continue; }
-                                            let t_idx = self.threads.iter().position(|t| t.id == sm.thread_id).unwrap_or(usize::MAX);
-                                            if t_idx == usize::MAX { continue; }
-                                            let t = &self.threads[t_idx];
-                                            if self.is_thread_hidden_locked(&t.id, t.presentation.hidden) {
-                                                continue;
-                                            }
-                                            hits.push((t_idx, t.name.clone(), sm.text.clone(), crate::clock::message_time(sm.ts), t.is_group));
-                                        }
+                                    if let Ok(db_hits) = st.search_messages_advanced(&pq, search::LIMIT) {
+                                        search::append_stored(
+                                            &mut hits, &loaded, &self.threads, db_hits,
+                                            |t| self.is_thread_hidden_locked(&t.id, t.presentation.hidden),
+                                        );
                                     }
                                 }
                             }
@@ -2694,10 +2726,7 @@ impl ZaloGuiApp {
                     });
 
                 if let Some((idx, q_str)) = clicked_msg_hit {
-                    self.selected_thread_index = idx;
-                    self.in_chat_search_open = true;
-                    self.in_chat_search_focus_pending = true;
-                    self.in_chat_search_query = q_str;
+                    self.open_message_hit(idx, q_str);
                 }
                 if let Some((idx, tid, is_group)) = clicked_thread {
                     let resolved_idx = self.threads.iter().position(|t| t.id == tid).unwrap_or(idx);
@@ -5771,28 +5800,7 @@ impl ZaloGuiApp {
         }
 
         if let Some(m) = open_chat_member {
-            if let Some(idx) = self.threads.iter().position(|t| t.id == m.id) {
-                self.selected_thread_index = idx;
-            } else {
-                self.threads.insert(
-                    0,
-                    Thread {
-                        presentation: Default::default(),
-                        unread: Default::default(),
-                        id: m.id.clone(),
-                        name: m.name.clone(),
-                        preview: "Bắt đầu cuộc trò chuyện".to_string(),
-                        time: crate::clock::now_clock(),
-                        avatar: m.avatar.clone(),
-                        is_group: false,
-                        messages: Vec::new(),
-                        vanish: None,
-                    },
-                );
-                self.selected_thread_index = 0;
-                self.persist_threads_async();
-            }
-            self.show_toast(format!("Đã mở cuộc trò chuyện với {}", m.name));
+            self.open_member_conversation(m);
         }
 
         if let Some(uid) = view_profile_member {
