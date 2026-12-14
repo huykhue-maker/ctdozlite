@@ -482,7 +482,19 @@ impl ThemePalette {
     }
 }
 
-/// Animate a scalar `0.0..=1.0` smoothly when animations are enabled, or jump immediately when disabled.
+fn scaled_duration(base_secs: f32, animations_enabled: bool, animation_speed: f32) -> f32 {
+    if !animations_enabled {
+        return 0.0;
+    }
+    let speed = if animation_speed.is_finite() {
+        animation_speed.clamp(0.5, 2.0)
+    } else {
+        1.0
+    };
+    (base_secs / speed).clamp(0.02, 0.45)
+}
+
+/// Animate a scalar, keeping egui's target synchronized even while motion is disabled.
 pub(super) fn animate_value_scaled(
     ctx: &egui::Context,
     id: egui::Id,
@@ -491,16 +503,13 @@ pub(super) fn animate_value_scaled(
     animations_enabled: bool,
     animation_speed: f32,
 ) -> f32 {
-    if !animations_enabled {
-        ctx.animate_value_with_time(id, target, 0.0)
+    let duration = scaled_duration(base_secs, animations_enabled, animation_speed);
+    let current = ctx.animate_value_with_time(id, target, duration);
+    // egui 0.29 samples the previous target before committing a zero-duration update.
+    if animations_enabled {
+        current
     } else {
-        let speed = if animation_speed.is_finite() {
-            animation_speed.clamp(0.5, 2.0)
-        } else {
-            1.0
-        };
-        let duration = (base_secs / speed).clamp(0.02, 0.45);
-        ctx.animate_value_with_time(id, target, duration)
+        target
     }
 }
 
@@ -513,14 +522,10 @@ pub(super) fn animate_bool_scaled(
     animations_enabled: bool,
     animation_speed: f32,
 ) -> f32 {
-    animate_value_scaled(
-        ctx,
-        id,
-        if value { 1.0 } else { 0.0 },
-        base_secs,
-        animations_enabled,
-        animation_speed,
-    )
+    // Unlike scalar interpolation, egui's boolean path steps on the toggle frame
+    // and snaps without requesting another repaint when motion is off.
+    let duration = scaled_duration(base_secs, animations_enabled, animation_speed);
+    ctx.animate_bool_with_time(id, value, duration)
 }
 
 /// Shared styled `egui::Frame` wrapper for standard text inputs (`Radius-Ladder` 8px).
@@ -1497,19 +1502,18 @@ pub(super) fn render_toggle_switch(
     value: &mut bool,
     pal: &ThemePalette,
 ) -> egui::Response {
-    let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(38.0, 20.0), Sense::click());
+    let (target, mut resp) = ui.allocate_exact_size(Vec2::new(38.0, 24.0), Sense::click());
+    let rect = target.shrink2(Vec2::new(0.0, 2.0));
     if resp.clicked() {
         *value = !*value;
         resp.mark_changed();
     }
     resp = resp.on_hover_cursor(CursorIcon::PointingHand);
 
-    let bg = if *value {
-        pal.primary
-    } else if pal.is_dark {
-        Color32::from_rgb(58, 63, 75)
+    let (bg, thumb) = if *value {
+        (pal.primary, pal.primary_fg)
     } else {
-        Color32::from_rgb(203, 213, 225)
+        (pal.text_muted, pal.bg_elevated)
     };
     ui.painter().rect_filled(rect, Rounding::same(10.0), bg);
 
@@ -1522,8 +1526,16 @@ pub(super) fn render_toggle_switch(
     ui.painter().circle_filled(
         Pos2::new(knob_x, rect.center().y),
         knob_radius,
-        Color32::WHITE,
+        thumb,
     );
+    if resp.has_focus() {
+        // Separate focus from the filled track, even when the switch is already on.
+        ui.painter().rect_stroke(
+            rect.expand(3.0),
+            Rounding::same(13.0),
+            Stroke::new(1.5_f32, pal.text_primary),
+        );
+    }
     resp
 }
 
@@ -2020,5 +2032,90 @@ mod avatar_demand_tests {
             Some("ava_late")
         );
         assert_eq!(photos.len(), 32);
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::{animate_bool_scaled, animate_value_scaled};
+    use eframe::egui;
+    use std::time::Duration;
+
+    fn drawer_frame(
+        ctx: &egui::Context,
+        hz: u32,
+        tick: u32,
+        open: bool,
+        enabled: bool,
+    ) -> (f32, Duration) {
+        let input = egui::RawInput {
+            time: Some(f64::from(tick) / f64::from(hz)),
+            predicted_dt: 1.0 / hz as f32,
+            ..Default::default()
+        };
+        let mut slide = f32::NAN;
+        let output = ctx.run(input, |ctx| {
+            slide = animate_bool_scaled(
+                ctx,
+                egui::Id::new("info_drawer_slide"),
+                open,
+                0.16,
+                enabled,
+                1.0,
+            );
+        });
+        (
+            slide,
+            output.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        )
+    }
+
+    #[test]
+    fn disabled_drawer_snaps_on_first_frame_without_requesting_a_repaint() {
+        let ctx = egui::Context::default();
+        for tick in 0..3 {
+            drawer_frame(&ctx, 60, tick, false, false);
+        }
+        assert_eq!(drawer_frame(&ctx, 60, 3, true, false), (1.0, Duration::MAX));
+        assert_eq!(
+            drawer_frame(&ctx, 60, 4, false, false),
+            (0.0, Duration::MAX)
+        );
+        assert_eq!(drawer_frame(&ctx, 60, 5, false, true), (0.0, Duration::MAX));
+    }
+
+    #[test]
+    fn drawer_responds_reverses_and_stops_repainting_at_60_and_120_hz() {
+        for hz in [60, 120] {
+            let ctx = egui::Context::default();
+            drawer_frame(&ctx, hz, 0, false, true);
+            let (first, delay) = drawer_frame(&ctx, hz, 1, true, true);
+            assert!(first > 0.0 && first < 1.0);
+            assert_eq!(delay, Duration::ZERO);
+            let (next, _) = drawer_frame(&ctx, hz, 2, true, true);
+            assert!(next > first && next < 1.0);
+            let (reverse, _) = drawer_frame(&ctx, hz, 3, false, true);
+            assert!(reverse < next && reverse > 0.0);
+            for tick in 4..=hz / 5 {
+                drawer_frame(&ctx, hz, tick, true, true);
+            }
+            assert_eq!(
+                drawer_frame(&ctx, hz, hz / 5 + 1, true, true),
+                (1.0, Duration::MAX)
+            );
+            assert_eq!(drawer_frame(&ctx, hz, hz / 5 + 2, false, false).0, 0.0);
+            assert_eq!(drawer_frame(&ctx, hz, hz / 5 + 3, false, true).0, 0.0);
+        }
+    }
+
+    #[test]
+    fn disabled_scalar_snaps_and_reenables_without_replaying_an_old_target() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::new("floating_toast_slide");
+        let _ = ctx.run(Default::default(), |ctx| {
+            assert_eq!(animate_value_scaled(ctx, id, 0.0, 0.08, true, 1.0), 0.0);
+            assert_eq!(animate_value_scaled(ctx, id, 0.75, 0.08, false, 1.0), 0.75);
+            assert_eq!(animate_value_scaled(ctx, id, 0.75, 0.08, true, 1.0), 0.75);
+        });
     }
 }

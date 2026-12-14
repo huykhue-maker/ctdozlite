@@ -530,3 +530,91 @@ fn local_history_callback_refuses_stored_group_page_for_live_direct_conversation
         assert!(app.quote_jump.is_some());
     });
 }
+
+#[test]
+fn reaction_banner_hides_pin_chat_without_masking_other_conversations() {
+    isolated(|app, ctx| {
+        populate_threads(app);
+        app.settings.enable_notifications = true;
+        app.settings.play_notification_sound = false;
+        app.settings.tray_bubble_mode = TrayBubbleMode::Full;
+        app.settings.hidden_chat_pin_enabled = true;
+        app.settings.hidden_chat_pin_salt = "fixture".into();
+        app.settings.hidden_chat_pin_hash = "fixture".into();
+        app.threads[1].presentation.hidden = true;
+        for thread in &mut app.threads {
+            thread.name = format!("name-{}", thread.id);
+            thread.avatar = Some(format!("avatar-{}", thread.id));
+            thread.messages[0].is_outgoing = true;
+            thread.messages[0].text = format!("text-{}", thread.id);
+        }
+        assert!(!app.should_mask_notifications());
+        let event = |app: &mut ZaloGuiApp, tid: &str, eid: &str| {
+            let reaction = crate::reactions::ReactionEvent {
+                message_id: format!("msg-{tid}"),
+                thread_id: tid.into(),
+                sender_id: "other".into(),
+                event_id: eid.into(),
+                r_type: 1,
+                emoji: "♥".into(),
+                ..Default::default()
+            };
+            dispatch(app, ctx, GuiEvent::ReactionEventsReceived(vec![reaction]));
+            app.incoming_popup.take().unwrap()
+        };
+        let visible = event(app, "a", "1");
+        assert_eq!(visible.sender_name, "name-a");
+        assert!(visible.preview_text.contains("text-a"));
+        assert_eq!(visible.avatar_url.as_deref(), Some("avatar-a"));
+        let hidden = event(app, "b", "2");
+        assert_eq!(hidden.thread_id, "b");
+        assert!(hidden.is_group);
+        let masked = crate::app_lock::mask_notification_content(true, true, "", "", 1);
+        assert_eq!(
+            (hidden.sender_name.clone(), hidden.preview_text.clone()),
+            masked
+        );
+        assert!(hidden.avatar_url.is_none());
+        let banners = [visible, hidden].map(|p| {
+            (
+                p.thread_id,
+                p.sender_name,
+                p.avatar_url,
+                p.is_group,
+                p.preview_text,
+            )
+        });
+        let native = reaction_os_notify_payloads(false, &banners);
+        assert_eq!(native.len(), 2);
+        assert_eq!(native[0].0, "name-a");
+        assert_eq!(native[1], masked);
+
+        app.unlocked_hidden_threads.insert("b".into());
+        let unlocked = event(app, "b", "3");
+        assert_eq!(unlocked.sender_name, "name-b");
+        assert!(unlocked.preview_text.contains("text-b"));
+        assert_eq!(unlocked.avatar_url.as_deref(), Some("avatar-b"));
+
+        app.settings.hidden_threads.insert("a".into());
+        let local = event(app, "a", "4");
+        assert_eq!((local.sender_name, local.preview_text), masked);
+        assert!(local.avatar_url.is_none());
+        app.app_locked = true;
+        app.app_lock_config.hide_notifications_when_locked = true;
+        let locked = event(app, "b", "5");
+        assert_eq!((locked.sender_name, locked.preview_text), masked);
+        assert!(locked.avatar_url.is_none());
+
+        // No loaded target means no banner, even if the event carries a thread id.
+        let missing = crate::reactions::ReactionEvent {
+            message_id: "missing".into(),
+            thread_id: "b".into(),
+            sender_id: "other".into(),
+            event_id: "6".into(),
+            r_type: 1,
+            ..Default::default()
+        };
+        dispatch(app, ctx, GuiEvent::ReactionEventsReceived(vec![missing]));
+        assert!(app.incoming_popup.is_none());
+    });
+}

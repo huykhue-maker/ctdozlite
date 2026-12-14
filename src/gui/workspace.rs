@@ -24,6 +24,14 @@ pub(crate) fn resolve_group_manage_click(is_group: bool, currently_open: bool) -
     }
 }
 
+/// Set up the message viewport; explicit jumps use egui's own scroll animation policy.
+fn chat_scroll_area(motion_enabled: bool, force_snap: bool) -> egui::ScrollArea {
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+        .animated(motion_enabled && !force_snap)
+}
+
 /// Returns `Some(target_bottom_y)` when `chat_scroll` rendered at a stale offset while forced
 /// or stuck to bottom, so the frame discards and re-renders aligned to the bottom.
 pub(crate) fn compute_chat_scroll_resync(
@@ -1785,6 +1793,7 @@ impl ZaloGuiApp {
 
                     let msg_hits: crate::gui::MsgHits =
                         if query.chars().count() >= 2 && !pin_query_matched {
+                            let _search_timer = crate::lifecycle_diagnostics::SearchTimer::begin();
                             let mut hits = Vec::new();
                             let mut loaded = Vec::new();
                             let search_now_ms = chrono::Utc::now().timestamp_millis();
@@ -7360,14 +7369,9 @@ impl ZaloGuiApp {
                         self.force_scroll_to_bottom = false;
                     }
                     let force_snap = self.force_scroll_to_bottom && jump_index.is_none();
-                    let chat_scroll_out = egui::ScrollArea::vertical()
+                    let chat_scroll_out = chat_scroll_area(self.motion_enabled(), force_snap)
                         .id_salt(("chat_scroll", &thread_id))
                         .max_height(msg_area_height)
-                        .auto_shrink([false, false])
-                        .scroll_bar_visibility(
-                            egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
-                        )
-                        .animated(!force_snap)
                         .stick_to_bottom(jump_index.is_none())
                         .show(ui, |ui| {
                             egui::Frame::none()
@@ -11741,6 +11745,66 @@ impl ZaloGuiApp {
             if close {
                 self.reminder_modal_open = false;
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod scroll_motion_tests {
+    use super::*;
+
+    fn quote_jump(motion_enabled: bool, force_snap: bool) -> (f32, f32) {
+        let ctx = egui::Context::default();
+        let mut initial_offset = f32::NAN;
+        let mut next_center_error = f32::NAN;
+        for tick in 0..=1 {
+            let input = egui::RawInput {
+                time: Some(f64::from(tick) / 60.0),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    Pos2::ZERO,
+                    Vec2::new(420.0, 320.0),
+                )),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let area = chat_scroll_area(motion_enabled, force_snap)
+                        .id_salt(("chat_scroll", "synthetic"))
+                        .max_height(120.0)
+                        .show(ui, |ui| {
+                            ui.add_space(400.0);
+                            let (rect, _) =
+                                ui.allocate_exact_size(Vec2::new(100.0, 32.0), Sense::hover());
+                            render_quote_target(ui, rect, tick == 0, Color32::BLUE);
+                            ui.add_space(400.0);
+                            rect.center().y
+                        });
+                    if tick == 0 {
+                        initial_offset = area.state.offset.y;
+                    } else {
+                        // egui centers against the expanded clip height from the content origin.
+                        let center = area.inner_rect.center().y + ui.visuals().clip_rect_margin;
+                        next_center_error = (area.inner - center).abs();
+                    }
+                });
+            });
+        }
+        (initial_offset, next_center_error)
+    }
+
+    #[test]
+    fn exact_jump_centers_without_interpolation_when_motion_is_off_or_snap_forced() {
+        let animated = quote_jump(true, false);
+        assert_eq!(animated.0, 0.0);
+        assert!(animated.1 > 60.0);
+        let forced = quote_jump(true, true);
+        for (motion, force) in [(true, true), (false, false), (false, true)] {
+            let (offset, error) = quote_jump(motion, force);
+            assert!(
+                offset > 300.0 && error <= 1.0,
+                "motion={motion}, force={force}, offset={offset}, error={error}"
+            );
+            assert_eq!((offset, error), forced);
         }
     }
 }

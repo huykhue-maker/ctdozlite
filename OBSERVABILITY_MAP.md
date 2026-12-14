@@ -18,6 +18,7 @@ Các chuỗi event và operation là API báo cáo. Duy trì bảng khi đổi h
 | thread_cache_write | `src/chat.rs`, `save_threads_cache_for` | Wall time snapshot atomic và số hội thoại, không chứa tên hoặc đường dẫn. |
 | history_snapshot, sqlite_begin_immediate, sqlite_commit, sqlite_rollback | `src/store.rs`, `persist_threads_in_transaction` | Transaction snapshot và số insert mới. Child span ghi commit/rollback. SQLite rollback regression trong `tests`. |
 | wasm_compile, wasm_instantiate, AGGREGATE.wasm_calls | `src/zproto_host.rs`, `ZprotoHost::load_from_bytes` và `with` | Compile trên cache miss với số byte module, instantiate và aggregate wall time của lời gọi giữ lock. Không đo đợi khóa. |
+| AGGREGATE.sidebar_search_ms | `src/gui/workspace.rs` (nhánh tạo `msg_hits`) → `src/lifecycle_diagnostics/search.rs` → writer | Thời lượng quét RAM và phần SQLite đồng bộ nếu có, không đo theo người dùng hay theo lần gõ. Bốn ngăn đếm được lấy ra và đặt lại theo kỳ. `sidebar_search_boundaries_and_reset` kiểm tra biên; `sidebar_search_is_aggregate_only` kiểm tra tắt, dừng, hai hàng đợi và tệp tổng hợp; `sidebar_search_cost` so sánh chi phí hook với vòng lặp trống, không có SQL hoặc renderer. |
 | AGGREGATE.image_stages | `gui/theme.rs::paint_user_avatar` → `gui/worker.rs::read_texture_cache` và FetchStickerImage → `gui.rs::push_pending_texture_upload` | So sánh yêu cầu, cache, mạng, lỗi, số ảnh bị loại và tải lên theo loại. Chạy `avatar_demand_tests` khi có eviction. Không suy số người hay số ảnh thực sự hiện trên màn hình. |
 | AGGREGATE.gui_updates, drain, texture_uploads, frame buckets | `src/gui.rs` `update`, `check_events`, `upload_decoded_texture` | Callback wall time, đếm event, budget hits, ước tính RGBA đã tải, tổng kích thước LRU, ngân sách và eviction. Fixture GUI độc lập, không đo VRAM. |
 | RESOURCE_SAMPLE, media_cleanup | `src/lifecycle_diagnostics.rs` → `thread_count`, `process_counters`, `src/codec_process.rs` → `MediaChild`, `src/media.rs` → `finish_codec_shutdown` | PSS của chính tiến trình, số supervisor streaming và chỗ giữ child media. `owned_media_regressions` kiểm tra hủy chuyển mã, chặn spawn muộn, log không có đường dẫn và số child sau thoát. `codec_lifecycle_regressions` kiểm tra pipe streaming. |
@@ -63,6 +64,10 @@ Hồi quy tổng hợp gồm `rc10_functional`, `rc10_cache_failure`, `rc10_corr
 
 - `translation_dispatch`, `translation_callback` tại `src/gui/translation.rs`: chặn sai phiên, hội thoại đã khóa, ID trống, nhiều ứng viên, tin bị sửa/ẩn và lỗi worker. Ticket là cấu trúc nội bộ, không được serialize vào log. Chỉ ghi tên kiểm tra, phân loại và số thao tác. Thành công trong fixture nghĩa là chỉ cập nhật đúng bản ghi hiện hành; không xác nhận chất lượng bản dịch, mạng dịch vụ hoặc chính sách máy chủ.
 - `local_history_callback`: `src/gui.rs::request_local_history` → `src/gui/worker.rs::LoadLocalHistory` → `src/store.rs::hydrate_search_page` → `src/gui.rs::LocalHistoryLoaded`. Trang sai hội thoại hoặc loại direct/group bị chặn trước khi ghép. Fixture `local_history_callback_refuses_stored_group_page_for_live_direct_conversation` dùng SQLite thật và hai loại hội thoại tổng hợp.
+
+## Chi phí đo tìm kiếm
+
+Chạy `cargo test --locked --no-default-features --features lite --lib sidebar_search_cost -- --ignored --nocapture`. Trong mỗi trạng thái, lấy trung vị của 9 hiệu số `(hook_ns - base_ns) / n`, mỗi cặp 100.000 lượt, đổi thứ tự hai vòng sau mỗi cặp. Trên Linux x64, Rust 1.100.1, test không tối ưu, thay đổi trên nền `a6b32b8`: thêm khoảng 11 ns/lượt khi tắt, 96 ns/lượt khi bật. Chỉ đo chi phí phía gọi với logger giả lập trạng thái; không đo I/O, SQL, thời gian đưa khung hình lên màn hình hay độ trễ trên Windows.
 
 ## Ranh giới chưa có tín hiệu riêng
 

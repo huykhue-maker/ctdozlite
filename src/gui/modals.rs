@@ -115,6 +115,106 @@ fn settings_pill_btn(
     ui.add(btn).on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// Treat the thumbnail and its caption as one focus stop and one pointer target.
+fn settings_theme_choice(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    col_w: f32,
+    mode_key: &str,
+    label: &str,
+    selected: bool,
+) -> egui::Response {
+    let caption = egui::WidgetText::from(label).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Wrap),
+        col_w,
+        egui::TextStyle::Body,
+    );
+    let (tile, response) =
+        ui.allocate_exact_size(Vec2::new(col_w, 96.0 + caption.size().y), Sense::click());
+    let card = Rect::from_min_size(tile.min, Vec2::new(col_w, 84.0));
+    let light = ThemePalette::light();
+    let dark = ThemePalette::dark();
+    let preview = if mode_key == "light" { &light } else { &dark };
+    let painter = ui.painter().with_clip_rect(card);
+    painter.rect_filled(card, Rounding::same(8.0), preview.bg_chat_canvas);
+    if mode_key == "system" {
+        let left_half = Rect::from_min_max(card.min, Pos2::new(card.center().x, card.bottom()));
+        painter.rect_filled(left_half, Rounding::same(8.0), light.bg_chat_canvas);
+    }
+    painter.circle_filled(
+        card.min + Vec2::new(16.0, 22.0),
+        5.0,
+        if mode_key == "system" {
+            light.primary
+        } else {
+            preview.primary
+        },
+    );
+    painter.rect_filled(
+        Rect::from_min_size(
+            card.min + Vec2::new(26.0, 15.0),
+            Vec2::new((col_w - 37.0).min(62.0), 19.0),
+        ),
+        Rounding::same(4.0),
+        preview.bubble_in_bg,
+    );
+    let outgoing_width = (col_w - 36.0).min(43.0);
+    painter.rect_filled(
+        Rect::from_min_size(
+            card.right_bottom() - Vec2::new(outgoing_width + 11.0, 27.0),
+            Vec2::new(outgoing_width, 16.0),
+        ),
+        Rounding::same(4.0),
+        preview.primary,
+    );
+    // Keep the outline inside the thumbnail clip. Selection must not rely on hue alone.
+    let stroke = if selected {
+        let center = card.left_bottom() + Vec2::new(13.0, -15.0);
+        painter.circle_filled(center, 8.0, pal.primary);
+        painter.add(egui::Shape::line(
+            vec![
+                center + Vec2::new(-4.0, 0.0),
+                center + Vec2::new(-1.0, 3.0),
+                center + Vec2::new(4.0, -3.0),
+            ],
+            Stroke::new(1.8_f32, pal.primary_fg),
+        ));
+        Stroke::new(2.0_f32, pal.primary_hover)
+    } else {
+        Stroke::new(
+            1.0_f32,
+            if response.hovered() {
+                pal.text_secondary
+            } else {
+                pal.border
+            },
+        )
+    };
+    painter.rect_stroke(card.shrink(stroke.width * 0.5), Rounding::same(8.0), stroke);
+    let caption_pos = Pos2::new(
+        tile.center().x - caption.size().x * 0.5,
+        card.bottom() + 9.0,
+    );
+    ui.painter().galley(caption_pos, caption, pal.text_primary);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::SelectableLabel,
+            ui.is_enabled(),
+            selected,
+            label,
+        )
+    });
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            tile.expand(2.0),
+            Rounding::same(8.0),
+            Stroke::new(1.5_f32, pal.text_primary),
+        );
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
 fn settings_card_frame(pal: &ThemePalette) -> egui::Frame {
     egui::Frame::none()
         .fill(pal.bg_elevated)
@@ -2052,7 +2152,7 @@ impl ZaloGuiApp {
                                             if is_active && !self.settings_focus_initialized {
                                                 // The sidebar is rendered after the main workspace. Move focus inside the modal.
                                                 resp.request_focus();
-                                                resp.scroll_to_me(Some(Align::Center));
+                                                resp.scroll_to_me(None);
                                                 self.settings_focus_initialized = true;
                                             }
                                             if is_active || resp.hovered() {
@@ -2212,8 +2312,13 @@ impl ZaloGuiApp {
                                                 pal.text_secondary
                                             },
                                         );
+                                        c_resp.widget_info(|| egui::WidgetInfo::labeled(
+                                            egui::WidgetType::Button, ui.is_enabled(), "Đóng Cài đặt"
+                                        ));
+                                        paint_control_focus(ui, &c_resp, pal);
                                         if c_resp
                                             .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text("Đóng Cài đặt (Esc)")
                                             .clicked()
                                         {
                                             open = false;
@@ -3705,13 +3810,8 @@ impl ZaloGuiApp {
                                                     ui.set_min_width(card_avail_w);
                                                     ui.set_max_width(card_avail_w);
                                                     ui.horizontal(|ui| {
-                                                        let col_w = ((card_avail_w - 24.0) / 3.0)
-                                                            .clamp(76.0, 132.0);
-                                                        let gap = if col_w < 110.0 {
-                                                            8.0_f32
-                                                        } else {
-                                                            18.0_f32
-                                                        };
+                                                        let gap = if card_avail_w >= 366.0 { 18.0 } else { 8.0 };
+                                                        let col_w = ((card_avail_w - gap * 2.0) / 3.0).min(132.0);
                                                         let total_w = col_w * 3.0 + gap * 2.0;
                                                         let left_pad =
                                                             ((card_avail_w - total_w) * 0.5).max(0.0);
@@ -3719,85 +3819,18 @@ impl ZaloGuiApp {
                                                             ui.add_space(left_pad);
                                                         }
                                                         ui.spacing_mut().item_spacing.x = gap;
-                                                        for (mode_key, label, is_dark_val) in [
-                                                            ("light", "Sáng", false),
-                                                            ("dark", "Tối", true),
-                                                            ("system", "Hệ thống", true),
+                                                        for (mode_key, label) in [
+                                                            ("light", "Sáng"),
+                                                            ("dark", "Tối"),
+                                                            ("system", "Hệ thống"),
                                                         ] {
                                                             let selected =
                                                                 self.settings.theme_mode == mode_key;
-                                                            ui.allocate_ui_with_layout(
-                                                                Vec2::new(col_w, 114.0),
-                                                                Layout::top_down(Align::Center),
-                                                                |ui| {
-                                                                    let (card_r, c_resp) =
-                                                                        ui.allocate_exact_size(
-                                                                            Vec2::new(col_w, 84.0),
-                                                                            Sense::click(),
-                                                                        );
-                                                                    let stroke_col = if selected {
-                                                                        pal.primary_hover
-                                                                    } else if c_resp.hovered() {
-                                                                        pal.text_secondary
-                                                                    } else {
-                                                                        pal.border
-                                                                    };
-                                                                    let light = ThemePalette::light();
-                                                                    let dark = ThemePalette::dark();
-                                                                    let preview = if is_dark_val { &dark } else { &light };
-                                                                    let painter = ui.painter().with_clip_rect(card_r);
-                                                                    painter.rect_filled(card_r, Rounding::same(8.0), preview.bg_chat_canvas);
-                                                                    if mode_key == "system" {
-                                                                        let left_half = Rect::from_min_max(
-                                                                            card_r.min,
-                                                                            Pos2::new(card_r.center().x, card_r.bottom()),
-                                                                        );
-                                                                        painter.rect_filled(left_half, Rounding::same(8.0), light.bg_chat_canvas);
-                                                                    }
-                                                                    painter.circle_filled(
-                                                                        card_r.min + Vec2::new(16.0, 22.0),
-                                                                        5.0,
-                                                                        if mode_key == "system" { light.primary } else { preview.primary },
-                                                                    );
-                                                                    painter.rect_filled(
-                                                                        Rect::from_min_size(
-                                                                            card_r.min + Vec2::new(26.0, 15.0),
-                                                                            Vec2::new((col_w - 37.0).min(62.0), 19.0),
-                                                                        ),
-                                                                        Rounding::same(4.0),
-                                                                        preview.bubble_in_bg,
-                                                                    );
-                                                                    painter.rect_filled(
-                                                                        Rect::from_min_size(
-                                                                            card_r.right_bottom() - Vec2::new(54.0, 27.0),
-                                                                            Vec2::new(43.0, 16.0),
-                                                                        ),
-                                                                        Rounding::same(4.0),
-                                                                        preview.primary,
-                                                                    );
-                                                                    painter.rect_stroke(
-                                                                        card_r,
-                                                                        Rounding::same(8.0),
-                                                                        Stroke::new(if selected { 2.0_f32 } else { 1.0_f32 }, stroke_col),
-                                                                    );
-                                                                    c_resp.widget_info(|| egui::WidgetInfo::selected(
-                                                                        egui::WidgetType::SelectableLabel, true, selected, label
-                                                                    ));
-                                                                    paint_control_focus(ui, &c_resp, pal);
-                                                                    ui.add_space(6.0);
-                                                                    ui.label(label);
-                                                                    if c_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                                                                        self.settings.theme_mode =
-                                                                            mode_key.into();
-                                                                        self.dark_mode =
-                                                                            super::resolve_dark_mode(
-                                                                                &self.settings.theme_mode,
-                                                                                ui.ctx(),
-                                                                            );
-                                                                        theme_switched = true;
-                                                                    }
-                                                                },
-                                                            );
+                                                            if settings_theme_choice(ui, pal, col_w, mode_key, label, selected).clicked() {
+                                                                self.settings.theme_mode = mode_key.into();
+                                                                self.dark_mode = super::resolve_dark_mode(&self.settings.theme_mode, ui.ctx());
+                                                                theme_switched = true;
+                                                            }
                                                         }
                                                     });
                                                 });
@@ -14853,4 +14886,147 @@ fn extract_markdown_links_inline(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod settings_accessibility {
+    use super::*;
+    use egui::{Event, RawInput, Shape};
+
+    #[test]
+    fn theme_caption_and_thumbnail_activate_the_same_choice() {
+        let ctx = egui::Context::default();
+        let render = |events| {
+            let mut clicked = false;
+            let output = ctx.run(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            clicked = settings_theme_choice(
+                                ui,
+                                &ThemePalette::light(),
+                                100.0,
+                                "system",
+                                "Hệ thống",
+                                false,
+                            )
+                            .clicked();
+                        });
+                    });
+                },
+            );
+            (output, clicked)
+        };
+        let (scene, initial) = render(vec![]);
+        assert!(!initial);
+        let caption = scene
+            .shapes
+            .iter()
+            .find_map(|clip| match &clip.shape {
+                Shape::Text(t) if t.galley.text() == "Hệ thống" => {
+                    Some(t.pos + t.galley.rect.center().to_vec2())
+                }
+                _ => None,
+            })
+            .expect("missing theme caption");
+        let click = |pos| {
+            let button = |pressed| Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            render(vec![Event::PointerMoved(pos), button(true), button(false)]).1
+        };
+        assert!(!click(caption + Vec2::new(70.0, 0.0)), "adjacent space");
+        assert!(click(caption - Vec2::new(0.0, 60.0)), "thumbnail");
+        assert!(click(caption), "Vietnamese caption must activate its card");
+    }
+
+    /// Exercise the actual widget without loading a profile or writing settings.
+    fn toggle_frame(
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+        value: &mut bool,
+        events: Vec<Event>,
+    ) -> (egui::FullOutput, egui::Response) {
+        let mut response = None;
+        let output = ctx.run(
+            RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    response = Some(render_toggle_switch(ui, value, pal));
+                });
+            },
+        );
+        (output, response.unwrap())
+    }
+
+    #[test]
+    fn toggle_thumb_and_track_are_distinguishable_in_both_modes() {
+        let ctx = egui::Context::default();
+        for pal in [ThemePalette::light(), ThemePalette::dark()] {
+            for mut value in [false, true] {
+                let (output, response) = toggle_frame(&ctx, &pal, &mut value, vec![]);
+                let track = output
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        Shape::Rect(r) if r.rect.center() == response.rect.center() => Some(r.fill),
+                        _ => None,
+                    })
+                    .unwrap();
+                let thumb = output
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        Shape::Circle(c) if response.rect.contains(c.center) => Some(c.fill),
+                        _ => None,
+                    })
+                    .unwrap();
+                for other in [thumb, pal.bg_elevated] {
+                    let ratio = contrast_ratio(track, other);
+                    assert!(
+                        ratio >= 3.0,
+                        "dark={} on={value}, contrast={ratio}",
+                        pal.is_dark
+                    );
+                }
+                assert!(response.rect.height() >= 24.0);
+            }
+        }
+    }
+
+    #[test]
+    fn toggles_show_keyboard_focus_and_activate_once_on_space() {
+        let ctx = egui::Context::default();
+        let pal = ThemePalette::dark();
+        let mut value = false;
+        let (_, first) = toggle_frame(&ctx, &pal, &mut value, vec![]);
+        first.request_focus();
+        let (focused, response) = toggle_frame(&ctx, &pal, &mut value, vec![]);
+        assert!(response.has_focus());
+        assert!(focused.shapes.iter().any(|s| matches!(&s.shape,
+            Shape::Rect(r) if r.rect.contains_rect(response.rect)
+                && r.stroke.width > 0.0 && contrast_ratio(r.stroke.color, pal.bg_elevated) >= 3.0
+        )), "invisible keyboard focus");
+        let space = Event::Key {
+            key: Key::Space,
+            physical_key: Some(Key::Space),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let (_, pressed) = toggle_frame(&ctx, &pal, &mut value, vec![space]);
+        assert!(value && pressed.changed());
+        let (_, idle) = toggle_frame(&ctx, &pal, &mut value, vec![]);
+        assert!(value && !idle.changed());
+    }
 }

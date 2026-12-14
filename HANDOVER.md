@@ -5,6 +5,8 @@
 
 Đối chiếu GitHub `lite/implementation` theo [AGENTS](AGENTS.md), đọc [phạm vi và tiêu chí](PROJECT_SPEC.md#scope). RC.10 đang ở **Preview**, chưa đủ điều kiện phát hành. Giữ nguyên RC.9 và hồ sơ người dùng.
 
+- **Vòng UX** trên nền `a6b32b8`: ưu tiên riêng tư của thông báo, phản hồi trong khung đầu và điều khiển bằng bàn phím. Xem [audit HCI và các giới hạn](docs/lite/UX_HCI_REVIEW.md), [tiêu chí thiết kế](DESIGN_SYSTEM.md) và [cách thử tối nay](docs/lite/RC10_LOCAL_ACCEPTANCE.md#thử-nhanh-tối-nay--không-cần-build-lại). Gói [Windows dự phòng #46](https://github.com/huykhue-maker/ctdozlite/actions/runs/49228887701) giữ riêng, chỉ chuyển qua bản mới sau khi đối chiếu đúng lượt, SHA và hai ZIP. Không phát hành ổn định hoặc cài lên hồ sơ RC.9.
+
 - **Chốt Preview sau `6691f0b`**: [bằng chứng Runtime Log, độ phủ và trạng thái Windows](docs/lite/RC10_PREVIEW_DELIVERY.md). Chủ repo đã bật lại Actions. Dùng biên bản và lượt build đúng SHA thay vì suy ra từ trạng thái của workflow. Codex Local bắt đầu bằng [quy trình build theo SHA và hồ sơ riêng](docs/lite/RC10_LOCAL_ACCEPTANCE.md). Không dùng artifact RC.7 hoặc Preview cũ làm bằng chứng cho mốc này.
 
 - **Rà soát độc lập** trên nền `6a43be1`: kiểm tra ranh giới phiên và chủ sở hữu nháp, cache danh sách nhóm, cùng nội dung ẩn sau ghép/lưu lại. Xem [bằng chứng và giới hạn](docs/lite/RC10_INDEPENDENT_REVIEW.md) và [một vòng nghiệm thu Windows](docs/lite/RC10_LOCAL_ACCEPTANCE.md). Không kế thừa kết quả Windows từ bản Preview cũ.

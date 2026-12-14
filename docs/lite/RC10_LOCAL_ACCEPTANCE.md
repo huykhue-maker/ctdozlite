@@ -2,6 +2,19 @@
 
 **Chỉ kiểm thử, không phát hành.** Dùng Windows 11 x64, PowerShell 7 x64, tài khoản Windows thử riêng không có RC.9 hay dữ liệu cá nhân. Giữ nguyên Defender, SmartScreen, Execution Policy và nguồn điện. Không mở hồ sơ thật, quét QR, nhập sao lưu thật, gửi tin, gọi hay thử xóa dữ liệu. Không chạy Setup ở bước A–C. Không đổi phiên bản hoặc gắn nhãn sẵn sàng sử dụng.
 
+## Thử nhanh tối nay · không cần build lại
+
+1. Chọn Portable ZIP từ đúng lượt GitHub đã xác minh, so SHA-256 rồi giải nén vào **thư mục mới**. Nếu bản mới không đạt hoặc chưa có, dùng [Preview dự phòng a6b32b8](https://github.com/huykhue-maker/ctdozlite/actions/runs/49228887701), không trộn DLL/EXE giữa các gói.
+2. Từ PowerShell trong thư mục đã giải nén, mở với hồ sơ hoàn toàn riêng. Không dùng launcher mặc định, không cài đè và không tắt bảo vệ của Windows:
+
+   ```powershell
+   $profile = Join-Path $env:LOCALAPPDATA ("Nhevio-Preview-UX-" + [guid]::NewGuid())
+   .\App\Nhevio.exe --gui --data-dir "$profile"
+   ```
+
+3. Không đăng nhập ở lượt đầu: thử **Tab/Shift+Tab**, mở/đóng khung thiết lập nếu truy cập được, co hẹp cửa sổ và thoát hẳn. Nếu có tài khoản thử được phép, thử có chọn lọc: đổi hai cuộc hội thoại khi còn nháp, tìm và nhảy tới đúng tin, mở một ảnh/tệp rồi đóng lại. Đối chiếu Light/Dark và trạng thái tắt chuyển động nếu sẵn có. Không đụng hồ sơ RC.9.
+4. Có vấn đề chỉ cần gửi **một** ghi chú: SHA, thao tác, kết quả mong đợi/thực tế, chủ đề giao diện và nếu cần các mục số liệu liên quan trong Runtime Log. Không gửi nội dung tin, tên, mã QR, đường dẫn hồ sơ, ảnh thật hoặc tệp log thô.
+
 ## A · Một lệnh cho Codex Local
 
 Dùng **bản sao mới** ở đường dẫn ngắn, đúng nhánh, không đặt trong hồ sơ, thư mục đồng bộ hoặc thư mục cài. Không dùng checkout có tệp cá nhân, kể cả tệp bị Git bỏ qua. Từ thư mục cha được phép ghi, ví dụ:

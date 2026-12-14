@@ -4702,6 +4702,7 @@ impl ZaloGuiApp {
     }
 
     /// Return `(title, body, avatar_url)` masked according to `self.should_mask_notifications()`.
+    #[cfg(feature = "full")]
     fn mask_notification_payload(
         &self,
         title: &str,
@@ -6149,7 +6150,7 @@ impl ZaloGuiApp {
                     }
                     // Reaction banners for peer reactions onto MY OWN messages
                     // (gate: skip own/removal/historical; respect mute + master toggle).
-                    let mut reaction_banners: Vec<(String, String, Option<String>, bool, String)> =
+                    let mut masked_reactions: Vec<(String, String, Option<String>, bool, String)> =
                         Vec::new();
                     let my_uid = self.user_uin.clone();
                     let reactions_notify_on = self.settings.enable_notifications;
@@ -6184,19 +6185,25 @@ impl ZaloGuiApp {
                             if !m.is_outgoing {
                                 continue;
                             }
-                            let reactor = resolve_reactor_name(t, &ev.sender_id);
-                            let body = crate::os_notify::reaction_banner_body(
-                                &reactor,
-                                &ev.emoji,
-                                &m.text,
-                            );
-                            reaction_banners.push((
-                                t.id.clone(),
-                                t.name.clone(),
-                                t.avatar.clone().filter(|u| !u.trim().is_empty()),
-                                t.is_group,
-                                body,
-                            ));
+                            // Decide while the matched thread still carries its PIN visibility.
+                            let (title, body, avatar) = if self.should_mask_notifications()
+                                || self.is_thread_hidden_locked(&t.id, t.presentation.hidden)
+                            {
+                                mask_chat_notification_payload(true, "", "", None, 1)
+                            } else {
+                                let reactor = resolve_reactor_name(t, &ev.sender_id);
+                                let body = crate::os_notify::reaction_banner_body(
+                                    &reactor,
+                                    &ev.emoji,
+                                    &m.text,
+                                );
+                                (
+                                    t.name.clone(),
+                                    body,
+                                    t.avatar.clone().filter(|u| !u.trim().is_empty()),
+                                )
+                            };
+                            masked_reactions.push((t.id.clone(), title, avatar, t.is_group, body));
                             break;
                         }
                     }
@@ -6286,7 +6293,7 @@ impl ZaloGuiApp {
                             crate::reactions::save_banner_mark(&uin, &next_state, generation)
                         });
                     }
-                    if !reaction_banners.is_empty() && reactions_notify_on {
+                    if !masked_reactions.is_empty() && reactions_notify_on {
                         #[cfg(windows)]
                         if self.is_parked_in_windows_tray() {
                             if reactions_sound_on {
@@ -6295,15 +6302,6 @@ impl ZaloGuiApp {
                             self.notify_windows_tray_with_body("Bạn có lượt bày tỏ cảm xúc mới");
                             continue;
                         }
-                        let masked_reactions: Vec<(String, String, Option<String>, bool, String)> =
-                            reaction_banners
-                                .into_iter()
-                                .map(|(tid, title, avt, is_grp, body)| {
-                                    let (m_title, m_body, m_avt) =
-                                        self.mask_notification_payload(&title, &body, avt, 1);
-                                    (tid, m_title, m_avt, is_grp, m_body)
-                                })
-                                .collect();
                         match self.settings.tray_bubble_mode {
                             TrayBubbleMode::Off => {}
                             TrayBubbleMode::Simple => {
@@ -6325,7 +6323,8 @@ impl ZaloGuiApp {
                                 crate::os_notify::notify(crate::branding::NAME, &simple_body);
                             }
                             TrayBubbleMode::Full => {
-                                #[cfg(target_os = "windows")]
+                                // Unit tests inspect the Windows popup without invoking a native notifier.
+                                #[cfg(any(target_os = "windows", test))]
                                 if let Some((tid, title, avt, is_grp, body)) =
                                     masked_reactions.last().cloned()
                                 {
@@ -6334,7 +6333,7 @@ impl ZaloGuiApp {
                                     ));
                                     ctx.request_repaint();
                                 }
-                                #[cfg(not(target_os = "windows"))]
+                                #[cfg(all(not(target_os = "windows"), not(test)))]
                                 for (title, body) in reaction_os_notify_payloads(
                                     self.should_mask_notifications(),
                                     &masked_reactions,
@@ -8208,6 +8207,22 @@ pub mod testkit_fixture {
                     thread.preview.clone_from(&last.text);
                     thread.time.clone_from(&last.time);
                 }
+                thread.presentation = Default::default();
+                thread.refresh_sidebar_presentation();
+            }
+            "missing-photo" => {
+                let mut photo = crate::chat::parse_chat_message(&serde_json::json!({
+                    "msgId": "preview-no-photo", "msgType": "chat.photo", "content": {},
+                    "uidFrom": "87", "dName": names[0], "ts": now - 120_000,
+                }))
+                .ok_or_else(|| anyhow::anyhow!("missing photo dropped by parser"))?;
+                anyhow::ensure!(
+                    photo.link_url.is_none() && photo.link_thumb.is_none() && photo.text == "[Hình ảnh]",
+                    "missing photo must have a local fallback without a fetch target"
+                );
+                photo.time = "15:50".into();
+                let thread = &mut app.threads[0];
+                thread.messages[2] = photo;
                 thread.presentation = Default::default();
                 thread.refresh_sidebar_presentation();
             }

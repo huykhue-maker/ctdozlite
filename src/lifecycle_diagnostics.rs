@@ -20,6 +20,8 @@ const TAIL_BYTES: u64 = 8192;
 const COMMIT: &str = env!("NHEVIO_BUILD_SHA");
 mod admission;
 mod coverage;
+mod search;
+pub(crate) use search::SearchTimer;
 use coverage::{Coverage, Storage};
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
@@ -776,6 +778,7 @@ fn writer(rt: &Runtime, mut file: LogFile) {
             file.write(rt.session, Event::Aggregate, json!({
                 "gui_updates":FRAMES.drain(),"drain":DRAIN.drain(),"texture_uploads":TEXTURES.drain(),
                 "image_stages":images::drain(),
+                "sidebar_search_ms":search::drain(),
                 "texture_cache":TEXTURE_CACHE.lock().ok().and_then(|snapshot| *snapshot),
                 "texture_evictions":TEXTURE_EVICTIONS.swap(0, Relaxed),
                 "frame_bucket_upper_ms":FRAME_MS,
