@@ -5,6 +5,7 @@
 
 Đối chiếu GitHub `lite/implementation` theo [AGENTS](AGENTS.md), đọc [phạm vi và tiêu chí](PROJECT_SPEC.md#scope). RC.10 đang ở **Preview**, chưa đủ điều kiện phát hành. Giữ nguyên RC.9 và hồ sơ người dùng.
 
+- **Thu hồi tin đi** trên nền `2918539`. Tự rà soát ghi lại SQLite, nhập snapshot cũ và phát lại tin. 64 ca đích trên Linux đạt, không đổi schema. Chưa thử đăng nhập Windows. Không khôi phục nội dung đã thu hồi khi rollback.
 - **Chất lượng Lite** từ `50326066` qua `4a1f8e2` và diff bảo vệ khi nạp SQLite, kiểm tra chỉ số album. Đã tự rà soát. Cloud đạt 473 Lite, 531 Full, 4 phép đo riêng trên Lite và 8 invariants. Clippy còn cảnh báo, RustSec còn 7 unmaintained và 2 unsound. [Ma trận, giới hạn và nghiệm thu Windows](docs/lite/FEATURE_COMPLETENESS.md) gồm danh thiếp, ID tin, avatar, `GROUP_ROSTER.input`, thu hồi và album. Chưa chứng minh nguyên nhân thiếu thành viên trên thiết bị.
 - **Đã triển khai** danh sách thành viên, Dark Mode và chẩn đoán tính đúng tại mốc `7aa6a90`. [Bằng chứng và ca thử RC.10](HANDOVER_HISTORY.md#rc10-evidence).
 - **Runtime Log** tại `174636f`. Công tắc [Cài đặt chung → Chẩn đoán](RUNTIME_LOG_SPEC.md) áp dụng khi thoát hẳn và mở lại. Fixture tiến trình riêng tái hiện ghi log dù tắt trước sửa, đạt sau sửa. Linux Lite 453 và Full 511 đạt, mỗi bộ bỏ qua 4 phép đo. Invariants 8/8, Clippy hai cấu hình còn cảnh báo. RustSec ngoại tuyến `9af89d8` báo 0 lỗ hổng, 7 unmaintained, 2 unsound, 5 yanked.

@@ -1661,8 +1661,16 @@ impl MessageStore {
         let trimmed = msg.text.trim();
         let is_tombstone =
             msg.raw_json.is_empty() && trimmed == crate::chat::VANISH_EXPIRED_TEXT;
+        let is_incoming_undo = !is_tombstone
+            && (trimmed == "[Tin nhắn đã thu hồi]"
+                || msg.msg_type == "chat.undo"
+                || msg.msg_type == "undo");
+        let outgoing_undo =
+            msg.is_outgoing && (is_incoming_undo || trimmed.starts_with("[Đã thu hồi]"));
         let insert_raw_json = if is_tombstone {
             VANISH_TOMBSTONE_JSON
+        } else if outgoing_undo {
+            "{}"
         } else {
             msg.raw_json.as_str()
         };
@@ -1674,16 +1682,12 @@ impl MessageStore {
                 msg.thread_id,
                 msg.sender_id,
                 msg.sender_name,
-                msg.text,
-                msg.msg_type,
+                if outgoing_undo { "[Tin nhắn đã thu hồi]" } else { &msg.text },
+                if outgoing_undo { "chat.undo" } else { &msg.msg_type },
                 msg.ts,
                 if msg.is_outgoing { 1 } else { 0 },
                 insert_raw_json,
             ])?;
-        let is_incoming_undo = !is_tombstone
-            && (trimmed == "[Tin nhắn đã thu hồi]"
-                || msg.msg_type == "chat.undo"
-                || msg.msg_type == "undo");
         if rows == 0 {
             if is_tombstone {
                 self.conn.execute(
@@ -1697,10 +1701,11 @@ impl MessageStore {
                         msg.thread_id,
                     ],
                 )?;
-            } else if is_incoming_undo {
+            } else if is_incoming_undo || outgoing_undo {
                 self.conn.execute(
                     "UPDATE messages
-                     SET text = '[Tin nhắn đã thu hồi]', msg_type = 'chat.undo', raw_json = '{}'
+                     SET text = '[Tin nhắn đã thu hồi]', msg_type = 'chat.undo',
+                         raw_json = '{}', startup_snapshot_json = ''
                      WHERE msg_id = ?1
                        AND thread_id = ?2
                        AND is_outgoing = 1
@@ -1756,6 +1761,9 @@ impl MessageStore {
                              ELSE text
                          END
                      WHERE msg_id = ?3 AND thread_id = ?5
+                       AND NOT (is_outgoing IS 1 AND
+                           (COALESCE(msg_type, '') IN ('chat.undo', 'undo')
+                            OR TRIM(COALESCE(text, '')) = '[Tin nhắn đã thu hồi]'))
                        AND raw_json NOT LIKE '%\"vanished\":true%'",
                 )?.execute(params![msg.raw_json, msg.msg_type, msg.msg_id, msg.text, msg.thread_id])?;
             } else if trimmed.starts_with("[Đã thu hồi]") {
@@ -1768,6 +1776,9 @@ impl MessageStore {
                          ELSE text
                      END
                      WHERE msg_id = ?1 AND thread_id = ?3
+                       AND NOT (is_outgoing IS 1 AND
+                           (COALESCE(msg_type, '') IN ('chat.undo', 'undo')
+                            OR TRIM(COALESCE(text, '')) = '[Tin nhắn đã thu hồi]'))
                        AND raw_json NOT LIKE '%\"vanished\":true%'",
                     params![msg.msg_id, msg.text, msg.thread_id],
                 )?;
@@ -1884,13 +1895,15 @@ impl MessageStore {
     pub fn mark_outgoing_recalled(&mut self, thread_id: &str, msg_id: &str, ts: i64) -> Result<()> {
         if !msg_id.is_empty() {
             self.conn.execute(
-                "UPDATE messages SET text = '[Tin nhắn đã thu hồi]', msg_type = 'chat.undo', raw_json = '{}'
+                "UPDATE messages SET text = '[Tin nhắn đã thu hồi]', msg_type = 'chat.undo',
+                         raw_json = '{}', startup_snapshot_json = ''
                  WHERE thread_id = ?1 AND msg_id IN (?2, ?3) AND is_outgoing = 1",
                 params![thread_id, msg_id, restored_message_id(thread_id, msg_id)],
             )?;
         } else if ts > 0 && !thread_id.is_empty() {
             self.conn.execute(
-                "UPDATE messages SET text = '[Tin nhắn đã thu hồi]', msg_type = 'chat.undo', raw_json = '{}'
+                "UPDATE messages SET text = '[Tin nhắn đã thu hồi]', msg_type = 'chat.undo',
+                         raw_json = '{}', startup_snapshot_json = ''
                  WHERE thread_id = ?1 AND ts = ?2 AND is_outgoing = 1",
                 params![thread_id, ts],
             )?;
@@ -2441,7 +2454,9 @@ impl MessageStore {
         let existing = self
             .conn
             .query_row(
-                "SELECT thread_id, COALESCE(raw_json, ''), startup_snapshot_json
+                "SELECT thread_id, COALESCE(raw_json, ''), startup_snapshot_json,
+                    is_outgoing IS 1 AND (COALESCE(msg_type, '') IN ('chat.undo', 'undo')
+                        OR TRIM(COALESCE(text, '')) = '[Tin nhắn đã thu hồi]')
              FROM messages WHERE msg_id = ?1",
                 [id],
                 |row| {
@@ -2449,12 +2464,13 @@ impl MessageStore {
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
                         row.get::<_, String>(2)?,
+                        row.get::<_, bool>(3)?,
                     ))
                 },
             )
             .optional()?;
-        let original_owner = if let Some((owner, raw, saved)) = existing {
-            if raw.trim() == VANISH_TOMBSTONE_JSON || crate::chat::is_vanished_message(message) {
+        let original_owner = if let Some((owner, raw, saved, recalled)) = existing {
+            if recalled || raw.trim() == VANISH_TOMBSTONE_JSON || crate::chat::is_vanished_message(message) {
                 return Ok(());
             }
             let original_owner = serde_json::from_str::<ImportedSnapshotMessage>(&saved)
@@ -2483,6 +2499,9 @@ impl MessageStore {
             true
         };
 
+        if message.is_outgoing && !message.allows_media_restore() {
+            return Ok(());
+        }
         let complete = serde_json::json!({ "original_owner": original_owner, "message": message });
         self.conn.execute(
             "UPDATE messages SET startup_snapshot_json = ?1 WHERE msg_id = ?2",

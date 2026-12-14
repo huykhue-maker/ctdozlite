@@ -269,3 +269,68 @@ fn oversized_album_fields_do_not_wrap_to_plausible_positions() {
         assert!(MediaGroupLayout::from_content(&body).is_none());
     }
 }
+
+#[test]
+fn replayed_media_cannot_reopen_a_hidden_message_in_any_merge_path() {
+    use zalo_rust::chat::{merge_previews, merge_thread_into, VANISH_EXPIRED_TEXT};
+    let mut revived = vec![];
+    for (text, outgoing) in [
+        (VANISH_EXPIRED_TEXT, false),
+        ("[Tin nhắn đã bị xóa]", false),
+        ("[Tin nhắn đã tự xóa]", false),
+        ("[Tin nhắn đã thu hồi]", true),
+    ] {
+        let photo = json!({"msgType":"chat.photo","msgId":"112","uidFrom":if outgoing {"0"} else {"87"},
+        "idTo":"42","dName":"Người gửi","ts":1700000000123_i64,
+        "content":{"href":"https://example.invalid/old.jpg","thumb":"https://example.invalid/old-thumb.jpg"}});
+        let envelope = json!({"data":{"groupMsgs":[photo]}});
+        let mut source = Thread {
+            id: "42".into(),
+            is_group: true,
+            ..Default::default()
+        };
+        merge_group_history(&mut source, &envelope);
+        assert_eq!(source.messages.len(), 1);
+        assert!(source.messages[0].link_url.is_some());
+        let mut previews = vec![];
+        merge_previews(&mut previews, &envelope);
+        assert_eq!(previews.len(), 1);
+        assert!(previews[0].messages[0].link_url.is_some());
+        assert_eq!(source.messages[0].is_outgoing, outgoing);
+        for path in ["thread", "history", "preview"] {
+            let mut target = if path == "preview" {
+                previews[0].clone()
+            } else {
+                source.clone()
+            };
+            target.messages[0] = ChatMessage {
+                id: "112".into(),
+                text: text.into(),
+                kind: MessageKind::Text,
+                is_outgoing: outgoing,
+                ts: 1700000000123,
+                ..Default::default()
+            };
+            match path {
+                "thread" => merge_thread_into(&mut target, source.clone(), true),
+                "history" => merge_group_history(&mut target, &envelope),
+                _ => {
+                    let mut threads = vec![target];
+                    merge_previews(&mut threads, &envelope);
+                    assert_eq!(threads.len(), 1);
+                    target = threads.remove(0);
+                }
+            }
+            assert_eq!(target.messages.len(), 1, "{path}: {text}");
+            let msg = &target.messages[0];
+            if msg.kind != MessageKind::Text
+                || msg.text != text
+                || msg.link_url.is_some()
+                || msg.link_thumb.is_some()
+            {
+                revived.push((text, path));
+            }
+        }
+    }
+    assert!(revived.is_empty(), "{revived:?}");
+}

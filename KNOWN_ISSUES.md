@@ -16,6 +16,10 @@
 
 Ảnh minh họa và fixture Linux không chứng minh độ khớp với từng phiên bản Zalo PC. Còn phải kiểm tra Windows, DPI, System theme và màu do người dùng đặt. Hình xem trước Dark trong Settings cũng đổi màu khi ứng dụng đang ở Light.
 
+## RC.10 · Tin đa phương tiện sau khi mở lại
+
+[Fixture](docs/lite/FEATURE_COMPLETENESS.md) đã xác nhận các đường nạp và ghi trễ có thể làm hiện lại metadata. Đã chặn trong các ca thử với tin đi đã thu hồi, tin xóa và hết hạn. Chưa có bằng chứng Windows khi thiết bị kết nối lại, gói đến trễ hay mở hồ sơ cũ. Không có migration dọn dữ liệu ở các bản trước. Không suy ra xóa vật lý hay thay đổi cơ chế lưu tin đến.
+
 ## RC.10 · Thành viên nhóm
 
 Đã sửa đường ghi đè tổng bằng kích thước danh sách. Trên [Windows Preview](docs/lite/RC10_WINDOWS_VALIDATION.md) tổng hiển thị khớp metadata ở các lượt đã quan sát nhưng danh sách nhóm lớn vẫn thiếu sau làm mới. Số ID giữ lại khớp số đã phân tích. Chưa đủ bằng chứng về dữ liệu đầu vào để thay đổi cách lấy danh sách. Fixture trên nền `d5528c7` tái hiện danh sách rỗng che map và hai nguồn bất đồng được báo đủ. Đã sửa bộ phân tích và bổ sung số đếm đầu vào, chưa biết hai trường có cùng xuất hiện trong ca Windows. Snapshot cũ có tổng đúng bằng độ dài danh sách nhưng thiếu dấu xác minh có thể từng bị ghi đè. Hiển thị chưa rõ tổng tới khi có metadata tin cậy. Danh sách một phần không chứng minh đã tải đủ hồ sơ. Xem kịch bản ngắt mạng, làm mới, chuyển tài khoản và khởi động lại trong [ca nhóm](HANDOVER_HISTORY.md#rc10-evidence).

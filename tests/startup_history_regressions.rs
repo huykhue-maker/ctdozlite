@@ -294,3 +294,95 @@ fn expiry_clears_preserved_startup_snapshot_content() {
     db.hydrate_thread_page(&mut page, 20).unwrap();
     assert_eq!(page.messages[0].text, zalo_rust::chat::VANISH_EXPIRED_TEXT);
 }
+
+fn outgoing_card() -> Thread {
+    let mut thread = fixture_thread("owner", "card");
+    let message = &mut thread.messages[0];
+    message.kind = zalo_rust::message_model::MessageKind::Contact;
+    message.is_outgoing = true;
+    message.text = "[Danh thiếp] PRIVATE_NAME".into();
+    message.link_title = Some("PRIVATE_NAME".into());
+    thread
+}
+
+#[test]
+fn stale_rich_write_cannot_restore_a_recalled_outgoing_row() {
+    let mut db = MessageStore::open(":memory:").unwrap();
+    let thread = outgoing_card();
+    let mut row = StoredMessage::from(&thread.messages[0]);
+    row.thread_id = thread.id.clone();
+    db.upsert_message(&row).unwrap();
+    db.mark_outgoing_recalled("other", "card", 0).unwrap();
+    assert_eq!(db.messages_for("owner", 1).unwrap()[0].text, row.text);
+    db.mark_outgoing_recalled("owner", "card", 0).unwrap();
+    assert!(!db.upsert_message(&row).unwrap());
+    let saved = db.messages_for("owner", 1).unwrap().remove(0);
+    assert_eq!(saved.msg_type, "chat.undo");
+    assert_eq!(saved.text, "[Tin nhắn đã thu hồi]");
+    assert!(!saved.raw_json.contains("PRIVATE_NAME"));
+}
+
+#[test]
+fn outgoing_recall_clears_the_legacy_snapshot_even_after_reimport() {
+    for mode in ["id", "timestamp", "undo"] {
+        let mut db = MessageStore::open(":memory:").unwrap();
+        let thread = outgoing_card();
+        let stale = serde_json::to_vec(&[&thread]).unwrap();
+        db.ingest_startup_snapshot(stale.as_slice()).unwrap();
+        match mode {
+            "id" => db.mark_outgoing_recalled("owner", "card", 0).unwrap(),
+            "timestamp" => db
+                .mark_outgoing_recalled("owner", "", thread.messages[0].ts)
+                .unwrap(),
+            _ => {
+                let mut undo = StoredMessage::from(&thread.messages[0]);
+                undo.thread_id = thread.id.clone();
+                undo.msg_type = "chat.undo".into();
+                undo.text = "[Tin nhắn đã thu hồi]".into();
+                db.upsert_message(&undo).unwrap();
+            }
+        }
+        for _ in 0..2 {
+            let snapshot: String = db
+                .conn
+                .query_row(
+                    "SELECT startup_snapshot_json FROM messages WHERE msg_id = 'card'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(snapshot.is_empty(), "mode={mode}");
+            db.ingest_startup_snapshot(stale.as_slice()).unwrap();
+        }
+    }
+}
+
+#[test]
+fn first_seen_outgoing_undo_discards_attached_metadata() {
+    let mut db = MessageStore::open(":memory:").unwrap();
+    let thread = outgoing_card();
+    let mut undo = StoredMessage::from(&thread.messages[0]);
+    undo.thread_id = thread.id.clone();
+    undo.msg_type = "chat.undo".into();
+    undo.text = "[Tin nhắn đã thu hồi]".into();
+    assert!(db.upsert_message(&undo).unwrap());
+    let saved = db.messages_for("owner", 1).unwrap().remove(0);
+    assert!(!saved.raw_json.contains("PRIVATE_NAME"));
+}
+
+#[test]
+fn outgoing_protection_does_not_change_incoming_recall_policy() {
+    let mut db = MessageStore::open(":memory:").unwrap();
+    let thread = fixture_thread("owner", "incoming");
+    let mut row = StoredMessage::from(&thread.messages[0]);
+    row.thread_id = thread.id.clone();
+    db.upsert_message(&row).unwrap();
+    db.mark_outgoing_recalled("owner", "incoming", 0).unwrap();
+    assert_eq!(db.messages_for("owner", 1).unwrap()[0].text, row.text);
+    row.msg_type = "chat.undo".into();
+    row.text = "[Tin nhắn đã thu hồi]".into();
+    db.upsert_message(&row).unwrap();
+    db.upsert_message(&row).unwrap();
+    let saved = db.messages_for("owner", 1).unwrap().remove(0);
+    assert_eq!(saved.text, "[Đã thu hồi] Snapshot message");
+}

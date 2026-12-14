@@ -288,7 +288,7 @@ impl ChatMessage {
 
     pub(crate) fn allows_media_restore(&self) -> bool {
         let text = self.text.trim();
-        !is_vanished_message(self)
+        !matches!(text, VANISH_EXPIRED_TEXT | "[Tin nhắn đã bị xóa]" | "[Tin nhắn đã tự xóa]")
             && !(self.is_outgoing
                 && (text == "[Tin nhắn đã thu hồi]" || text.starts_with("[Đã thu hồi]")))
     }
@@ -1865,10 +1865,12 @@ pub fn merge_thread_into(
                 {
                     existing_msg.kind = msg.kind;
                 }
-            }
-            if existing_msg.location.is_none() && msg.location.is_some() {
-                existing_msg.location = msg.location;
-                existing_msg.kind = crate::message_model::MessageKind::Location;
+                if existing_msg.location.is_none() && msg.location.is_some() {
+                    existing_msg.location = msg.location;
+                    existing_msg.kind = crate::message_model::MessageKind::Location;
+                }
+            } else {
+                clear_hidden_content(existing_msg);
             }
             if existing_msg.history_source.is_none() && msg.history_source.is_some() {
                 existing_msg.history_source = msg.history_source;
@@ -10445,6 +10447,11 @@ pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
                         existing.time = parsed.time;
                     }
                     apply_recall_merge(existing, &parsed.text);
+                    if !existing.allows_media_restore() {
+                        clear_hidden_content(existing);
+                        identities.insert(existing, row);
+                        continue;
+                    }
                     if existing.sticker_id.is_none() && parsed.sticker_id.is_some() {
                         existing.sticker_id = parsed.sticker_id;
                         existing.sticker_cate_id = parsed.sticker_cate_id;
@@ -10602,6 +10609,11 @@ pub fn merge_group_history(thread: &mut Thread, resp: &Value) {
                     existing.time = m.time;
                 }
                 apply_recall_merge(existing, &m.text);
+                if !existing.allows_media_restore() {
+                    clear_hidden_content(existing);
+                    identities.insert(existing, row);
+                    continue;
+                }
                 if existing.sticker_id.is_none() && m.sticker_id.is_some() {
                     existing.sticker_id = m.sticker_id;
                     existing.sticker_cate_id = m.sticker_cate_id;
