@@ -7068,7 +7068,7 @@ impl ZaloGuiApp {
             return;
         }
         let mut open = true;
-        let mut jump_to: Option<(usize, String)> = None;
+        let mut jump_to: Option<(String, String)> = None;
         let mut unsave: Option<String> = None;
         let mut save_note: Option<(String, String, String, i64)> = None;
         let screen = ctx.screen_rect();
@@ -7096,6 +7096,10 @@ impl ZaloGuiApp {
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for item in self.saved_items.clone() {
+                        if !self.threads.iter().any(|t| t.id == item.thread_id
+                            && !self.is_thread_hidden_locked(&t.id, t.presentation.hidden)) {
+                            continue;
+                        }
                         egui::Frame::none()
                             .fill(pal.bg_input)
                             .stroke(egui::Stroke::new(1.0_f32, pal.border))
@@ -7111,11 +7115,7 @@ impl ZaloGuiApp {
                                             unsave = Some(item.msg_id.clone());
                                         }
                                         if ui.small_button("Nhảy tới ➜").clicked() {
-                                            if let Some(idx) = self.threads.iter().position(|t| t.id == item.thread_id) {
-                                                jump_to = Some((idx, item.msg_id.clone()));
-                                            } else {
-                                                self.show_toast("Hội thoại chưa tải trong RAM");
-                                            }
+                                            jump_to = Some((item.thread_id.clone(), item.msg_id.clone()));
                                         }
                                     });
                                 });
@@ -7189,17 +7189,8 @@ impl ZaloGuiApp {
             self.refresh_saved_items();
             self.show_toast("Đã lưu ghi chú");
         }
-        if let Some((idx, mid)) = jump_to {
-            self.selected_thread_index = idx;
-            self.filter_starred_only = false;
-            self.in_chat_search_open = false;
-            self.in_chat_search_query.clear();
-            self.quote_jump = Some(crate::gui::QuoteJump {
-                thread_id: self.threads.get(idx).map(|t| t.id.clone()).unwrap_or_default(),
-                reference: mid,
-                highlight_until: std::time::Instant::now() + std::time::Duration::from_secs(3),
-                scroll_pending: true,
-            });
+        if let Some((tid, mid)) = jump_to {
+            self.open_message_hit(&tid, mid);
             self.saved_modal_open = false;
             ctx.request_repaint();
         }

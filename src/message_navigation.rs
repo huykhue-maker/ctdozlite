@@ -28,6 +28,19 @@ pub fn unique_reference_index(messages: &[ChatMessage], reference: &str) -> Opti
     matches.next().is_none().then_some(index)
 }
 
+/// A sidebar or saved hit is keyed by SQLite identity, not wire aliases.
+pub(crate) fn unique_storage_index(messages: &[ChatMessage], key: &str) -> Option<usize> {
+    if !valid_reference(key) {
+        return None;
+    }
+    let mut matches = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.storage_message_id() == key);
+    let (index, _) = matches.next()?;
+    matches.next().is_none().then_some(index)
+}
+
 /// Khớp 1 tin với reference: id → client_message_id → wire ids.
 /// Dùng cho MessageTranslated (msg id có thể là client id khi tin vừa gửi).
 pub fn message_matches_reference(message: &ChatMessage, reference: &str) -> bool {

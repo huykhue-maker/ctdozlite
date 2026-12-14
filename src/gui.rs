@@ -743,6 +743,7 @@ pub struct LocalHistoryRequest {
     thread_id: String,
     epoch: u64,
     sequence: u64,
+    message: Option<String>,
 }
 
 impl LocalHistoryRequest {
@@ -752,6 +753,7 @@ impl LocalHistoryRequest {
             thread_id: thread_id.into(),
             epoch,
             sequence,
+            message: None,
         }
     }
 
@@ -1870,10 +1872,15 @@ fn mention_cache_follows_a_narrower_roster() {
     assert_eq!(cache["g"][0].id, "1");
 }
 
+enum JumpReference {
+    Related(String),
+    Stored { id: String, epoch: u64 },
+}
+
 /// A loaded-message jump stays bound to its conversation and exact reference.
 struct QuoteJump {
     thread_id: String,
-    reference: String,
+    reference: JumpReference,
     highlight_until: std::time::Instant,
     scroll_pending: bool,
 }
@@ -1883,7 +1890,13 @@ impl QuoteJump {
         if self.thread_id != thread_id || std::time::Instant::now() >= self.highlight_until {
             return None;
         }
-        crate::message_navigation::unique_reference_index(messages, &self.reference)
+        match &self.reference {
+            JumpReference::Related(id) => crate::message_navigation::unique_reference_index(messages, id),
+            JumpReference::Stored { id, epoch } if *epoch == crate::account_manager::account_epoch() => {
+                crate::message_navigation::unique_storage_index(messages, id)
+            }
+            JumpReference::Stored { .. } => None,
+        }
     }
 }
 
@@ -1948,8 +1961,17 @@ impl IncomingPopupState {
     }
 }
 
-/// Sidebar hits contain the thread index, title, text, clock and group flag.
-pub(crate) type MsgHits = Vec<(usize, String, String, String, bool)>;
+pub(crate) struct MessageHit {
+    thread_id: String,
+    storage_id: String,
+    avatar: Option<String>,
+    title: String,
+    text: String,
+    time: String,
+    group: bool,
+}
+
+pub(crate) type MsgHits = Vec<MessageHit>;
 
 /// Active passcode management workflow inside the Settings -> Security panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -4056,34 +4078,41 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn load_selected_local_history(&mut self) {
+        self.request_local_history(None);
+    }
+
+    fn request_local_history(&mut self, message: Option<String>) -> bool {
         if !self.is_logged_in {
-            return;
+            return false;
         }
         let Some(thread) = self.threads.get(self.selected_thread_index) else {
-            return;
+            return false;
         };
         let Some(worker) = WORKER_TX.get() else {
-            return;
+            return false;
         };
         let epoch = crate::account_manager::account_epoch();
-        if self
+        if message.is_none() && self
             .local_history_request
             .as_ref()
             .is_some_and(|r| r.targets(&self.user_uin, &thread.id, epoch))
         {
-            return;
+            return false;
         }
         self.local_history_sequence = self.local_history_sequence.wrapping_add(1);
-        let request = LocalHistoryRequest::new(
+        let mut request = LocalHistoryRequest::new(
             &self.user_uin,
             &thread.id,
             epoch,
             self.local_history_sequence,
         );
+        request.message = message;
         if worker.send(WorkerCmd::LoadLocalHistory(request.clone())).is_ok() {
             self.local_history_request = Some(request);
             self.local_history_failed = false;
+            return true;
         }
+        false
     }
 
     /// Tải lại badge nháp + list reminder từ DB acc hiện tại (WaveA1).
@@ -4134,7 +4163,7 @@ impl ZaloGuiApp {
             self.in_chat_search_query.clear();
             self.quote_jump = Some(QuoteJump {
                 thread_id: thread_id.to_string(),
-                reference,
+                reference: JumpReference::Related(reference),
                 highlight_until: std::time::Instant::now() + std::time::Duration::from_secs(5),
                 scroll_pending: true,
             });
@@ -5027,10 +5056,12 @@ impl ZaloGuiApp {
                 }
                 GuiEvent::StartupThreadsLoaded { .. } => {}
                 GuiEvent::LocalHistoryLoaded { request, thread } => {
-                    let Some(selected) = self.threads.get_mut(self.selected_thread_index) else {
+                    let Some(selected) = self.threads.get(self.selected_thread_index) else {
                         continue;
                     };
-                    if !request.is_current(
+                    if !self.is_logged_in
+                        || self.is_thread_hidden_locked(&selected.id, selected.presentation.hidden)
+                        || !request.is_current(
                         self.local_history_request.as_ref(),
                         &self.user_uin,
                         &selected.id,
@@ -5040,7 +5071,12 @@ impl ZaloGuiApp {
                     }
                     if let Some(page) = thread {
                         ensure_cjk_font(ctx, thread_texts(std::slice::from_ref(&page)));
+                        let selected = &mut self.threads[self.selected_thread_index];
+                        let outside = page.messages.len() > crate::store::MessageStore::PRELOAD_MSGS;
                         merge_with_member_cache(selected, page, true, &mut self.group_members_map);
+                        if let Some(key) = request.message {
+                            self.focus_stored_message(key, outside);
+                        }
                     } else {
                         self.local_history_failed = true;
                         self.show_toast(
@@ -7962,14 +7998,20 @@ pub mod testkit_fixture {
         match scene {
             "search" => {
                 let second = app.threads[1].id.clone();
+                let mut duplicate = app.threads[1].messages[0].clone();
+                duplicate.id = "preview-duplicate".into();
+                app.threads[1].messages.insert(0, duplicate);
                 app.input_message = "Nháp riêng của A".into();
-                app.draft_map.insert(second, "Nháp riêng của B".into());
-                app.open_message_hit(1, "bản phác thảo".into());
+                app.draft_map.insert(second.clone(), "Nháp riêng của B".into());
+                app.open_message_hit(&second, "preview-1-0".into());
                 anyhow::ensure!(
                     app.selected_thread_index == 1
                         && app.input_message == "Nháp riêng của B"
                         && app.draft_map.get(&first_thread).map(String::as_str) == Some("Nháp riêng của A")
-                        && app.in_chat_search_open,
+                        && !app.in_chat_search_open
+                        && app.quote_jump.as_ref().and_then(|jump| {
+                            jump.target_index(&app.threads[1].id, &app.threads[1].messages)
+                        }) == Some(1),
                     "search hit crossed conversation drafts"
                 );
                 app.open_member_conversation(crate::chat::SidebarMember {
@@ -7982,7 +8024,7 @@ pub mod testkit_fixture {
                     "member navigation carried the group draft"
                 );
                 app.toast_notice = None;
-                app.open_message_hit(1, "bản phác thảo".into());
+                app.open_message_hit(&second, "preview-1-0".into());
                 anyhow::ensure!(app.input_message == "Nháp riêng của B", "group draft was lost");
             }
             "cards" => {

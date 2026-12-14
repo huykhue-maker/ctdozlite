@@ -1743,20 +1743,22 @@ impl ZaloGuiApp {
                             let mut hits = Vec::new();
                             let mut loaded = Vec::new();
                             // RAM scan trước (nhanh, giữ hành vi cũ).
-                            for (t_idx, t) in self.threads.iter().enumerate() {
+                            for t in &self.threads {
                                 if self.is_thread_hidden_locked(&t.id, t.presentation.hidden) {
                                     continue;
                                 }
                                 for m in t.messages.iter().rev() {
                                     if matches_vn_query(&m.text, &query, &query_folded) {
                                         loaded.push((t.id.as_str(), m.storage_message_id()));
-                                        hits.push((
-                                            t_idx,
-                                            t.name.clone(),
-                                            m.text.clone(),
-                                            m.time.clone(),
-                                            t.is_group,
-                                        ));
+                                        hits.push(MessageHit {
+                                            thread_id: t.id.clone(),
+                                            storage_id: m.storage_message_id().to_owned(),
+                                            avatar: t.avatar.clone(),
+                                            title: t.name.clone(),
+                                            text: m.text.clone(),
+                                            time: m.time.clone(),
+                                            group: t.is_group,
+                                        });
                                         if hits.len() >= search::LIMIT {
                                             break;
                                         }
@@ -1810,7 +1812,7 @@ impl ZaloGuiApp {
                 };
 
                 let mut clicked_thread: Option<(usize, String, bool)> = None;
-                let mut clicked_msg_hit: Option<(usize, String)> = None;
+                let mut clicked_msg_hit: Option<(String, String)> = None;
                 #[derive(Clone)]
                 enum ThreadCtxAction {
                     TogglePin(String, bool, bool),
@@ -2636,7 +2638,7 @@ impl ZaloGuiApp {
                                 );
                             });
                             ui.add_space(4.0);
-                            for (t_idx, t_name, m_text, m_time, t_group) in &msg_hits {
+                            for MessageHit {thread_id, storage_id, avatar, title: t_name, text: m_text, time: m_time, group: t_group} in &msg_hits {
                                 let (alloc_r, r_resp) = ui.allocate_exact_size(
                                     Vec2::new(row_target_w, 52.0),
                                     Sense::click(),
@@ -2650,8 +2652,7 @@ impl ZaloGuiApp {
                                     );
                                 }
                                 let av_c = Pos2::new(r_rect.left() + 24.0, r_rect.center().y);
-                                let hit_ava =
-                                    self.threads.get(*t_idx).and_then(|th| th.avatar.as_deref());
+                                let hit_ava = avatar.as_deref();
                                 paint_user_avatar(
                                     ui.painter(),
                                     av_c,
@@ -2691,7 +2692,7 @@ impl ZaloGuiApp {
                                     .on_hover_text(m_text)
                                     .clicked()
                                 {
-                                    clicked_msg_hit = Some((*t_idx, query.clone()));
+                                    clicked_msg_hit = Some((thread_id.clone(), storage_id.clone()));
                                 }
                             }
                         }
@@ -2725,8 +2726,8 @@ impl ZaloGuiApp {
                         }
                     });
 
-                if let Some((idx, q_str)) = clicked_msg_hit {
-                    self.open_message_hit(idx, q_str);
+                if let Some((thread_id, key)) = clicked_msg_hit {
+                    self.open_message_hit(&thread_id, key);
                 }
                 if let Some((idx, tid, is_group)) = clicked_thread {
                     let resolved_idx = self.threads.iter().position(|t| t.id == tid).unwrap_or(idx);
@@ -4836,7 +4837,7 @@ impl ZaloGuiApp {
                                     self.in_chat_search_query.clear();
                                     self.quote_jump = Some(QuoteJump {
                                         thread_id: tid,
-                                        reference,
+                                        reference: JumpReference::Related(reference),
                                         highlight_until: std::time::Instant::now()
                                             + std::time::Duration::from_secs(3),
                                         scroll_pending: true,
@@ -7696,7 +7697,7 @@ impl ZaloGuiApp {
                                                     };
                                                     ui.add_space(space);
                                                 });
-                                                if jump_index == Some(idx) {
+                                                if search::row_contains_target(&visible_indices[pos..pos + run_len], jump_index) {
                                                     render_quote_target(
                                                         ui,
                                                         row.response.rect,
@@ -7877,7 +7878,7 @@ impl ZaloGuiApp {
                                         self.in_chat_search_query.clear();
                                         self.quote_jump = Some(QuoteJump {
                                             thread_id: thread_id.clone(),
-                                            reference,
+                                            reference: JumpReference::Related(reference),
                                             highlight_until: std::time::Instant::now() + std::time::Duration::from_secs(3),
                                             scroll_pending: true,
                                         });

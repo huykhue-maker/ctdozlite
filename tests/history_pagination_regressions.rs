@@ -299,3 +299,19 @@ fn history_persist_preserves_stored_vanish_and_read_point() {
     assert_eq!(reloaded.unread.last_seen_id.as_deref(), Some("999999"));
     assert_eq!(reloaded.messages.len(), 1);
 }
+
+#[test]
+fn local_search_hydrates_one_exact_older_result_without_crossing_threads() {
+    let mut store = MessageStore::open(":memory:").unwrap();
+    for id in 1..=100 {
+        store.upsert_message(&sample_stored_msg("a", &id.to_string(), "same", id * 1000)).unwrap();
+    }
+    store.upsert_message(&sample_stored_msg("b", "other", "same", 2000)).unwrap();
+    for (key, expected) in [("3", vec!["3","99","100"]), ("other", vec!["99","100"]),
+                             ("100",vec!["99","100"]),("missing",vec!["99","100"])] {
+        let mut t = Thread { id: "a".into(), ..Default::default() };
+        let rows = store.hydrate_search_page(&mut t, 2, Some(key)).unwrap();
+        assert_eq!(rows, 2, "only the normal page counts towards exhaustion");
+        assert_eq!(t.messages.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), expected, "{key}");
+    }
+}

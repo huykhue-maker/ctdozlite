@@ -4392,9 +4392,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 ..Default::default()
                                             };
                                             store
-                                                .hydrate_thread_page(
+                                                .hydrate_search_page(
                                                     &mut thread,
                                                     crate::store::MessageStore::PRELOAD_MSGS,
+                                                    req_clone.message.as_deref(),
                                                 )
                                                 .ok()
                                                 .map(|_| thread)

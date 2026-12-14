@@ -2171,26 +2171,28 @@ impl MessageStore {
              ) ORDER BY ts ASC",
         )?;
 
-        let rows = stmt.query_map(params![thread_id, limit as i64], |row| {
-            let is_outgoing_num: i64 = row.get(7)?;
-            Ok(StoredMessage {
-                msg_id: row.get(0)?,
-                thread_id: row.get(1)?,
-                sender_id: row.get(2).unwrap_or_default(),
-                sender_name: row.get(3).unwrap_or_default(),
-                text: row.get(4).unwrap_or_default(),
-                msg_type: row.get(5).unwrap_or_default(),
-                ts: row.get(6)?,
-                is_outgoing: is_outgoing_num != 0,
-                raw_json: row.get(8).unwrap_or_default(),
-            })
-        })?;
+        let rows = stmt.query_map(params![thread_id, limit as i64], Self::stored_message_row)?;
 
         let mut list = Vec::new();
         for r in rows {
             list.push(r?);
         }
         Ok(list)
+    }
+
+    fn stored_message_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredMessage> {
+        let is_outgoing_num: i64 = row.get(7)?;
+        Ok(StoredMessage {
+            msg_id: row.get(0)?,
+            thread_id: row.get(1)?,
+            sender_id: row.get(2).unwrap_or_default(),
+            sender_name: row.get(3).unwrap_or_default(),
+            text: row.get(4).unwrap_or_default(),
+            msg_type: row.get(5).unwrap_or_default(),
+            ts: row.get(6)?,
+            is_outgoing: is_outgoing_num != 0,
+            raw_json: row.get(8).unwrap_or_default(),
+        })
     }
 
     /// Count conversations with persisted messages independently of GUI hydration.
@@ -2722,6 +2724,7 @@ impl MessageStore {
             let (_, added) = self.hydrate_thread_messages(
                 t,
                 limit_per_thread,
+                None,
                 &mut owner_of,
                 snapshot_query.as_mut(),
             )?;
@@ -2751,6 +2754,17 @@ impl MessageStore {
     /// # Errors
     /// Returns an error if SQLite queries or the read transaction fail.
     pub fn hydrate_single_thread(&self, thread: &mut Thread, limit: usize) -> Result<usize> {
+        self.hydrate_search_page(thread, limit, None)
+    }
+
+    /// Hydrate the normal local window plus at most one selected storage ID.
+    /// The extra row must not advance the history page or imply exhaustion.
+    pub fn hydrate_search_page(
+        &self,
+        thread: &mut Thread,
+        limit: usize,
+        target: Option<&str>,
+    ) -> Result<usize> {
         if let Some((st, st_contact_name)) = self.thread_with_contact_flag(&thread.id)? {
             if !self.merge_stored_metadata(thread, &st, st_contact_name) {
                 return Ok(0);
@@ -2772,6 +2786,7 @@ impl MessageStore {
         let (raw_rows, _) = self.hydrate_thread_messages(
             thread,
             limit,
+            target,
             &mut owner_of,
             snapshot_query.as_mut(),
         )?;
@@ -2787,6 +2802,7 @@ impl MessageStore {
         &self,
         t: &mut Thread,
         limit_per_thread: usize,
+        target: Option<&str>,
         owner_of: &mut rusqlite::Statement<'_>,
         mut snapshot_query: Option<&mut rusqlite::Statement<'_>>,
     ) -> Result<(usize, usize)> {
@@ -2806,8 +2822,20 @@ impl MessageStore {
                 params![t.id],
             );
         }
-        let saved_msgs = self.messages_for(&t.id, limit_per_thread)?;
+        let mut saved_msgs = self.messages_for(&t.id, limit_per_thread)?;
         let raw_rows = saved_msgs.len();
+        if let Some(key) = target.filter(|key| {
+            !key.trim().is_empty() && !saved_msgs.iter().any(|row| row.msg_id == *key)
+        }) {
+            use rusqlite::OptionalExtension;
+            let exact = self.conn.query_row(
+                "SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
+                 FROM messages WHERE thread_id = ?1 AND msg_id = ?2",
+                params![t.id, key],
+                Self::stored_message_row,
+            ).optional()?;
+            saved_msgs.extend(exact);
+        }
         let mut unkeyed: Vec<_> = t.messages.iter().enumerate()
             .filter(|(_, m)| m.storage_message_id().is_empty() && m.backup_media_ref.is_none())
             .map(|(i, _)| i)

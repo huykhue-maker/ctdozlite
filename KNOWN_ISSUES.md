@@ -20,7 +20,7 @@
 
 Cần thử [chuyển hội thoại khi gửi lỗi](docs/lite/FEATURE_COMPLETENESS.md) trên Windows. Nháp khôi phục khi đang ở hội thoại khác chỉ giữ văn bản trong RAM, chưa bảo đảm qua khởi động lại, không kèm tệp hay quan hệ trả lời. Không ghi đè nháp mới. Còn phải kiểm tra ACK thành công đến trễ khi người dùng đang soạn tin khác, nhãn gửi sau khởi động và thao tác đổi tài khoản với lệnh còn chờ trong worker.
 
-Tìm kiếm toàn cục vẫn mở truy vấn theo hội thoại, chưa chứng minh nhảy đúng từng tin trùng nội dung nằm ngoài trang đã nạp. Cần đo chi phí truy vấn SQLite trong `workspace.rs` khi gõ. Kiểm tra riêng tệp đính kèm chờ gửi và chuyển nhóm trong lúc chọn tệp. Ca nháp TestKit chỉ xác nhận văn bản.
+Tìm kiếm đã nhảy theo ID lưu trữ. Tin ngoài trang có thể chưa có đủ tin liền kề, ảnh cùng album dùng chung khung tô sáng. Cần kiểm tra mở lại và tải thêm trên Windows. Cần đo chi phí truy vấn SQLite trong `workspace.rs` khi gõ. Kiểm tra riêng tệp đính kèm chờ gửi và chuyển nhóm trong lúc chọn tệp. Ca nháp TestKit chỉ xác nhận văn bản.
 
 ## RC.10 · Vị trí trong văn bản dài
 
